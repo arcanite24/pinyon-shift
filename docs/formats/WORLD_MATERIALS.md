@@ -39,6 +39,12 @@ models of `bin.zip` and against the draws of one free-roam frame.
   Every one of the 5,234 `.bix` pairs and 2,962 of the 2,965 CAFF
   textures fits the layout to the byte, and decoded levels are
   recognisable pictures whose mips agree.
+- **Small textures.** The `.bundle` members hold the textures of 16 × 16
+  texels or less, per streaming region: the low levels the game binds
+  while a file streams in, and the only copy of the record types 1 and 3,
+  which have no file. Most of those are one colour: white `AO`, black
+  `Light_Map`, and a dark grey (33, 34, 33) on the power-line cables
+  ([Small textures](#small-textures-bundle)).
 - **Slot roles.** The effect's sampler names give each slot's role.
   Slot 0 is the main diffuse (`Diffuse_Texture` or `Blend_A`) in every
   effect but the lake; `Light_Map` is always slot 7.
@@ -49,8 +55,7 @@ models of `bin.zip` and against the draws of one free-roam frame.
   with its matrix to compare against.
 
 Open: the material constants' meaning beyond names, what the 98 models
-without a UV constant use, the game's exact shading formulas, and what
-4x4 placeholders the record types 1 and 3 stand for.
+without a UV constant use, and the game's exact shading formulas.
 
 ## Vertex layout
 
@@ -250,7 +255,7 @@ many 28-byte records, unaligned:
 | 8 | 2 × f32 | 1.0, 1.0 | constant |
 | 16 | 10 bytes | zero | constant |
 | 26 | u8 | flag: 1, or 0 for 75 records | probable (see below) |
-| 27 | u8 | type: 4 a `.bix` pair (5,234), 0 a CAFF `.bin` (2,965), 1 no file (11,409), 3 no file (5) | confirmed (the counts match the files one to one) |
+| 27 | u8 | type: 4 a `.bix` pair (5,234), 0 a CAFF `.bin` (2,965), 1 no file (11,409), 3 no file (5); types 1 and 3 live only in the `.bundle` members ([Small textures](#small-textures-bundle)) | confirmed (the counts match the files one to one) |
 
 **Per-model texture lists.** After the object table: a u32 count, 14,560,
 then three u32 (2, 0, 1), then 14,560 lists. List j belongs to render
@@ -289,9 +294,9 @@ samples (from the pixel shader's texture fetches):
 | bound at the listed texture's size, bytes equal to its file | 1,479 |
 | bound at the listed texture's size, both all zero (lightmaps, slot 7) | 90 |
 | bound at half size from the listed texture's mip chain alone, bytes equal (the base level not loaded yet) | 95, plus 14 all-zero lightmaps |
-| bound at a small size (16 × 16 for most, down to 8 × 1), not identified: the listed texture's low levels while it streams in (probable, by size) | 414 |
+| bound at a small size (16 × 16 for most, down to 8 × 1): the listed texture's low levels while it streams in, from the `.bundle` members (a later `check-dump` pass with the depth check's members: 181 such bindings equal the record's bundle entry byte for byte, 3 are not identified) | 414 |
 | one of the 3 CAFF textures not decoded (below), bound at 256 × 256 | 6 |
-| record type 1 or 3: a 4 × 4 texture is bound | 22 |
+| record type 1 or 3: a 4 × 4 texture is bound, the record's bundle entry (in the later pass 80 of 80 such bindings equal it byte for byte) | 22 |
 | animated flags: another texture of the flag set is bound | 4 |
 | list value −1: a runtime texture (4 × 4 to 256 × 256) | 55 |
 | slots 8 and up (shadow map, shadow mask; not in the material) | 633 |
@@ -432,6 +437,86 @@ textures decode to plausible images, and levels 1, 5 (in the tail), 6
 and 8 of a 512 × 512 DXT1 average to the same colour as the base
 (within 4 of 255 per channel). The texels the frame bound are byte for
 byte the files' (above), so the files need no conversion beyond this.
+
+### Small textures (`.bundle`)
+
+Engine question Q44(a), answered 2026-11-20. The 146 `_0x1NNNNNNN.bundle`
+members of `bin.zip` hold small textures, keyed by **texture record
+index** (the record's +4 field, not its texture ID). All values are
+big-endian:
+
+| Field | Size | Meaning | Confidence |
+| --- | --- | --- | --- |
+| count | u32 | number of entries | confirmed (every bundle parses to its last byte) |
+| per entry: record | u32 | texture record index | confirmed |
+| width, height | 2 × u32 | texels, 16 or less on each side (4 × 4 in 47,648 entries) | confirmed |
+| levels | u32 | mip levels | confirmed |
+| format | u32 | the D3DFORMAT word, as in [The format word](#the-format-word) | confirmed |
+| marker | u32 | all ones | constant |
+| size | u32 | payload bytes: 1,024 (17,647 distinct entries), 2,048 or 4,096 | confirmed |
+| payload | size bytes | the texture as the console holds it: every level in one packed-tail region | confirmed |
+
+The 146 bundles hold 174,187 entries for 18,185 distinct records; a
+record that appears in several bundles has the same payload in all of
+them, so an engine can take any one. By record type: 10,082 of type 1,
+all 5 of type 3, 5,148 of type 4 and 2,950 of type 0. For a record with
+a file the entry is its low levels, which the game binds while the file
+streams in (the small bindings of the table above). For type 1 and 3 it
+is the only copy: the reference to "no file" in the record table means
+"bundle only".
+
+**Decoding.** Read the payload with the CAFF rules of
+[Layout and untiling](#layout-and-untiling) for a texture whose levels
+are all in the packed tail: blocks at the tiled offsets of the tail
+region, 16-bit byte swap per the endian field. For the common 4 × 4
+DXT1 entry with three levels the levels are single blocks at byte
+offsets 256 (level 0), 32 (level 1) and 8 (level 2) of the payload, and
+the rest of the 1,024 bytes is zero. The payload stops at the last byte
+the levels touch, rounded up to 1,024 (17,647 entries) or a larger
+size; 18,161 of the 18,185 distinct entries fit their payload this way,
+24 non-square ones are read past it and are open.
+
+**What the type-1 and type-3 textures hold.** Over all material slots
+that name one (`world-materials.py bundles`), by the slot's sampler and
+the entry's level-0 texels:
+
+| Sampler | Slot uses | Level-0 texels |
+| --- | --- | --- |
+| `AO` | 5,161 | white (255, 255, 255) in 5,104; 57 other |
+| `Light_Map` | 4,677 | black (0, 0, 0) in all |
+| `AOMap` | 1,593 | white in 1,590 |
+| `Diffuse_Texture` | 963 | one colour per record: (33, 34, 33) in 925 (see below), others such as (181, 181, 181), (239, 16, 16), (17, 132, 239); 13 black or transparent black |
+| `SpecularMap`, `NormalMap`, `Blend_C`, `Modulate`, `Cube_Map`, others | 386 | one colour each, except 7 transparent-black `Blend_A` |
+| any, record in no bundle | 666 (`Light_Map` 298, `AO` 287, `AOMap` 81) | no data |
+
+10,084 of the 10,087 type-1 and type-3 entries are a single colour (the
+three others mix a colour and transparent texels). All five type-3
+records are magenta (255, 0, 255), four linear and one gamma; in the
+frame they sit in mask and AO slots of `H_VBLND_NORM_MASK*` and
+`H_DIFF_SPEC_OPAC_2` materials. Whether magenta there is data (R and B
+on, G off) or a placeholder colour is open; bind it as stored.
+
+**The power-line cables** (`coloradoout.05367` to `05468`, `H_DIFF_1`):
+all 102 cable materials name record 4,203 (`_0x0000108E`, type 1) in
+slot 0. Its entry is a 4 × 4 DXT1 gamma texture with 3 levels whose
+level-0 texels are all (33, 34, 33) and levels 1 and 2 (33, 33, 33),
+alpha 255, in sRGB: a near-black grey, about 0.015 linear. The same
+record is slot 0 of 925 materials in all (913 `H_DIFF_1`, 12
+`H_DIFF_1_LM`). The cables' material pixel constant is (1, 1, 1, 0) on
+100 of them and (4, 4, 1, 0) on 2: with a one-colour texture the UV
+does not matter. In a day frame at the GuardRail spot of
+[COLLISION.md](COLLISION.md#bare-guardrail-walls-engine-question-q44)
+(2026-11-20) the six cable colour draws bind exactly this entry, draw
+opaque with no alpha test and no alpha to coverage, and the cables show
+as thin near-black lines against the sky. Confidence: confirmed (the
+bound texture equals the bundle entry byte for byte for those 6 draws
+and for 80 of 80 type-1 and type-3 bindings in the free-roam frame).
+
+**Engine rule.** Read type-1 and type-3 slots from the bundles. For the
+666 slot uses whose record is in no bundle (all `AO`, `AOMap` and
+`Light_Map`), use white for `AO` and `AOMap` and black for `Light_Map`,
+as 99 % of the bundled entries in those roles are (interim; what the game
+binds for them was not observed).
 
 ## Minimal recipe (first pass)
 
@@ -635,17 +720,18 @@ output  = sqrt(colour)
 - N and sunDir are in the game frame; `shadow` is the screen-space
   shadow mask (sampler 13), 1 for a first pass.
 - AO scales the light through 0.05 + 0.95 × AO. On the `MIDDIST`
-  hills the `AO` and `Light_Map` slots name type-1 records, and the
-  frame binds type-1 slots as all-zero 4 × 4 DXT1 textures (8 `AO` and
-  3 `Light_Map` bindings over the 131 world-space and local models of
-  the frame; which draws they belong to was not tied). Taken literally
-  that would light the hills at 5 %, and the image says otherwise: the
-  game's pixels average 78 (of 255) on `MIDDIST` hills and 90 on near
-  `H_BLND3` terrain, although the hills' layer textures are several
-  times darker. **Use AO = 1 for type-1 slots.** Something brightens
-  the far terrain that this reading does not show (the vertex colour,
-  which the shader also reads, is a candidate); until it is found, an
-  engine scales the hills to match the reference.
+  hills the `AO` and `Light_Map` slots name type-1 records. **Their AO
+  is white (AO = 1) and their lightmap black**: the bundle entries
+  ([Small textures](#small-textures-bundle)) hold one colour, white in
+  all 40 `MIDDIST` `AO` uses and black in all 24 `Light_Map` uses
+  (confirmed). An earlier reading of this page said the frame bound
+  them all zero: it read the first block of the texture's memory, which
+  is padding; level 0 of a 4 × 4 entry sits 256 bytes in. So the hills
+  are lit in full and the earlier "something brightens the far terrain"
+  is explained. The game's pixels average 78 (of 255) on `MIDDIST`
+  hills and 90 on near `H_BLND3` terrain, with layer textures several
+  times darker: the brightness comes from the light and the post chain
+  (exposure and grading are not covered here).
 - `EmissiveSwitchOnThreshold.y` is 0 by day, so `Light_Map` drops out
   (this settles the recipe's lightmap reading for these effects).
 - Specular: sunColor × saturate(N·H)^sunColor.w (w = 20), scaled by
@@ -667,6 +753,76 @@ Colour spread of the near-terrain layers the engine asked about
 | 4,314 | `_0x000010FE` | 512² DXT1 gamma | (90, 84, 76) grey-brown rock | 28 / 87 / 125 |
 | 11,408 | `_0x00002D95` | 512² DXT1 gamma | (109, 94, 72) sand and dirt | 68 / 91 / 116 |
 | (UberLOD) | `_0x00004767` | 512² DXT1 gamma | (68, 70, 63) atlas of rock and snow patches | 10 / 29 / 232 |
+
+### Far slopes by day (engine question Q44c)
+
+Measured 2026-11-20 on a second free-roam frame, chosen near the
+engine's cruise at about 36 s (between its gathers at (2143.5, 817.7)
+at 21 s and (2296.4, 688.7) at 40 s, game frame). Pose: hidden run on
+the pinned reference seed, 13:00, the cheat teleport to the road
+nearest (2265, 117, 715), camera at (2243.8, 119.8, 706.9) game frame
+(z −706.9 in the file frame), looking along the road with forested
+hills on both sides and a snowy peak at the top left. The frame is
+written as a second reference,
+`.local/re/world/reference/hill-2244-707.json` and `.png` (same
+conventions as [Reference frame](#reference-frame), 68 world-space
+members; local only).
+
+A depth-tested raster of every draw tied to a render model (320 × 180,
+world and local models) gives the owner of each pixel. In the upper
+part of the image, the hills are `MIDDIST` and `AREA6` terrain of
+effect `H_VBLND_NORM_AO_LM` from 415 m to 1.3 km, near slopes are
+`TERR_*_PATCH_*` models (`H_BLND2*`, `H_BLND3*`) under 200 m, and the peak
+is `UberLOD23` (`H_BLND1_SPEC`) at 6.8 km. Per material (texture means
+are the decoded level nearest 64 texels, sRGB; game means are the
+capture's pixels, which include the post chain):
+
+| Model, material | Distance | `Blend_A`, `Blend_B` (mean RGB) | c0 (tilings) | Weight byte R: 10th / 50th / 90th | Game mean RGB |
+| --- | --- | --- | --- | --- | --- |
+| `MIDDIST_16`, 0 | 616 m | `_0x000036A0` (21, 24, 13), `_0x000036A1` (36, 36, 25) | 0.5, 0.5, 0.4, 0.4 | 0 / 2 / 255 | (56, 44, 27) |
+| `MIDDIST_10_LOD01`, 1 | 577 m | the same | 1, 1, 1, 1 | 0 / 0 / 255 | (86, 61, 31) |
+| `MIDDIST_06`, 1 | 469 m | the same | 1, 1, 1, 1 | 0 / 0 / 255 | (76, 57, 33) |
+| `MIDDIST_06`, 3 | 415 m | `_0x000036A0`, `_0x00002CAC` (70, 66, 36) | 2, 2, 2, 2 | 0 / 0 / 11 | (91, 69, 38) |
+| `AREA6_NoLOD_01`, 2 | 672 m | `_0x000036A0`, `_0x000036A1` | 0.5, 0.5, 0.4, 0.4 | 0 / 109 / 255 | (63, 50, 31) |
+| `AREA6_NoLOD_02`, 0 | 1,319 m | the same | 0.5, 0.5, 0.4, 0.4 | 0 / 0 / 255 | (31, 24, 15) |
+| `MIDDIST_17`, 1 | 1,067 m | `_0x000036A0`, `_0x00003ABE` (58, 52, 33) | 0.3, 0.3, 0.3, 0.3 | 0 / 0 / 255 | (47, 37, 24) |
+| `UberLOD23`, 0 | 6,821 m | `_0x00004767` (72, 74, 66), one layer | 1, 1 | (255 everywhere) | (71, 70, 57) |
+
+What this settles for an engine:
+
+- **The layer choice is per vertex and nearly binary.** On these
+  materials the weight byte (R, the second stored colour byte) is 0
+  or 255 on most vertices and the G and B bytes are 0; c4.x is 1, so a
+  vertex shows `Blend_A` or `Blend_B` and only the triangles between
+  them blend. There is no third layer, detail texture or tint on
+  `H_VBLND_NORM_AO_LM`: its samplers are `Blend_A`, `Blend_B`, `AO`
+  (slot 5) and `Light_Map` (slot 7) besides the shadow ones, and both of
+  those are one-colour bundle textures on the hills (white, black).
+  Confirmed (sampler table, bundle entries, vertex data).
+- **The game's far slopes are not grey at this pose.** Of the upper
+  image's pixels beyond 100 m that are grey (channel spread under 30,
+  mean over 70), 815 belong to the `UberLOD23` peak and 419 to the sky;
+  the `MIDDIST` hills give 49 in all (35 of them on one model's edge).
+  The hills are dark warm browns and olives, (31, 24, 15) to (91, 69,
+  38); their layers are dark aerial forest photographs whose means are
+  under (70, 66, 36). Grey belongs to the snow-and-rock atlas of the
+  far `UberLOD` patches.
+- **Distance haze is not measured.** The vertex shaders carry fog
+  (`FogConsts2` (200, 4,000, 0.9, …), `FogColor2` a neutral grey
+  0.2233; [Minimal recipe](#minimal-recipe-first-pass), step 4); the
+  ramp's form was not read. The `UberLOD` peak's pixels are close to
+  its atlas mean, so the haze is weak by day at this pose (probable).
+
+**Engine rule (interim).** Draw `H_VBLND*` hills as lerp(`Blend_A`,
+`Blend_B`, R byte / 255) with AO 1 and no lightmap by day, lit like the
+near terrain, and compare against the hill reference. A hillside that
+comes out pale grey in the engine is sampling something these
+materials do not hold here: check its record chain against the table
+above (for example a fallback, a layer from another LOD or zone
+model, or the `UberLOD` atlas drawn nearer than the game draws it). The
+exact engine view of the grey patches was not available to this side;
+if the patches persist, send the camera pose and the owning model, and
+this side will take a frame there.
 
 ### Trees
 
@@ -863,15 +1019,27 @@ negation at the world-space draw read.
 
 Corpus counts come from `census` over the extracted members.
 
+Q44 run (2026-11-20): base build, Vulkan, 1x, `gpu_record_thread=false`,
+cheats on, hidden, seed `appdata-2026-09-27` (the runner's private copy).
+After free roam, 13:00, then the cheat teleport (map open, destination
+cvar, confirm) to the road nearest (2665, 115, 1315) and later
+(2265, 117, 715), game frame; at each stop a capture and a frame dump
+looking forward, back, left and right with the right stick. The cable
+and hill results above use the first stop's forward dump and the
+second stop's forward dump; the dumps were deleted after the analysis.
+
 ## Open questions
 
 1. The 98 models without a `uvOffsetScale` write (road decals, trees).
 2. Which `uvOffsetScale` a submesh takes when the order is not file
    order (one model of the frame).
-3. Record types 1 (11,409) and 3 (5): no file; the frame binds 4 × 4
-   textures for them (runtime placeholders or generated textures).
-4. The 3 CAFF textures with a 196,604-byte payload; the 146 `.bundle`
-   members (texel payloads, not referenced by any texture record seen).
+3. Record types 1 and 3: answered 2026-11-20, they live in the
+   `.bundle` members ([Small textures](#small-textures-bundle)). Still
+   open: what the game binds for the 1,327 type-1 records in no bundle
+   (666 `AO`, `AOMap` and `Light_Map` slot uses), the 24 non-square
+   bundle entries that read past their payload, and whether the
+   type-3 magenta is data.
+4. The 3 CAFF textures with a 196,604-byte payload.
 5. The pixel constants' meaning beyond the terrain tilings; the
    `Blend_C` weight on near terrain and the road weights; whether the
    sun term takes the AO factor. Testing the terrain reading against
@@ -903,6 +1071,8 @@ python -I tools/re/world-materials.py census .local/re/world/all
 python -I tools/re/world-materials.py samplers .local/re/world/all [--verbose]
 python -I tools/re/world-materials.py model .local/re/world/all 9271
 python -I tools/re/world-materials.py texture .local/re/world/all 0x2EB6 --out road.png [--level N]
+python -I tools/re/world-materials.py bundles .local/re/world/all --record 4203
+python -I tools/re/world-materials.py texture .local/re/world/all 0x108E --out cable.png
 python -I tools/re/world-materials.py check-dump .local/re/world/all <dump.fh1frame> \
     --members @<names file>
 python -I tools/re/world-materials.py reference .local/re/world/all <dump.fh1frame> \

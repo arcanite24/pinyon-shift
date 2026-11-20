@@ -15,6 +15,7 @@ reads the player's extracted bin.zip members (world-geometry.py extract).
   world-materials.py model <members dir> <member number> [--pvs FILE]
   world-materials.py texture <members dir> <texture id> --out FILE.png [--level N]
   world-materials.py check-dump <members dir> <file.fh1frame> --members @names.txt [--pvs FILE]
+  world-materials.py bundles <members dir> [--record N ...] [--pvs FILE]
 
 `census` parses every render model's materials, resolves every texture
 slot through the `.pvs` lists to a file, checks every material's vertex
@@ -722,8 +723,113 @@ def cmd_model(args) -> int:
     return 0
 
 
+@dataclass
+class BundleEntry:
+    record: int                       # texture record index (not the texture ID)
+    width: int
+    height: int
+    levels: int
+    format_word: int
+    payload: bytes                    # the console's memory image: tiled levels, packed tail
+
+
+def read_bundles(root: str) -> dict[int, BundleEntry]:
+    """The `_0x1NNNNNNN.bundle` members: a big-endian u32 entry count, then
+    per entry seven u32 (texture record index, width, height, levels,
+    D3DFORMAT word, 0xFFFFFFFF, payload size) and the payload. Each bundle
+    holds the small textures of one streaming region: the low levels of
+    records with files and the only copy of type-1 and type-3 records. An
+    index that appears in several bundles has the same payload in all."""
+    out = {}
+    for p in sorted(glob.glob(os.path.join(root, "_0x*.bundle"))):
+        d = Path(p).read_bytes()
+        (count,) = struct.unpack_from(">I", d, 0)
+        at = 4
+        for _ in range(count):
+            record, w, h, levels, fmt, marker, size = struct.unpack_from(">7I", d, at)
+            if marker != 0xFFFFFFFF:
+                raise FormatError(f"{p}: entry at {at} has no marker")
+            entry = BundleEntry(record, w, h, levels, fmt, d[at + 28:at + 28 + size])
+            if out.setdefault(record, entry).payload != entry.payload:
+                raise FormatError(f"{p}: record {record} differs from another bundle")
+            at += 28 + size
+        if at != len(d):
+            raise FormatError(f"{p}: {len(d) - at} bytes after the last entry")
+    return out
+
+
+def bundle_texture(entry: BundleEntry, texture_id: int = 0) -> Texture:
+    """A bundle entry as a Texture: the payload is laid out like a CAFF
+    texture's (the whole texture fits the tail region)."""
+    tex = Texture(texture_id, "bundle", entry.width, entry.height, entry.levels,
+                  entry.format_word, b"", b"")
+    _, base, _ = layout(tex)
+    tex.base, tex.chain = entry.payload[:base], entry.payload[base:]
+    return tex
+
+
+def cmd_bundles(args) -> int:
+    tables = read_texture_tables(args.pvs)
+    bundles = read_bundles(args.root)
+    effects = Effects(args.root)
+    print(f"distinct records in bundles: {len(bundles)}")
+    print("by record type:", dict(collections.Counter(
+        tables.records[r].type if r in tables.records else None for r in bundles)))
+    nofile = [r for r in tables.records.values() if r.type in (1, 3)]
+    print(f"type-1/3 records: {len(nofile)}, in a bundle: {sum(r.index in bundles for r in nofile)}")
+    colours = {}
+
+    def colour(index):
+        if index not in colours:
+            _, _, px = decode_level(bundle_texture(bundles[index]), 0)
+            texels = {tuple(px[i:i + 4]) for i in range(0, len(px), 4)}
+            colours[index] = texels.pop() if len(texels) == 1 else "several colours"
+        return colours[index]
+
+    roles = collections.defaultdict(collections.Counter)
+    missing = collections.Counter()
+    for path in sorted(glob.glob(os.path.join(args.root, "coloradoout.*.rmb.bin"))):
+        member = member_number(path)
+        try:
+            mats = read_materials(wg.read_rmb(path))
+        except FormatError:
+            continue
+        for mat in mats.materials:
+            samplers = effects.samplers(effect_name(mats.shaders[mat.shader]))
+            for slot, value in enumerate(mat.textures):
+                rec = slot_texture(tables, member, value)
+                if rec is None or rec.type not in (1, 3):
+                    continue
+                role = samplers.get(slot, f"slot {slot}")
+                if rec.index not in bundles:
+                    missing[role] += 1
+                    continue
+                c = colour(rec.index)
+                roles[role][{(0, 0, 0, 255): "black", (255, 255, 255, 255): "white",
+                             (0, 0, 0, 0): "transparent black"}.get(c, "other")] += 1
+    print("type-1/3 slot uses by sampler and base-level colour:")
+    for role, c in sorted(roles.items(), key=lambda x: -sum(x[1].values())):
+        print(f"  {role}: {dict(c)}")
+    print("type-1/3 slot uses with no bundle entry, by sampler:", dict(missing))
+    for index in args.record:
+        rec = tables.records[index]
+        tex = bundle_texture(bundles[index], rec.texture_id)
+        print(f"record {index} (_0x{rec.texture_id:08X}, type {rec.type}): {tex.width}x{tex.height}"
+              f" levels {tex.levels} {BLOCK[tex.format][1]} {'gamma' if tex.gamma else 'linear'}")
+        for level in range(tex.levels):
+            w, h, px = decode_level(tex, level)
+            print(f"  level {level} {w}x{h}:", sorted({tuple(px[i:i + 4]) for i in range(0, len(px), 4)}))
+    return 0
+
+
 def cmd_texture(args) -> int:
-    tex = read_texture(args.root, int(args.id, 0))
+    try:
+        tex = read_texture(args.root, int(args.id, 0))
+    except FileNotFoundError:
+        # No file: a type-1 or type-3 record, found by its ID in the bundles.
+        tables = read_texture_tables(args.pvs)
+        rec = next(r for r in tables.records.values() if r.texture_id == int(args.id, 0))
+        tex = bundle_texture(read_bundles(args.root)[rec.index], rec.texture_id)
     w, h, rgba = decode_level(tex, args.level)
     write_png(args.out, w, h, rgba)
     print(f"{tex.container} {tex.width}x{tex.height} levels {tex.levels} {BLOCK[tex.format][1]}"
@@ -831,6 +937,7 @@ def cmd_check_dump(args) -> int:
     _, _, blocks = wg.read_frame_dump(args.dump)
     memory = wg.GuestMemory(blocks)
     heads = _texture_index(args.root)
+    bundles = read_bundles(args.root)
     ps_of_effect = {}
     c = collections.Counter()
     layouts = collections.Counter()
@@ -908,6 +1015,12 @@ def cmd_check_dump(args) -> int:
                 if seen and equal:
                     binding[("listed texture bound from its mip chain alone (base not loaded)",
                              f"all zero, slot {slot}" if not any(listed.chain) else "same bytes")] += 1
+                    continue
+            small = bundles.get(rec.index) if rec is not None else None
+            if small is not None and size == (small.width, small.height):
+                seen, equal = memory.compare(address, small.payload)
+                if seen and equal:
+                    binding[(f"record type {rec.type}: its bundle entry bound", f"{size[0]}x{size[1]}")] += 1
                     continue
             if rec is None:
                 binding[(f"list value {value}", f"bound {size[0]}x{size[1]}")] += 1
@@ -1025,7 +1138,14 @@ def main(argv: list[str] | None = None) -> int:
     texture.add_argument("id", help="texture id, for example 0x1197")
     texture.add_argument("--out", required=True)
     texture.add_argument("--level", type=int, default=0)
+    texture.add_argument("--pvs", default=str(DEFAULT_PVS))
     texture.set_defaults(run=cmd_texture)
+    bundles = commands.add_parser("bundles")
+    bundles.add_argument("root")
+    bundles.add_argument("--pvs", default=str(DEFAULT_PVS))
+    bundles.add_argument("--record", type=int, nargs="*", default=[],
+                         help="texture record indices to decode level by level")
+    bundles.set_defaults(run=cmd_bundles)
     check = commands.add_parser("check-dump")
     check.add_argument("root")
     check.add_argument("dump")

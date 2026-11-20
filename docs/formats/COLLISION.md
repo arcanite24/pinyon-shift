@@ -374,6 +374,61 @@ No surface is water; what water does to the car is not traced.
   signs and fences), or as an engine choice give each a static box from its
   render model's bounds. Neither blocks the drive.
 
+### Bare GuardRail walls (engine question Q44)
+
+Answered 2026-11-20 for the engine's spot: tiles 2463, 2508 and 2562,
+x 2634 to 2802, z 1205 to 1577 (game frame), near (2665, 115, 1315).
+
+**The wall's shape.** The 160 `GuardRail` triangles of the three tiles
+are one wall along the road: every one exactly vertical (normal y 0),
+route word 0x8000 (always on), and 50 m tall, from 1.2 to 4.4 m below
+the ground to 46 to 49 m above it. Most `GuardRail` triangles of the
+track look like this: of 145,547, 86,491 are vertical with a height
+span of 45 m or more, and only 1,711 are under 3 m tall. `Invisible`
+(11,577 of 39,572) and `ConcreteBarrier` (11,301 of 30,560) have the same
+tall vertical kind. So a collision wall stands for a barrier line as a
+tall plane the car cannot jump, not as the rail's own shape (counts
+confirmed; the reading probable).
+
+**What the game draws there.** A hidden day frame (13:00) at the road
+nearest the spot (the car at about (2682, 117, 1300), the camera within
+a few metres of it), with four views (forward, back, left, right) and their frame
+dumps (WORLD_MATERIALS, Evidence, "Q44 run"). Points every metre
+along the wall's foot, 0.8 m above the ground: 723. For each, the
+nearest surface of any draw tied to a render model in the main view
+(world-space and placed models; terrain and road models left out):
+
+| Nearest drawn surface | Points |
+| --- | --- |
+| within 1 m: metal barrier models `OBJ_CLRD_RedstoneA6_Barrier_LOD00_05` (219), `_LOD00_11` (20), `Redstone_Area02__Armco_LOD01_012` (24), `Object063` to `Object065_LOD00` (45) | 308 (43 %) |
+| between 1 and 3 m | 1 |
+| none within 3 m in any of the four views | 414 (57 %) |
+
+The bare points form stretches; the longest runs from (2664, 115, 1301)
+to (2686, 115, 1362) and holds the engine's point, the others lie
+between z 1391 and 1550. In the right-hand view the drawn armco ends
+where that stretch begins, and the wall's foot, projected into the
+capture, runs on past a rock outcrop and shrubs with no rail drawn
+along it. The five barrier models are world-space render models
+(vertices in the world frame), drawn in free roam within 30 m of the
+camera.
+
+**Answer.** The game draws a rail along part of this wall, from those
+models, and nothing along the rest: the bare stretches are an invisible
+rail by design. Confidence: confirmed that nothing but terrain is drawn
+within 3 m of 57 % of the wall in these four frames; probable that this
+holds from every camera, since the models a frame draws within 30 m
+do not depend on the view direction.
+
+**Engine rule.** Collide with every always-on `GuardRail`,
+`ConcreteBarrier` and `Invisible` triangle and draw nothing for them; a
+wall with no drawn geometry nearby is expected, not a defect. The
+engine reported nothing drawn within 1 m along the whole wall, so it
+probably leaves out the five barrier models above (their boxes span
+z 1204 to 1742): check that its gather draws them. Whether the game's car query treats a `GuardRail` wall
+differently from other walls (category masks) is open
+([Unknowns](#unknowns-and-what-to-do)).
+
 ## Spawn point
 
 **Primary, measured** (reference seed's free-roam start, the place of
