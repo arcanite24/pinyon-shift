@@ -807,19 +807,31 @@ What this settles for an engine:
   38); their layers are dark aerial forest photographs whose means are
   under (70, 66, 36). Grey belongs to the snow-and-rock atlas of the
   far `UberLOD` patches.
-- **Both layers render as the same dark warm brown.** For every hill
-  pixel of the raster beyond 300 m, the weight was interpolated from
-  the three vertices' R bytes: 6,039 pixels with w under 0.1 (`Blend_A`)
-  average (58, 45, 26) in the game, 2,701 with w over 0.9 (`Blend_B`)
-  average (66, 52, 32), and the 7,996 between them (60, 46, 27). On the
-  largest material (`MIDDIST_16`) the split is (38, 29, 17) against
-  (63, 49, 28). So the `Blend_B` layer is at most about 15 % brighter
-  than `Blend_A` and just as warm: red about twice blue in both. Its
-  texture mean is a neutral (36, 36, 25), so the warm cast comes from
-  the lighting and post chain, not the texture. Confirmed for this
-  frame. The raster ties render models only: the billboard trees in
-  front of the hills are not in it, so some pixels counted as hill may
-  be tree, which pulls both groups the same way.
+- **Both layers render warm; `Blend_B` is the brighter one on most
+  hills.** For every hill pixel of the raster beyond 300 m, the weight
+  was interpolated from the three vertices' R bytes and the game pixel
+  read (sRGB, after the post chain):
+
+  | Model, material | w under 0.1 (`Blend_A`) | between | w over 0.9 (`Blend_B`) |
+  | --- | --- | --- | --- |
+  | all hill pixels | (58, 45, 26), 6,039 px | (60, 46, 27), 7,996 | (66, 52, 32), 2,701 |
+  | `MIDDIST_15`, 3 | (38, 29, 17), 986 | (53, 41, 24), 1,447 | (63, 49, 28), 579 |
+  | `MIDDIST_16`, 0 | (50, 40, 23), 861 | (60, 48, 29), 1,057 | (68, 54, 33), 597 |
+  | `MIDDIST_17`, 1 | (29, 23, 14), 52 | (40, 31, 20), 224 | (72, 57, 38), 107 |
+  | `MIDDIST_06`, 1 | (77, 58, 31), 467 | (76, 58, 33), 791 | (74, 59, 35), 216 |
+  | `AREA6_NoLOD_03`, 2 | (24, 19, 11), 706 | (29, 22, 14), 899 | (28, 22, 15), 176 |
+
+  In every material both groups are warm, red about twice blue, and
+  none is grey. How much brighter `Blend_B` comes out varies from none
+  to about 2.5 times, so there is no single ratio to match. Where
+  `Blend_B` is `_0x000036A1` its texture mean is a neutral (36, 36, 25),
+  so the warm cast
+  most likely comes from the lighting (`sunColor` is warm) and the post
+  chain (probable: the weight also follows slope, sun angle and tree
+  cover, so the brightness gap is not the texture's alone). Confirmed
+  for this frame as measured. The raster ties render models only: the
+  billboard trees in front of the hills are not in it, so some pixels
+  counted as hill may be tree.
 - **Distance haze is not measured.** The vertex shaders carry fog
   (`FogConsts2` (200, 4,000, 0.9, …), `FogColor2` a neutral grey
   0.2233; [Minimal recipe](#minimal-recipe-first-pass), step 4); the
@@ -830,18 +842,17 @@ What this settles for an engine:
 lerp(`Blend_A`, `Blend_B`, R byte / 255) with AO 1 and no lightmap by
 day, and light them with the same warm sun as the near terrain
 (`sunColor` (0.97, 0.84, 0.58), [Minimal recipe](#minimal-recipe-first-pass), step 4), not a
-neutral gain. Target: the `Blend_B` vertices of a hill land within
-about 15 % of the `Blend_A` ones and keep red near twice blue, close to
-(66, 52, 32) and (58, 45, 26) on average at this pose. The engine frame
+neutral gain. Check it by hue, not brightness: at this pose the pixels
+of `Blend_B` vertices must stay warm (red about twice blue, never a
+neutral grey), like the `Blend_A` ones. The engine frame
 `out/pop/a_02000.png` (`shift-engine`, 2026-11-20) shows pale grey-beige
 patches in bands on the hill ahead. Their shape matches the per-vertex
-layer choice, so they are most likely the `Blend_B` vertices (texture mean
-(36, 36, 25); not checked against the engine's draws),
-brightened by a neutral gain of about 2.5, which gives about (90,
-90, 62), a grey the game never shows there. If a check finds that the
-patches are not on `Blend_B` vertices, check their record chain against
-the table above (a fallback, a layer from another LOD or zone model, or
-the `UberLOD` atlas drawn nearer than the game draws it).
+layer choice, so they are most likely the `Blend_B` vertices
+(`_0x000036A1`, texture mean (36, 36, 25)) lit without the warm cast; this was not
+checked against the engine's draws. If the patches are not on
+`Blend_B` vertices, check their record chain against the table above
+(a fallback, a layer from another LOD or zone model, or the `UberLOD`
+atlas drawn nearer than the game draws it).
 
 ### Trees
 
