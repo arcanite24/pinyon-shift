@@ -532,25 +532,25 @@ is not known and any reasonable choice will do for now.
    `CO_Z10_FR2` and `MAIN_SRT_001`, `GASSTATION_*` and their
    `_DISCOVERY` twins, `festival_*`, `workshop_04`, `e3_reset_*`), with
    route list 0 and draw distances 40, 100 and 200 m. **The game did
-   not draw it in free roam** (confirmed for the reference save): no
-   colour draw with a `DIFF_GLOW_1` pixel shader in the RI-0.4 frame, nor
-   in four night frames (22:00, looking forward, back, left and right)
-   taken 8.5 m from the `CO_Z10_FR2` placement (well inside its 200 m
-   distance), where the forward and back frames show the event's flag
-   and smoke flare beside the road but no column (that the column's
-   spot was in view is probable: the flag stands by the object's
-   position, not checked by projection). So the route-list
-   rule of WORLD-GEOMETRY Q4 is not enough for these placements: their
-   gameplay object decides (probable: the activity's own state, such as
-   an undiscovered location; not traced). **Engine rule: do not draw
-   `coloradoout.06509` placements** until the gameplay-object rule is
-   specified. Its blend, depth and cull state were therefore not
+   not draw it near one placement** (probable): no colour draw with a
+   `DIFF_GLOW_1` pixel shader in four night frames (22:00, looking
+   forward, back, left and right) 8.5 m from the `CO_Z10_FR2`
+   placement, where the forward and back frames show the event's flag
+   and smoke flare beside the road but no column, nor in four day
+   (13:00) and four night frames about 65 m from it (reference seed,
+   pinned copy). That the column's spot was in view is probable, not
+   checked by projection. So the route-list rule of WORLD-GEOMETRY Q4
+   is not enough for these placements. Two readings remain: their
+   gameplay object decides (the activity's own state, such as an
+   undiscovered location; not traced), or the beacon draws only from
+   farther away than 100 m, as a far marker. **Engine rule: do not draw
+   `coloradoout.06509` placements** until one of them is settled. Its blend, depth and cull state were therefore not
    observed. If an engine draws it, use additive blending (one, one),
    depth test on, depth write off, both faces (guess, from the name and
    the beacon's use; the effect's pixel shader reads `TimeGain` and
    `SunGainScale`, so its brightness follows the time of day: probable).
-   A day-or-night flag was not found: the same placement was hidden at
-   22:00 too.
+   A day-or-night flag was not found: the placement was hidden at
+   13:00 and at 22:00 alike.
 
 The blend state per family is from `check-dump` (confirmed for the
 frame); the formulas in 2 to 4 are not.

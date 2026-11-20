@@ -244,12 +244,13 @@ is the event's route is inferred from the data:
 
 - the 116 numbers in the tiles' lists are track route numbers: 115 have
   a `TrackRoute<NNN>.xml` (15 has none, as on the render side), and for
-  103 of them the closure triangles lie a median 34 m from that route's
-  own transforms (waypoints, checkpoints, starts), against kilometres
-  from other routes';
-- exceptions: routes 21 to 31 share one set of 228 triangles kilometres
-  from all of their transforms, and routes 170, 204 and 213 lie 0.4 to
-  2.4 km from theirs (perhaps closures for a variant of the route);
+  102 of them the closure triangles lie within 300 m (median 21 m) of
+  that route's own transforms (waypoints, checkpoints, starts), against
+  kilometres from other routes';
+- the 13 exceptions: route 0 (the free-roam barriers above); routes 21
+  to 24, 26 and 28 to 31, which share one set of 228 triangles 0.5 to
+  13 km from their transforms; and routes 170, 204 and 213, 0.4 to 2.4 km
+  from theirs (perhaps closures for a variant of the route);
 - render placements use the same numbers the same way
   ([WORLD-GEOMETRY Q4](WORLD_GEOMETRY.md#which-placements-free-roam-draws-engine-question-q4)).
 

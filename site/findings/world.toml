@@ -237,22 +237,11 @@ source = """docs/formats/COLLISION.md"""
 group = """Collision and cameras"""
 base = """sub_82D134A0, sub_82D14DD8, sub_82D10778, sub_82D13CD0, sub_82D47780, sub_82D17ED8"""
 name = """collision route groups (event closures)"""
-what = """The per-triangle u16 at +2 of a .fiz triangle is a route word and block A +60 a per-tile list of track route numbers (u16, count at +122). `CWCStreamWorldGame` slots 1 and 2 (`sub_82D13B78` > `sub_82D134A0`, `sub_82D154E0` > `sub_82D14DD8`) gather a tile's triangles and keep one only if (word AND (0x8000 OR low 16 bits of block A +124)) is non-zero and (flag byte AND the query's category mask) is non-zero; bit 0 of the flag byte is a scratch mark during multi-cell gathers. `sub_82D10778(tile, route)` sets +124 to 0x80000000 OR (1 << i) where the route is entry i of the tile's list, else 0x80000000. The stream world keeps the active route at +116: `sub_82D13CD0(world, route)` stores it and applies it to every loaded tile, a newly streamed tile gets it too (`sub_82D18120`), the constructor `sub_82D17ED8` sets it to 0, and `CPhysicsWorld` slot 33 (`sub_82D47780`) forwards to it. On the disc +124 is 0x80000000 in every tile; 1,851,859 triangles have word 0x8000 and 155,736 have the top bit clear with bits only inside their tile's list. The route numbers are TrackRoute numbers: 115 of the 116 have a route file and for 103 the closure triangles lie a median 34 m from that route's transforms. Free roam (route 0) skips 155,640 triangles, almost all steep Asphalt sheets across roads, and 96 triangles collide only through route 0. The ground cast passes category mask 8."""
+what = """The per-triangle u16 at +2 of a .fiz triangle is a route word and block A +60 a per-tile list of track route numbers (u16, count at +122). `CWCStreamWorldGame` slots 1 and 2 (`sub_82D13B78` > `sub_82D134A0`, `sub_82D154E0` > `sub_82D14DD8`) gather a tile's triangles and keep one only if (word AND (0x8000 OR low 16 bits of block A +124)) is non-zero and (flag byte AND the query's category mask) is non-zero; bit 0 of the flag byte is a scratch mark during multi-cell gathers. `sub_82D10778(tile, route)` sets +124 to 0x80000000 OR (1 << i) where the route is entry i of the tile's list, else 0x80000000. The stream world keeps the active route at +116: `sub_82D13CD0(world, route)` stores it and applies it to every loaded tile, a newly streamed tile gets it too (`sub_82D18120`), the constructor `sub_82D17ED8` sets it to 0, and `CPhysicsWorld` slot 33 (`sub_82D47780`) forwards to it. On the disc +124 is 0x80000000 in every tile; 1,851,859 triangles have word 0x8000 and 155,736 have the top bit clear with bits only inside their tile's list. The route numbers are TrackRoute numbers: 115 of the 116 have a route file and for 102 the closure triangles lie within 300 m (median 21 m) of that route's transforms. Free roam (route 0) skips 155,640 triangles, almost all steep Asphalt sheets across roads, and 96 triangles collide only through route 0. The ground cast passes category mask 8."""
 how = """Reading the gather, the setter and its callers and the stream world constructor; snapshots of a hidden free-roam run; counts over all 3,201 tiles (tools/re/collision.py stats); distance from each route's closure triangles to its TrackRoute transforms."""
 confidence = """confirmed"""
-note = """Confirmed for the filter, the mask and the setter, and for free roam = route 0: virtual-memory snapshots of a hidden free-roam run (acc9-stock seed, spawn by day and after a teleport at night) read 0 at stream world +116, and all 91 loaded tiles held 0x80000000 at +124 (none of them lists route 0, so the route-0 bit itself was not seen set). That an event sets its own route number is probable (data correlation; the caller of slot 33 was not found among 1,929 candidate call sites). Routes 21-31 share 228 triangles far from their transforms, and 170, 204 and 213 lie 0.4-2.4 km from theirs. The edge word at +28 is read by neither the gather nor the ground cast (negative). Which category masks the car's wheel and body queries pass is not traced."""
+note = """Confirmed for the filter, the mask and the setter, and for free roam = route 0: virtual-memory snapshots of a hidden free-roam run (acc9-stock seed, spawn by day and after a teleport at night) read 0 at stream world +116, and all 91 loaded tiles held 0x80000000 at +124 (none of them lists route 0, so the route-0 bit itself was not seen set). That an event sets its own route number is probable (data correlation; the caller of slot 33 was not found among 1,929 candidate call sites). Routes 21-24, 26 and 28-31 share 228 triangles 0.5-13 km from their transforms, and 170, 204 and 213 lie 0.4-2.4 km from theirs. The edge word at +28 is read by neither the gather nor the ground cast (negative). Which category masks the car's wheel and body queries pass is not traced."""
 source = """docs/formats/COLLISION.md#route-groups"""
-
-[[finding]]
-group = """Collision and cameras"""
-base = """coloradoout.06509 (Glow_01, DIFF_GLOW_1)"""
-name = """gameplay-object glow beacons are hidden in free roam"""
-what = """The only DIFF_GLOW_1 model, a 6 m by 17.7 m column, has 105 placements, all flag-1 .pvsz records named after GameObjs.xml gameplay objects (event starts, gas stations and their _DISCOVERY twins, festival_*, workshop_04, e3_reset_*), route list 0, draw distances 40/100/200 m. In free roam on the reference save the game drew no DIFF_GLOW_1 colour draw: not in the RI-0.4 day frame nor in four night frames 8.5 m from the CO_Z10_FR2 placement, where the event's flag and smoke flare show. So route 0 alone does not show these placements; their gameplay object decides."""
-how = """Placement search over the .pvsz zone files and the .pvs object table; frame dumps of a hidden pinned-seed run (acc9-stock, cheat teleport, time of day 22) scanned for draws whose pixel shader is one of the effect's; captures."""
-confidence = """probable"""
-negative = true
-note = """Which gameplay state shows them (an undiscovered location, an active activity) and their blend, depth and cull state are not observed; the spec's interim rule is not to draw them, and additive with no depth write if drawn (guess)."""
-source = """docs/formats/WORLD_MATERIALS.md#minimal-recipe-first-pass"""
 
 [[finding]]
 group = """Collision and cameras"""
@@ -355,6 +344,17 @@ confidence = """probable"""
 source = """docs/specs/CAMERAS.md Frames"""
 
 # --- Placements and routes ---------------------------------------------------
+
+[[finding]]
+group = """Placements and routes"""
+base = """coloradoout.06509 (Glow_01, DIFF_GLOW_1)"""
+name = """gameplay-object glow beacons not drawn in free roam"""
+what = """The only DIFF_GLOW_1 model, a 6 m by 17.7 m column, has 105 placements, all flag-1 .pvsz records named after GameObjs.xml gameplay objects (event starts, gas stations and their _DISCOVERY twins, festival_*, workshop_04, e3_reset_*), route list 0, draw distances 40/100/200 m. On the reference seed the game drew no DIFF_GLOW_1 colour draw near the CO_Z10_FR2 placement: four night frames (22:00) 8.5 m from it, where the event's flag and smoke flare show, and four day (13:00) and four night frames about 65 m from it. So route 0 alone does not show these placements."""
+how = """Placement search over the .pvsz zone files and the .pvs object table; frame dumps of two hidden pinned-seed runs (acc9-stock, cheat teleport, cheat time of day) scanned for draws whose pixel shader is one of the effect's; captures and the runner's vehicle poses."""
+confidence = """probable"""
+negative = true
+note = """Not checked by projection that the column's spot was in each view. Two readings remain: the gameplay object decides (an undiscovered location or an active activity), or the beacon draws only from farther away (past 100 m). Its blend, depth and cull state were not observed; the spec's interim rule is not to draw it, and additive with no depth write if drawn (guess)."""
+source = """docs/formats/WORLD_MATERIALS.md#minimal-recipe-first-pass"""
 
 [[finding]]
 group = """Placements and routes"""

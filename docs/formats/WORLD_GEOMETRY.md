@@ -491,8 +491,8 @@ and there the code was found: one active route, 0 in free roam (observed
 live), selects the closure triangles of each tile
 ([COLLISION.md, Route groups](COLLISION.md#route-groups)). Exception
 found 2026-11-20: the 105 `DIFF_GLOW_1` beacon placements hold route 0
-but the game did not draw them in free roam; their gameplay object
-decides ([WORLD_MATERIALS.md](WORLD_MATERIALS.md#minimal-recipe-first-pass),
+but the game did not draw one at 8.5 and 65 m in free roam (their
+gameplay object or a far-only distance decides) ([WORLD_MATERIALS.md](WORLD_MATERIALS.md#minimal-recipe-first-pass),
 recipe item 7).
 
 **The camera's zone.** The candidates are presumably the objects listed
