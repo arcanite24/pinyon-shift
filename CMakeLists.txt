@@ -17,6 +17,11 @@ if(ANDROID)
 endif()
 if(WIN32)
     set(SDL_HIDAPI_LIBUSB OFF CACHE BOOL "Disable optional libusb HID backend on Windows" FORCE)
+    # MSVC 14.44's headers declare the deprecated `itoa` alias, so SDL's
+    # symbol probe finds it, but the UCRT import library only exports `_itoa`
+    # and SDL then fails to link. Pre-answer the probe so SDL uses its own
+    # conversion; check_symbol_exists skips a variable that is already set.
+    set(LIBC_HAS_ITOA "" CACHE INTERNAL "itoa is not linkable from the UCRT")
 endif()
 
 include(cmake/PinyonShiftRexGlue.cmake)
