@@ -486,7 +486,14 @@ locations are 18 m and 20 m from the camera. The gantry's routes, 157 and
 of it, so its link to them is not shown here. The `e3_reset_*` marker
 objects carry only route 170. No code
 was found that compares the list with a route, so the mechanism is
-inferred from the data.
+inferred from the data. The collision tiles carry the same route numbers,
+and there the code was found: one active route, 0 in free roam (observed
+live), selects the closure triangles of each tile
+([COLLISION.md, Route groups](COLLISION.md#route-groups)). Exception
+found 2026-11-20: the 105 `DIFF_GLOW_1` beacon placements hold route 0
+but the game did not draw them in free roam; their gameplay object
+decides ([WORLD_MATERIALS.md](WORLD_MATERIALS.md#minimal-recipe-first-pass),
+recipe item 7).
 
 **The camera's zone.** The candidates are presumably the objects listed
 by the zone file the camera is in (the [PVS zones](#pvsz-zone-files)):

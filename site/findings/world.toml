@@ -245,6 +245,17 @@ source = """docs/formats/COLLISION.md#route-groups"""
 
 [[finding]]
 group = """Collision and cameras"""
+base = """coloradoout.06509 (Glow_01, DIFF_GLOW_1)"""
+name = """gameplay-object glow beacons are hidden in free roam"""
+what = """The only DIFF_GLOW_1 model, a 6 m by 17.7 m column, has 105 placements, all flag-1 .pvsz records named after GameObjs.xml gameplay objects (event starts, gas stations and their _DISCOVERY twins, festival_*, workshop_04, e3_reset_*), route list 0, draw distances 40/100/200 m. In free roam on the reference save the game drew no DIFF_GLOW_1 colour draw: not in the RI-0.4 day frame nor in four night frames 8.5 m from the CO_Z10_FR2 placement, where the event's flag and smoke flare show. So route 0 alone does not show these placements; their gameplay object decides."""
+how = """Placement search over the .pvsz zone files and the .pvs object table; frame dumps of a hidden pinned-seed run (acc9-stock, cheat teleport, time of day 22) scanned for draws whose pixel shader is one of the effect's; captures."""
+confidence = """probable"""
+negative = true
+note = """Which gameplay state shows them (an undiscovered location, an active activity) and their blend, depth and cull state are not observed; the spec's interim rule is not to draw them, and additive with no depth write if drawn (guess)."""
+source = """docs/formats/WORLD_MATERIALS.md#minimal-recipe-first-pass"""
+
+[[finding]]
+group = """Collision and cameras"""
 base = """media/tracks/colorado/Ribbon_00/Colorado_track_00.col"""
 name = """collision tile index"""
 what = """The only `.col` on the disc indexes the collision tiles: a 133 x 100 lattice of 100 m cells from an origin it states, an 8 m apron, a 10 m inner cell, and 3,201 24-byte records giving each tile's number, its cell (j x 133 + i), its first block's size and a stream offset (offsets contiguous from the .col's own length, the total in the header). Tile numbers are the row-major (z, then x) rank of the occupied cells. Some header floats are stored little-endian."""

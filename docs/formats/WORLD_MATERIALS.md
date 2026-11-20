@@ -524,6 +524,33 @@ is not known and any reasonable choice will do for now.
    not seen) writes colour only, from a diffuse texture scrolled with
    time, an `opacity` texture and a sun tint; additive (one, one) is a
    guess from its name and the missing alpha output.
+7. **Glow beacons (`DIFF_GLOW_1`), engine question 2026-11-20.** The
+   effect has one model, `coloradoout.06509` (mesh `Glow_01`: a column
+   6 m wide and 17.7 m tall in local space, one diffuse texture). It is
+   placed 105 times, every placement a flag-1 `.pvsz` record named
+   after a `GameObjs.xml` gameplay object (event starts such as
+   `CO_Z10_FR2` and `MAIN_SRT_001`, `GASSTATION_*` and their
+   `_DISCOVERY` twins, `festival_*`, `workshop_04`, `e3_reset_*`), with
+   route list 0 and draw distances 40, 100 and 200 m. **The game did
+   not draw it in free roam** (confirmed for the reference save): no
+   colour draw with a `DIFF_GLOW_1` pixel shader in the RI-0.4 frame, nor
+   in four night frames (22:00, looking forward, back, left and right)
+   taken 8.5 m from the `CO_Z10_FR2` placement (well inside its 200 m
+   distance), where the forward and back frames show the event's flag
+   and smoke flare beside the road but no column (that the column's
+   spot was in view is probable: the flag stands by the object's
+   position, not checked by projection). So the route-list
+   rule of WORLD-GEOMETRY Q4 is not enough for these placements: their
+   gameplay object decides (probable: the activity's own state, such as
+   an undiscovered location; not traced). **Engine rule: do not draw
+   `coloradoout.06509` placements** until the gameplay-object rule is
+   specified. Its blend, depth and cull state were therefore not
+   observed. If an engine draws it, use additive blending (one, one),
+   depth test on, depth write off, both faces (guess, from the name and
+   the beacon's use; the effect's pixel shader reads `TimeGain` and
+   `SunGainScale`, so its brightness follows the time of day: probable).
+   A day-or-night flag was not found: the same placement was hidden at
+   22:00 too.
 
 The blend state per family is from `check-dump` (confirmed for the
 frame); the formulas in 2 to 4 are not.
@@ -866,6 +893,8 @@ Corpus counts come from `census` over the extracted members.
     [Which placements free roam draws](WORLD_GEOMETRY.md#which-placements-free-roam-draws-engine-question-q4).
     Still open: the camera-to-zone lookup, and which instances of the
     shown vegetation tiles are drawn.
+12. Which gameplay state shows the `DIFF_GLOW_1` beacons (item 7 of the
+    recipe), and their render state.
 
 ## Reproduce
 
