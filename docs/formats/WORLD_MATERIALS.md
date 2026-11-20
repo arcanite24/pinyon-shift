@@ -453,7 +453,7 @@ big-endian:
 | levels | u32 | mip levels | confirmed |
 | format | u32 | the D3DFORMAT word, as in [The format word](#the-format-word) | confirmed |
 | marker | u32 | all ones | constant |
-| size | u32 | payload bytes: 1,024 (17,647 distinct entries), 2,048 or 4,096 | confirmed |
+| size | u32 | payload bytes: 1,024 (17,550 distinct entries), 2,048 (109) or 4,096 (526) | confirmed |
 | payload | size bytes | the texture as the console holds it: every level in one packed-tail region | confirmed |
 
 The 146 bundles hold 174,187 entries for 18,185 distinct records; a
@@ -472,9 +472,9 @@ region, 16-bit byte swap per the endian field. For the common 4 × 4
 DXT1 entry with three levels the levels are single blocks at byte
 offsets 256 (level 0), 32 (level 1) and 8 (level 2) of the payload, and
 the rest of the 1,024 bytes is zero. The payload stops at the last byte
-the levels touch, rounded up to 1,024 (17,647 entries) or a larger
-size; 18,161 of the 18,185 distinct entries fit their payload this way,
-24 non-square ones are read past it and are open.
+the levels touch, rounded up to 1,024 or a larger size; 18,161 of the
+18,185 distinct entries fit their payload this way, and 24 read past it
+with these rules and are open.
 
 **What the type-1 and type-3 textures hold.** Over all material slots
 that name one (`world-materials.py bundles`), by the slot's sampler and
@@ -807,22 +807,41 @@ What this settles for an engine:
   38); their layers are dark aerial forest photographs whose means are
   under (70, 66, 36). Grey belongs to the snow-and-rock atlas of the
   far `UberLOD` patches.
+- **Both layers render as the same dark warm brown.** For every hill
+  pixel of the raster beyond 300 m, the weight was interpolated from
+  the three vertices' R bytes: 6,039 pixels with w under 0.1 (`Blend_A`)
+  average (58, 45, 26) in the game, 2,701 with w over 0.9 (`Blend_B`)
+  average (66, 52, 32), and the 7,996 between them (60, 46, 27). On the
+  largest material (`MIDDIST_16`) the split is (38, 29, 17) against
+  (63, 49, 28). So the `Blend_B` layer is at most about 15 % brighter
+  than `Blend_A` and just as warm: red about twice blue in both. Its
+  texture mean is a neutral (36, 36, 25), so the warm cast comes from
+  the lighting and post chain, not the texture. Confirmed for this
+  frame. The raster ties render models only: the billboard trees in
+  front of the hills are not in it, so some pixels counted as hill may
+  be tree, which pulls both groups the same way.
 - **Distance haze is not measured.** The vertex shaders carry fog
   (`FogConsts2` (200, 4,000, 0.9, …), `FogColor2` a neutral grey
   0.2233; [Minimal recipe](#minimal-recipe-first-pass), step 4); the
   ramp's form was not read. The `UberLOD` peak's pixels are close to
   its atlas mean, so the haze is weak by day at this pose (probable).
 
-**Engine rule (interim).** Draw `H_VBLND*` hills as lerp(`Blend_A`,
-`Blend_B`, R byte / 255) with AO 1 and no lightmap by day, lit like the
-near terrain, and compare against the hill reference. A hillside that
-comes out pale grey in the engine is sampling something these
-materials do not hold here: check its record chain against the table
-above (for example a fallback, a layer from another LOD or zone
-model, or the `UberLOD` atlas drawn nearer than the game draws it). The
-exact engine view of the grey patches was not available to this side;
-if the patches persist, send the camera pose and the owning model, and
-this side will take a frame there.
+**Engine rule (interim, probable).** Draw `H_VBLND*` hills as
+lerp(`Blend_A`, `Blend_B`, R byte / 255) with AO 1 and no lightmap by
+day, and light them with the same warm sun as the near terrain
+(`sunColor` (0.97, 0.84, 0.58), [Minimal recipe](#minimal-recipe-first-pass), step 4), not a
+neutral gain. Target: the `Blend_B` vertices of a hill land within
+about 15 % of the `Blend_A` ones and keep red near twice blue, close to
+(66, 52, 32) and (58, 45, 26) on average at this pose. The engine frame
+`out/pop/a_02000.png` (`shift-engine`, 2026-11-20) shows pale grey-beige
+patches in bands on the hill ahead. Their shape matches the per-vertex
+layer choice, so they are most likely the `Blend_B` vertices (texture mean
+(36, 36, 25); not checked against the engine's draws),
+brightened by a neutral gain of about 2.5, which gives about (90,
+90, 62), a grey the game never shows there. If a check finds that the
+patches are not on `Blend_B` vertices, check their record chain against
+the table above (a fallback, a layer from another LOD or zone model, or
+the `UberLOD` atlas drawn nearer than the game draws it).
 
 ### Trees
 
@@ -1027,6 +1046,10 @@ cvar, confirm) to the road nearest (2665, 115, 1315) and later
 looking forward, back, left and right with the right stick. The cable
 and hill results above use the first stop's forward dump and the
 second stop's forward dump; the dumps were deleted after the analysis.
+A second run of the first stop alone (same pose, same four views, the
+same scenario cut after the first stop) gave the dumps for the
+GuardRail coverage with placed models (COLLISION); its first launch
+timed out before free roam and was relaunched once.
 
 ## Open questions
 
@@ -1036,7 +1059,7 @@ second stop's forward dump; the dumps were deleted after the analysis.
 3. Record types 1 and 3: answered 2026-11-20, they live in the
    `.bundle` members ([Small textures](#small-textures-bundle)). Still
    open: what the game binds for the 1,327 type-1 records in no bundle
-   (666 `AO`, `AOMap` and `Light_Map` slot uses), the 24 non-square
+   (666 `AO`, `AOMap` and `Light_Map` slot uses), the 24
    bundle entries that read past their payload, and whether the
    type-3 magenta is data.
 4. The 3 CAFF textures with a 196,604-byte payload.
