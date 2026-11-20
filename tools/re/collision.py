@@ -76,7 +76,14 @@ class Tile:
     size_b: int
     tail_magic: bytes
     file_size: int
+    routes: tuple[int, ...] = ()             # block A +60, count at +122
     problems: list[str] = field(default_factory=list)
+
+    def route_mask(self, route: int) -> int:
+        """The word mask a query uses while `route` is active: 0x8000
+        (always on) plus bit i where the tile's route list holds `route`
+        at index i (FORMAT-COLLISION, "Route groups")."""
+        return 0x8000 | (1 << self.routes.index(route) if route in self.routes else 0)
 
     def lattice(self) -> tuple[int, int]:
         return (round((self.box[0] + APRON - LATTICE_X0) / CELL),
@@ -95,6 +102,10 @@ def read_tile(path: str | os.PathLike) -> Tile:
     verts = [struct.unpack_from(">fffI", data, a + voff + 16 * i) for i in range(nv)]
     tile = Tile(int(Path(path).stem), (x0, z0, x1, z1), (gw, gh), (cx, cz, icx, icz), verts, [], [],
                 size_a, size_b, data[a + size_a:a + size_a + 4] if size_b else b"", len(data))
+    (nroutes,) = struct.unpack_from(">H", data, a + 122)
+    if nroutes > 15:
+        tile.problems.append("route list longer than 15")
+    tile.routes = struct.unpack_from(f">{min(nroutes, 15)}H", data, a + 60)
     for i in range(nt):
         o = a + toff + 32 * i
         flags, surface, word = struct.unpack_from(">BBH", data, o)
@@ -182,6 +193,10 @@ def cmd_stats(args) -> int:
     flags = collections.Counter()
     words = collections.Counter()
     tails = collections.Counter()
+    route_lists = collections.Counter()
+    route_ids = set()
+    stray_bits = 0
+    free_roam = collections.Counter()
     seen_core = set()
     seen_all = set()
     present = set()
@@ -198,6 +213,9 @@ def cmd_stats(args) -> int:
         counts["vertices"] += len(t.verts)
         counts["triangles"] += len(t.tris)
         counts["with second block"] += bool(t.size_b)
+        route_lists[len(t.routes)] += 1
+        route_ids.update(t.routes)
+        mask = t.route_mask(0)
         listed = set(i for ids in t.lists for i in ids)
         counts["unlisted triangles"] += len(t.tris) - len(listed)
         x0, z0 = t.box[0] + APRON, t.box[1] + APRON
@@ -209,6 +227,13 @@ def cmd_stats(args) -> int:
             flags[tri.flags] += 1
             words["0x8000" if tri.word == 0x8000 else "other"] += 1
             tails[tri.tail == 0x00FFFFFF] += 1
+            stray_bits += (tri.word & 0x7FFF) >> len(t.routes) != 0
+            if tri.word & mask:
+                free_roam["collide"] += 1
+                free_roam["collide only through route 0"] += not tri.word & 0x8000
+            else:
+                free_roam["skip"] += 1
+                free_roam[f"skip, surface {tri.surface}"] += 1
             seen_all.add(tuple(sorted((a, b, c))))
             cx, cz = (a[0] + b[0] + c[0]) / 3, (a[2] + b[2] + c[2]) / 3
             if x0 <= cx < x0 + CELL and z0 <= cz < z0 + CELL:
@@ -235,6 +260,9 @@ def cmd_stats(args) -> int:
         print(f"  {s:3d}: {surfaces[s]} ({up_by_surface[s]})")
     print("flag byte:", sorted(flags.items()))
     print("16-bit word:", dict(words), " tail all-ones-24:", dict(tails))
+    print("route list length: tiles", sorted(route_lists.items()))
+    print(f"distinct route numbers {len(route_ids)}; word bits past the tile's list {stray_bits}")
+    print("free roam (route 0 active):", dict(sorted(free_roam.items(), key=lambda e: -e[1])))
     if args.col:
         col = Path(args.col).read_bytes()
         w, h = struct.unpack_from(">II", col, 0)

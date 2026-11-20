@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `FORMAT-COLLISION` |
-| Status | draft for M3: the static collision mesh, its tiling and the per-triangle surface index are confirmed against the physics oracle; the surface table's columns are named but how the tyre model uses them is open (the tyre-model spec, item 5 of the engine's needs); prop collision shapes and a few per-triangle fields are not decoded |
+| Status | draft for M3: the static collision mesh, its tiling and the per-triangle surface index are confirmed against the physics oracle; the surface table's columns are named but how the tyre model uses them is open (the tyre-model spec, item 5 of the engine's needs); the route word and route lists (event closures) decoded 2026-11-20, free roam = route 0 observed; prop collision shapes, the category masks of car queries and the tail word open |
 | Written | 2026-11-19, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | `site/findings/world.toml` groups "Collision and cameras" and "Placements and routes"; `site/findings/objects.toml` group "Car dynamics" (the wheel blocks the check reads) |
 | Implements it | `shift-engine` (not yet), for plan item M3 |
@@ -165,8 +165,10 @@ start.**
 | 40 | f32 × 2 | grid cell size in x and z: 10 m | confirmed | |
 | 48 | f32 × 2 | their inverses | confirmed | |
 | 56 | u32 | offset of the grid table (the triangles' end) | confirmed | all tiles |
-| 60 | 64 bytes | mostly zero; small 16-bit pairs in some tiles and a small count at 120 in about a third | unknown | |
-| 124 | u32 | top bit set, in every tile | constant | |
+| 60 | 60 bytes | the tile's **route list**: u16 track route numbers (`Ribbon_00/TrackRoute<NNN>.xml`), as many as the count at 122 says (the longest holds 13; the mask has room for 15), the rest zero | confirmed (list); probable (route numbers) | the collision query reads it; [Route groups](#route-groups) |
+| 120 | u16 | zero in every tile | constant | |
+| 122 | u16 | number of entries in the route list, 0 to 13 | confirmed | the query reads it; no tile's triangles use a bit past it |
+| 124 | u32 | the tile's **active mask**, rewritten by the game when the active route changes; on the disc 0x80000000 in every tile | confirmed | the query reads its low 16 bits |
 
 **Vertex**, 16 bytes: x, y, z as f32 (game frame, metres; confirmed),
 then a u32 that is not decoded (it looks like four small signed bytes).
@@ -175,12 +177,12 @@ then a u32 that is not decoded (it looks like four small signed bytes).
 
 | Offset | Size | Field | Confidence | How |
 | --- | --- | --- | --- | --- |
-| 0 | u8 | flags; bit 0 is never set, bit 3 is set on all but 46 triangles, and bits 1 and 2 are set mostly on up-facing ones | unknown (bit pattern counted) | counts |
+| 0 | u8 | **query categories**: a query passes a category mask and takes the triangle only if they share a bit. Bit 3 is set on all but 46 triangles, bits 1 and 2 mostly on up-facing ones, bits 4 to 7 on a few. Bit 0 is never set on the disc: the game uses it as a scratch mark while it gathers triangles from several cells | probable (the test confirmed; what each category means unknown) | the collision query; counts |
 | 1 | u8 | **surface index** into `SurfaceTypesList` | confirmed | oracle wheels, 6,711 of 6,711 |
-| 2 | u16 | 0x8000 on 92 % of triangles, otherwise a small number, mostly on walls | unknown | counts |
+| 2 | u16 | **route word**: 0x8000 (collides whatever route is active) on 1,851,859 triangles; on the other 155,736 the top bit is clear and bit i (i under 15) means "collides while route i of the tile's route list is active" | confirmed | the collision query; [Route groups](#route-groups) |
 | 4 | u32 × 3 | the three corners, as byte offsets into block A: the vertex index is (offset − vertex offset) / 16 | confirmed | every reference lands on a vertex start |
 | 16 | f32 × 3 | unit normal | confirmed | |
-| 28 | u32 | 0x00FFFFFF on 89 % of triangles; three bytes per edge, perhaps neighbour or edge flags | guess | |
+| 28 | u32 | 0x00FFFFFF on 89 % of triangles; three bytes per edge, perhaps neighbour or edge flags. Neither the triangle gather nor the ground cast reads it | guess | negative: not used by the query |
 
 **Normal rule:** with corners a, b, c in the order stored, the normal is
 (b − a) × (c − a) normalised, in the game frame (all 2,007,593
@@ -196,6 +198,65 @@ touch the cell. Every triangle is in at least one list. A point query
 takes the tiles whose box holds the point, the cell under it, and tests
 that cell's triangles; it gave the same answers as testing every triangle
 of the tile at the points tried.
+
+### Route groups
+
+Event closures live in the same tiles as the open road: steep `Asphalt`
+sheets standing across side roads, plus a few barriers, that only some
+events use. The game filters them per query; nothing is loaded or
+unloaded.
+
+**The rule (confirmed).** A collision query takes a triangle only when
+both hold:
+
+- (route word AND (0x8000 OR the tile's active bits)) is not zero, and
+- (category byte AND the query's category mask) is not zero.
+
+The tile's active bits are the low 16 bits of block A +124. The game sets
+them from one **active route number** R, the same for every loaded tile
+and applied again to each tile as it streams in: if R is entry i of the
+tile's route list, +124 holds 0x80000000 OR (1 shifted left by i);
+otherwise 0x80000000, so only the 0x8000 triangles collide. Exactly one
+route is active at a time. A triangle's bits are positions in its own
+tile's list, so the same bit means a different route in another tile: an
+engine must translate per tile, never use one global mask.
+
+**Free roam (confirmed for R; the route-0 bit probable):** R is 0. The
+collision world is created with R = 0, and memory snapshots of a hidden
+free-roam run on the reference seed (one at the festival spawn by day,
+one after travelling to (−1615, 17, −1280) at night) read R = 0 in the
+collision world; in the second, all 91 loaded tiles held 0x80000000 at
++124, 51 of them with a route list (none listing 0). With R = 0 the free-roam mask of a tile is 0x8000, plus
+bit i in the 7 tiles whose route list holds 0. Over all tiles that
+collides 1,851,955 triangles and skips 155,640 (155,582 `Asphalt`, 44
+`Concrete`, 14 `Invisible`); over tile cores, 1,291,222 and 110,640
+(110,596 `Asphalt`, 107,740 of them steeper than normal y 0.7). 96
+triangles (64 `BumpyConcreteExtreme`, 32 `Invisible`) collide only
+through route 0: free-roam-only barriers that events remove.
+
+**During an event (probable):** R is the event's track route number, so
+its closures appear and route 0's free-roam barriers go. Example: tile
+2325 lists routes 134, 157, 160 and 210; its 26 triangles with word
+0x0009 (bits 0 and 3) are a closure for routes 134 and 210, and with R =
+0 they do not collide, which is why the car drives through them in free
+roam. The event-start code that sets R was not traced; that the number
+is the event's route is inferred from the data:
+
+- the 116 numbers in the tiles' lists are track route numbers: 115 have
+  a `TrackRoute<NNN>.xml` (15 has none, as on the render side), and for
+  103 of them the closure triangles lie a median 34 m from that route's
+  own transforms (waypoints, checkpoints, starts), against kilometres
+  from other routes';
+- exceptions: routes 21 to 31 share one set of 228 triangles kilometres
+  from all of their transforms, and routes 170, 204 and 213 lie 0.4 to
+  2.4 km from theirs (perhaps closures for a variant of the route);
+- render placements use the same numbers the same way
+  ([WORLD-GEOMETRY Q4](WORLD_GEOMETRY.md#which-placements-free-roam-draws-engine-question-q4)).
+
+**Category masks.** The ground cast (the one the cameras' snap to ground
+uses) passes 8, which takes every triangle but 46. The masks other
+queries pass (the car body and wheels) were not traced: an engine should
+ignore the category byte for now.
 
 ### Block B
 
@@ -370,7 +431,10 @@ up, and let the physics settle it. A route position is already about
 
 | Unknown | Engine default |
 | --- | --- |
-| Triangle flag byte, the 16-bit word, the tail word, the vertex's fourth word, block A bytes 60 to 123 | ignore; collide with every triangle |
+| The route word and route list | decoded: apply [Route groups](#route-groups) with route 0 in free roam |
+| Which category mask the car's wheels and body pass | ignore the category byte |
+| The tail word, the vertex's fourth word | ignore |
+| The event route of each event type (which code sets the active route) | the event's track route number (`Tracks` row's route file) |
 | Block B (`OWBB`) | skip it by its size |
 | How the game streams tiles | load by box around the car (above) |
 | How the tyre model uses the surface columns | `FrictionScale` as a grip multiplier until the tyre-model spec |
@@ -407,6 +471,11 @@ Counts over the player's base disc (`tools/re/collision.py stats`):
   non-degenerate triangles.
 - The surface counts in the table above; 50 distinct indices in use, the
   largest 62.
+- Route lists: 1,997 tiles have none, the longest has 13 entries; 116
+  distinct route numbers; no triangle sets a bit at or past its tile's
+  list length; every word is either exactly 0x8000 or has the top bit
+  clear. With route 0 active: 1,851,955 collide, 155,640 skip, 96 collide
+  only through route 0.
 - `ground` at the measured spawn's x and z (game frame) finds one
   up-facing `Asphalt` triangle 0.48 m under the settled body reference
   point (it lies in two tiles' boxes, so it is listed twice).
