@@ -222,8 +222,12 @@ highest q and wins those two tables.
 | v4 `gamedb.slt`, disc + v4 tables | 5,187 | 4,899 | 191 (176, 176) | |
 | v4 + 21 packages merged (SPEC-V4-CONTENT), all three sources | 5,501 | 5,498 | 250 (250, 250) | 62 of 62 |
 
-In the v4 database alone the unresolved references are the 15 package
-cars' names and 36 Rally events; the packages supply both. With
+In the v4 database with the disc and v4 tables, the 288 unresolved
+references are rows whose text only the packages carry: 15 package cars
+(name and model), 36 Rally events (name, description, sponsor, short
+name, restriction text), 34 Rally tracks (two names each), Rally's
+environment (four columns), two content offers (two columns) and the two
+`RallyWristbandLevels` names. With
 everything merged, three references resolve nowhere: two
 `RallyWristbandLevels.Name` (no table has that name's hash) and one
 `Livery_Decals.DisplayName` (its key is in no `Livery_Decals` table).
@@ -288,6 +292,7 @@ Counts over the player's disc and the reference install
 ```text
 python -I tools/re/stringtables.py stats --state-root <preview state root>
 python -I tools/re/stringtables.py stats --db .local/game/base/media/db/gamedb.slt
+python -I tools/re/stringtables.py stats --state-root <preview state root> --no-packages --db .local/re/cars/db/v4-db_gamedb.slt
 ```
 
 The merged database is the one `tools/re/car-list.py` caches.

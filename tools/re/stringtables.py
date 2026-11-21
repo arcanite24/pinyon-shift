@@ -77,9 +77,14 @@ def stats(args) -> int:
     game, extractor = args.game, args.extractor
     folder = game / "media/stringtables"
     print("## Languages on the disc")
+    listing: dict[str, list[str]] = {}
     for archive in sorted(folder.glob("*.zip"), key=lambda p: p.stem.lower()):
         infos = zipfile.ZipFile(archive).infolist()
-        print(f"- {archive.stem}: {len(infos)} members, {sum(i.filename.lower().endswith('.str') for i in infos)} tables")
+        names = sorted(i.filename.lower() for i in infos if i.filename.lower().endswith(".str"))
+        print(f"- {archive.stem}: {len(infos)} members, {len(names)} tables")
+        listing[archive.stem] = names
+    same = [lang for lang, names in listing.items() if names == listing["EN"]]
+    print(f"- same table names as EN: {len(same)} archives ({', '.join(same)})")
 
     english = archive_tables(folder / "EN.zip", extractor, None)
     methods = collections.Counter(i.compress_type for i in zipfile.ZipFile(folder / "EN.zip").infolist())
@@ -131,7 +136,7 @@ def stats(args) -> int:
         print(f"\n## v4: {len(v4)} English tables, {sum(t.lower() not in base_names for t, _ in v4)} new")
         overlay(text, v4)
         packages = []
-        for package in sorted((args.state_root / CONTENT).iterdir()):
+        for package in [] if args.no_packages else sorted((args.state_root / CONTENT).iterdir()):
             for source in (package / "Media/DLCZips").glob("StringTables_pri_*"):
                 packages.append((int(source.stem.split("_")[-1]), package.name, source))
         print(f"\n## Packages: {len(packages)} string-table sources")
@@ -189,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     command = sub.add_parser("stats", help="print the spec's counts")
     command.add_argument("--game", type=Path, default=REPO / ".local/game/base")
     command.add_argument("--state-root", type=Path, help="preview state root with title-update-v4/ and user/")
+    command.add_argument("--no-packages", action="store_true", help="stop after v4's tables")
     command.add_argument("--db", type=Path, default=REPO / ".local/re/cars/db/merged.slt")
     command.add_argument("--extractor", type=Path,
                          default=REPO / "out/build/win-amd64-release/pinyon_shift_fh1_archive_extract.exe")

@@ -71,7 +71,7 @@ A package folder holds:
 | `spa.bin` | achievements and their icons (Rally and 1000 Club only; Rally's repeats v4's 60, 1000 Club's adds 216 to 225) |
 
 Every official content archive uses priority 65; string-table archives
-use 1,152 to 2,850; UDLC uses 99 for its content and 99,729 for its
+use 1,151 to 2,850; UDLC uses 99 for its content and 99,729 for its
 strings. Archive members are compressed with methods 21 (LZX, the
 project's extractor), 8 or 0.
 
