@@ -150,9 +150,68 @@ choices):
   (1 − r × `TorqueCutFactor`), r rising linearly from 0 at
   `StartTorqueCutDistance` to 1 at `MaxTorqueCutDistance`;
 - otherwise a mode drawn from `AIRubberbandModeChoices` by relative
-  frequency: none, under-braking or under-cornering (by its `Amount`),
-  over-braking or over-cornering, or a lag;
+  frequency (below);
 - `MaxRubberbandingEffectDistance` has no effect (probable).
+
+**When a mode is drawn.** The mode is drawn again whenever the AI's race
+place changes or its gap crosses one of `StartRubberbandingDistance`,
+`StartTorqueCutDistance`, 0 (level with the player) or
+−`DistBehindForTorqueBoost` (confirmed). It ends when the conditions above
+fail; the AI then goes back to its rolled braking and cornering.
+
+**The draw.** The rows of the AI's `AIRubberbands_id` are taken in `Id`
+order; their `RelativeFrequency` values are summed into a running total, a
+uniform number u in [0, 1) is drawn, and the first row whose running total
+is at least u wins (the last row if none). The totals are not normalised:
+every multi-row set on the disc sums to 1.0, and the single-row sets
+(frequency 100) always win. `Region` selects a set of up to three rows;
+every row on the disc is region 0, and the region is 0 unless a per-place
+table is switched on (no stock data does; probable). An id with no row uses
+three built-in choices: under-cornering (running total 0.67, `Amount`
+0.45), under-braking (0.96, 0.35) and over-braking (1.0, 1.0).
+
+**Mode ids** (`AIRubberbandModes_id`; confirmed from the mode names and
+the mode switch, and modes 3, 4 and 8 checked on three oracle races).
+"Braking" and "cornering" are the AI's two performance scalars, the values
+the skill roll sets (row minimum to maximum) and catch-up pulls towards 1.0
+and 1.25:
+
+| Id | Mode | Effect while on |
+| --- | --- | --- |
+| 0 | none | the rolled braking and cornering |
+| 1 | under-braking | braking = max(the skill row's braking minimum − `Amount`, 0.25); cornering as rolled |
+| 2 | under-cornering | cornering = max(the row's cornering minimum − `Amount`, 0.25); braking as rolled |
+| 3 | over-braking | braking = 1 + `Amount`; cornering as rolled |
+| 4 | over-cornering | cornering = 1 + `Amount`; braking as rolled; the cornering grip term below is off |
+| 5 | throttle lag | both as rolled; a throttle lag of `Amount` (unit open) |
+| 6 | brake lag | both as rolled; a brake lag of `Amount` |
+| 7 | throttle and brake lag | both as rolled; both lags of `Amount` |
+| 8 | torque cut (not in the table: chosen by distance) | braking and cornering = the row's minima; torque cut as above |
+
+So `Amount` is an absolute change to a scalar, not a factor, and does not
+depend on the gap, the skill or the difficulty. The disc uses only modes 0,
+3 (`Amount` 6.5, braking 7.5) and 4 (`Amount` 4.5, cornering 5.5), at 3 to
+10 % of draws (rows 5 to 10; rows 1 to 4 and 21 to 44 are none only). A
+scalar far above the catch-up ceiling makes the AI plan its braking or
+corner speed as if it had several times its grip, so it arrives too fast:
+a deliberate mistake by a leading AI. With the planner of "Following the
+line", 7.5 means braking from 7.5 × 2.0 × g and 5.5 a corner speed of
+√5.5 ≈ 2.3 times the nominal one; how the title's own planner uses the
+scalar is not decoded. The lag modes are not used on the disc.
+
+**How long the mistake lasts (measured).** In the oracle traces (2 Hz) the
+scalar 1 + `Amount` held for 1 to 4 samples (0.5 to 2 s) and then fell
+back to the rolled values while the mode id stayed set until the next
+draw: in 3 races, 32 over-braking and 17 over-cornering samples showed the
+raised scalar, and 4 and 17 more showed the mode with the rolled values.
+What restores the scalar is open; interim: hold the mistake for 1 s, then
+use the rolled values until the next draw.
+
+**Skill-level cheat terms (no effect on the disc).** `AISkills` also has
+`NominalCheatLevel` and `TorqueBoostCheatLevel`, 0 on every row. Modes 0,
+5, 6 and 7 reapply the nominal level and modes 1 to 4 and 8 set it to 0; a
+level L scales two driving terms by 1 + 0.025 L and 1 + 0.05 L (what they
+drive is open). An engine can ignore the level while the data has 0.
 
 Checked on `FR22`: the two leaders were in a rubber-band mode on 97 and
 98 % of their samples (2 a second), the third on 71 %, and the cars
@@ -165,6 +224,13 @@ of 200.5 m, which is 1 − (200.5 − 140)/(500 − 140) × 0.4 = 0.933 for row 
 `StartCatchUpDistance` + `CatchUpGapPerPosition` × places behind, off
 below `StopCatchUpDistance` + the same; while on, `CatchUpFactor` pulls
 braking towards 1.0 and cornering towards 1.25. No torque.
+
+**AI-only grip terms.** The AI controller also writes the tyre's AI grip
+factor ([CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean)): a term
+on dirt (the rule is there), a cornering term that over-cornering switches
+off, a heavy-braking term and a term set on entering some controller
+states. On the oracle lap all but the dirt term were 0; their sizes in a
+race are open (interim: 0).
 
 **Code-only boosts (probable):** a race-start torque boost by grid place
 (0.4 on pole down to 0.1 last, held for 300 m, gone over the next 700 m)

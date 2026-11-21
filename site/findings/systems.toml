@@ -497,6 +497,16 @@ source = """docs/FEATURE_BACKLOG.md FB-12.6; src/pinyon_shift_runtime_hooks.cpp 
 
 [[finding]]
 group = """AI opponents"""
+base = """sub_82B89F10, sub_829AC770, sub_82B811C8, sub_82B84340"""
+name = """rubber-band mode draw and effects"""
+what = """The mode switch of the rubber-band state. Gap past `StartTorqueCutDistance` (config `+0x1A8`) gives mode 8; otherwise, when the car's flag `+0x491` is set, a uniform draw from the controller's random source walks the running totals of the row's choices (the loader `sub_829AC770` sums `RelativeFrequency` in `Id` order without normalising; three choices per `Region`, region from a per-place float table at `0x83338734` when on, else 0 from `0x8329F20C`). The chosen mode goes to controller `+0x9C` and its `Amount` to `+0xA0`. Effects on the skill object (controller `+0x40`; braking `+0x80`, cornering `+0x84`, rolled values at controller `+0xE4`/`+0xE8`): 0 none, rolled values; 1 under-braking, braking = max(row braking minimum − Amount, 0.25); 2 under-cornering, the same for cornering; 3 over-braking, braking = 1 + Amount; 4 over-cornering, cornering = 1 + Amount and the skill byte `+0x88` cleared, which turns the driver's cornering grip term (`+0x280`, flag `+0x27C`, `sub_82B82FB0`) off; 5 throttle lag, 6 brake lag, 7 both (flags controller `+0xAA`, `+0xA9`, lag Amount at `+0xAC`); 8 torque cut, braking and cornering = the row minima. Modes 0 and 5-7 reapply `NominalCheatLevel` through `sub_82B811C8` (level L: driver `+0x88` = 1 + 0.025 L, `+0x94` = 1 + 0.05 L, `+0x2E8` = L), the others set level 0; every stock row has level 0. A missing row id gets three built-in choices: mode 2 (total 0.67, Amount 0.45), 1 (0.96, 0.35), 3 (1.0, 1.0). A new draw happens when the AI's place changes or the gap crosses `StartRubberbandingDistance`, `StartTorqueCutDistance`, 0 or −(skill config `+0x158`). Disc: only modes 0, 3 (Amount 6.5) and 4 (Amount 4.5) appear."""
+how = """Generated code; the mode names' string order matches the switch; checked on the m5-fr22-a, m5-fr22-b and m5-fr16-a oracle traces (mode 3 with braking 7.500, mode 4 with cornering 5.500, mode 8 with the skill-50 minima 0.686/0.630), 2026-11-20."""
+confidence = """confirmed"""
+note = """In the traces the raised scalar held 1-4 samples (0.5-2 s) and then fell back to the rolled values while the mode id stayed (32 + 17 raised samples, 4 + 17 with the rolled values); what restores it is open. The lag unit and what the cheat-level terms drive are open."""
+source = """docs/specs/RACE_AI.md#difficulty-and-rubber-banding"""
+
+[[finding]]
+group = """AI opponents"""
 base = """sub_82B84610"""
 name = """catch-up"""
 what = """While no mode is on and the player leads: on above `StartCatchUpDistance` + `CatchUpGapPerPosition` × places behind, off below `StopCatchUpDistance` + the same. While on, `CatchUpFactor` (skill object `+140`) pulls braking toward 1.0 and cornering toward 1.25 (`sub_82B82F18`, `sub_82B82FB0`); it adds no torque. 0 is neutral."""
