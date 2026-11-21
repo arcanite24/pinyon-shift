@@ -856,3 +856,23 @@ how = """Generated code; heading strings; the oracle finish screen (m5-fr22-a) s
 confidence = """probable"""
 note = """Where the difficulty and assist bonus percentages come from (CAssistDiffBonusDataSrc classes, one per assist) is open."""
 source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Gameplay systems"""
+base = """sub_82611EA0 (HorizonFeats.xml reader), 0x8201FA40 (skill type id and name table, 54 entries), sub_825A4AC0 (one skill's reader), sub_82624CD8 (feat manager update), sub_8264E300 (HUD chain message states)"""
+name = """skills (HorizonFeats) and the skill chain"""
+what = """The skill manager reads `HorizonFeats.xml` (media/gametunablesettings.zip; v4 adds only `RallyMinRaceTime` 10.0 to `Pass`): the root's WorldCollisionThreshold 12, CarCollisionThreshold 12, MinSpeedToCancelFeats 10, DelayAfterCancelling 3 s and TagAwardInterval 0.3 s at manager +0x188 to +0x198, then one block per skill type in the id order of the table at 0x8201FA40 (54 types: 0 Burnout ... 14 Destruction, 15-25 playground skills, 26 Multiplier, 27-45 combinations, 46-53 smash specials), each with RetriggerDelay (+0x18), AwardDelay (+0x1C) and four grades (measure and `Fame` points). The Multiplier block's grades are 3 skills -> 2 and 6 skills -> 3. The HUD's chain message runs a small state machine in which state 3 is the chain lost and plays the PlayerLosesSkillChain dialogue once."""
+how = """Reading the reader's calls and the name table in Ghidra and the generated code; the values from the disc and v4 files (2026-11-21)."""
+confidence = """confirmed"""
+note = """Confirmed: the ids, the field layout and the data. Probable: banking as multiplier x chain points and the cancel rule from the root attributes. Open: each detector's measure, the time without a skill that banks a chain (not in the data), the collision thresholds' unit; the update function sub_82624CD8 was not read in detail."""
+source = """docs/specs/SKILLS_POPULARITY.md"""
+
+[[finding]]
+group = """Gameplay systems"""
+base = """Fame.xml, SponsorshipChallenges.xml, Events.PopularityPointsReq; sub_82802180 (popularity bar level-up loop), sub_831D2D60 (Hud_FameLevelUp sound)"""
+name = """popularity ladder and what ranks unlock"""
+what = """`Fame.xml` gives 249 targets, rank 249 at 15,000 points to rank 1 at 2,042,782 (step 4,500 growing by 15, 22.5, 45 and 112.5 per rank over four bands), with dialogue lines at nine ranks and radio festival updates at eight. `Events.PopularityPointsReq` holds a rank on ten showcase events (250, 225, 200, 175, 150, 125, 100, 75, 50, 1; 999 or 99,999 on six career-type-9 rows, 0 on the rest), and the Fame sponsor (`FameRankChallenge`) pays 5,000 to 100,000 credits at ten ranks. The HUD bar's update raises the shown rank one target at a time and plays the level-up sound for each."""
+how = """The files and the merged database read 2026-11-21; the bar's update in Ghidra."""
+confidence = """probable"""
+note = """Confirmed as data; that PopularityPointsReq is a rank (not points) is probable from its values. `OnlineFame.xml` (ranks 2-5 at 500-10,000) is the online ladder."""
+source = """docs/specs/SKILLS_POPULARITY.md#popularity"""

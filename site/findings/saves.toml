@@ -281,3 +281,13 @@ how = """Decoded with `tools/re/collectibles.py profile` from three decrypted bo
 confidence = """confirmed"""
 note = """The distance unit is that of `Main/TotalDistanceDriven` (probable metres). Found barns read status 2, not the 0 or 1 the state functions set during discovery."""
 source = """docs/specs/FREEROAM_COLLECTIBLES.md Profile record; tools/re/collectibles.py"""
+
+[[finding]]
+group = """Profile values"""
+base = """ForzaProfile class-serialised tail, Player0 (CPlayerState v13)"""
+name = """popularity points in the player state"""
+what = """The probable home of the popularity points is the last 32-bit float of the `Player0` record (CPlayerState, version 13, 51-byte payload) in the first tail block: 33,649.07 and 37,561.42 on the two exported saves, both inside rank 245's band of `Fame.xml`. `Main/MaxSkillsScore` and `Main/MaxSkillsCarOrdinal` hold the best banked chain and its car (17,515 in 633; 25,850 in 1392); `Main/XP` is the wristband points."""
+how = """Reading both exported profile bodies (shift-engine out/profile) field by field and the record's payload (2026-11-21)."""
+confidence = """guess"""
+note = """Not yet checked against the rank the game shows for the same save, and the rest of the payload (a position and orientation, flags) is not decoded."""
+source = """docs/specs/SKILLS_POPULARITY.md#the-save"""
