@@ -7488,6 +7488,47 @@ void PinyonShiftAiTraceDrive(PPCRegister& r3) {
        {"torque", fmt::format("{:.3f}", LoadGuestF32(controller + 216))},
        {"skill_id", fmt::format("{}", static_cast<int32_t>(LoadGuestU32(config + 280)))},
        {"rubber_band_id", fmt::format("{}", static_cast<int32_t>(LoadGuestU32(config + 368)))}});
+  // SPEC-RACE-AI speed planner (Q53): once per driver, its planner scalars
+  // (+0x88..+0xA0) and the three 40-entry capacity tables the constructor
+  // sub_82B8F368 fills from the car dynamics (lateral +552, braking +576,
+  // forward +600; data pointer at +12, count at +16), with the car's mass
+  // (body +0x160, body = dynamics interface at driver +800 minus 0xAD0).
+  const uint32_t driver = LoadGuestU32(skill + 68);
+  if (!PinyonShiftGuestRangeReadable(driver, 0x3A0)) return;
+  {
+    static std::mutex dumped_mutex;
+    static std::unordered_map<uint32_t, bool> dumped;
+    std::lock_guard lock(dumped_mutex);
+    if (dumped[driver]) return;
+    dumped[driver] = true;
+  }
+  auto table = [&](uint32_t base) {
+    const uint32_t data = LoadGuestU32(driver + base + 12);
+    const int32_t count = static_cast<int32_t>(LoadGuestU32(driver + base + 16));
+    std::string out;
+    if (count <= 0 || count > 64 || !PinyonShiftGuestRangeReadable(data, uint32_t(count) * 4)) return out;
+    for (int32_t i = 0; i < count; ++i) {
+      if (i) out += ',';
+      out += fmt::format("{:.4f}", LoadGuestF32(data + uint32_t(i) * 4));
+    }
+    return out;
+  };
+  const uint32_t dynamics = LoadGuestU32(driver + 800);
+  const float mass = PinyonShiftGuestRangeReadable(dynamics - 0xAD0u, 0x200)
+                         ? LoadGuestF32(dynamics - 0xAD0u + 0x160) : 0.0f;
+  std::string scalars;
+  for (uint32_t off = 0x88; off <= 0xA0; off += 4) {
+    if (!scalars.empty()) scalars += ',';
+    scalars += fmt::format("{:.4f}", LoadGuestF32(driver + off));
+  }
+  pinyon_shift::diagnostics::RecordEvent(
+      "ai.tables", {{"controller", Hex32(controller)}, {"driver", Hex32(driver)},
+                    {"skill_id", fmt::format("{}", static_cast<int32_t>(LoadGuestU32(config + 280)))},
+                    {"mass", fmt::format("{:.3f}", mass)},
+                    {"drivetrain", fmt::format("{}", PinyonShiftGuestRangeReadable(dynamics, 0xA00)
+                                                          ? static_cast<int32_t>(LoadGuestU32(dynamics + 0x9D8)) : -9)},
+                    {"scalars_88_a0", scalars}, {"lateral", table(552)},
+                    {"braking", table(576)}, {"forward", table(600)}});
 }
 
 // Which path gave the AI their skills: the event's AISkill<difficulty>
