@@ -442,7 +442,7 @@ to the archive member with the same bytes):
 | `carbon_fiber` | `nodamage_LOD0` | `carbonFiber` | `carbonFiberNormal` (Shared) |
 | `bumper_frame`, `grille1` | `nodamage_LOD0` | `bumper_frame`, `grille1_alpha` (Shared) | |
 | lamps: `taillight2S`, `taillightst`, `tail_light_lod0`, `reverse_light_lod0`, `indicator_left`, `indicator_right`, `xenonhead`, `slorange`, `textured_reflector`, `numplate`; `drlwhite` (no slot 0) | `nodamage_LOD0` | `lights_LOD0` | |
-| interior: `leather`, `cloth`, `plastic`, `solid`, `mottled`, `headliner` | (`nodamage_LOD0` on some) | `interior_LOD0` | `interior_emissive_LOD0` on some |
+| interior: `leather`, `cloth`, `plastic`, `solid`, `mottled`, `headliner` | none (a body atlas seen here is left over from the previous draw; see [Cockpit interior and mirrors](#cockpit-interior-and-mirrors)) | `interior_LOD0` | `interior_emissive_LOD0` on some |
 | interior with normal maps: `bump_leather`, `bump_plastic`, `bump_stitching` | | `interior_LOD0` | `leather_NRM`, `plastic_NRM`, `stitches_BUMP` |
 | gauges: `gauge_emissive`, `z_gauge_emissive_alpha` | | `interior_LOD0` | `interior_emissive_LOD0` |
 | glass: `window`, `glass` | | | slot 7: a small texture shared by several files (environment or a flat swatch; not settled) |
@@ -467,6 +467,95 @@ size; LOD1-5 were not in the showroom frame).
   `gauge_needle` and `digital_gauge`;
 - tyres: `tire` (in car models), `sidewall`, `tread` (tyre models);
 - rims: `rim`, `inner_rim`, `outer_rim`, `wheel_black`, `blur_lip`, `hub`.
+
+### Cockpit interior and mirrors
+
+The cockpit model's interior techniques take their colour from
+`interior_LOD0` alone. Established on two cars: the shaders, constants
+and vertex fetches from the showroom frame dump of the HPD Rally Fit
+(the showroom draws the cockpit model with the UI effect), and the
+texels of the R34 (`NIS_SkylineGTRVSpecII_02`) read from its files. No
+R34 cockpit frame dump was taken, so the R34 part is static.
+
+**What multiplies the texel.** Nothing but a per-technique scalar and
+the lighting:
+
+  albedo = texel(`interior_LOD0`, UV0′) × S
+
+where UV0′ is the vertex's UV0 through the sub-section's UV0 transform
+and S is the technique's scale constant. The albedo is then lit like the
+other car parts (spherical-harmonic ambient, the key light times the
+shadow mask, a weak specular, then fog). There is no colour constant in
+these shaders, no interior colour column in the database, and the
+carbin's undecoded sub-section bytes are identical on every R34 cockpit
+sub-section, so they hold no per-material colour.
+
+| Technique | Scale constant | Value in the dump |
+| --- | --- | --- |
+| `plastic` | `CockpitPlasticPaintScale` | 0.5 |
+| `mottled` | `CockpitPlasticPaintScale` | 0.35 |
+| `gauge_emissive` | `CockpitPlasticPaintScale` | 1.0 |
+| `bump_plastic` | `CockpitPaintScale` | 0.3 |
+| `cloth`, `solid` | `PaintScale` | 0.5 |
+
+The values are effect defaults: the HPD's `ShaderSettings.xml`
+overrides none of these techniques, and neither does the R34's (it only
+sets `CockpitNormalScale` on `bump_leather`), so the same values apply
+to the R34 (probable). A car's `ShaderSettings.xml` can override them
+per technique (`<cockpit_metal><PaintScale value="0.3"/>` on the HPD).
+
+The texels are already dark. Means of the R34's `interior_LOD0` at each
+technique's transformed UV0 (sRGB, 0 to 255, over the sub-section's
+vertices):
+
+| Part | Technique | Mean RGB |
+| --- | --- | --- |
+| `interior` | `plastic` (the dash, 17,073 vertices) | 24, 22, 24 |
+| `interior` | `solid` | 8, 7, 8 |
+| `interior` | `cloth` | 20, 19, 20 |
+| `interior` | `leather` | 29, 28, 29 |
+| `interior` | `mottled` | 49, 49, 50 |
+| `interior`, `steering_wheel` | `bump_plastic2` | 11, 9, 11 |
+| `steering_wheel` | `plastic`, `bump_leather` | 11, 9, 11 |
+| `seatL`, `seatR` | `leather` / `cloth` / `plastic` | 52, 53, 52 / 23, 22, 23 / 21, 14, 16 |
+| `interior` | `headliner` | 159, 163, 162 |
+| `interior` | `metal` | 168, 170, 170 |
+
+So the dash, wheel and seats are near black and only the headliner and
+metal trim are light. Many sub-sections have a UV0 scale near 0.005:
+they sample one small swatch of the atlas (the wheel's plastic sits at
+U ≈ 0.95, V ≈ 0.98), so a renderer that skips the UV transform reads
+the wrong texels. The texel alpha is 0 over the whole diffuse area and
+the `plastic` shader does not use it: it is not a paint mask (its
+meaning in the other interior techniques is open).
+
+**Slot 0.** The interior shaders have no slot-0 sampler. The body atlas
+seen in slot 0 at some interior draws is left over from the previous
+draw. At the interior UVs the body atlas holds white texels with alpha 0
+(paint texels), so reading it gives a white interior.
+
+**UV set.** UV0 (vertex bytes 8 to 11) with the sub-section's first four
+transform floats. The effect calls this set "uv1": its vertex constant
+`uv1CompressionFactors` equals the sub-section's UV0 transform exactly
+(three mirror draws). The `plastic`, `mottled` and `gauge_emissive`
+vertex shaders fetch only UV0, so this is confirmed for them; `cloth`,
+`solid`, `metal` and the bump techniques also fetch UV1 (bytes 12 to
+15), probably for a tiled detail or normal map (`CockpitClothTextureScale`),
+and their `interior_LOD0` read is probably UV0 too (probable). On the
+R34 most interior sub-sections have near-identical UV0 and UV1
+transforms, so the two agree there.
+
+**Mirrors.** `mirrorLeft`, `mirrorRight` and `mirrorMiddle` use a mirror
+shader with `mirrorSamplerDefault` in slot 1, `mirrorUsesCubeMap` off,
+both environment cubes, and a horizontal band per mirror
+(`mirrorRightMinX` 0.7 to `mirrorRightMaxX` 1.0, `mirrorMiddleMinX` 0 to
+`mirrorMiddleMaxX` 1.0; the left mirror's constants were not read). In
+the showroom the bound texture is a 32 × 32 8_8_8_8 texture of zeros, so
+the mirrors show black plus the environment terms (confirmed). While
+driving the sampler is probably a rear-view render target, each mirror
+showing its band of it (probable: the sampler name, the bands, and the
+`HalfRateMirror` render setting; no cockpit dump was read). Interim:
+draw the three mirror techniques flat near-black.
 
 ## Body atlas
 
