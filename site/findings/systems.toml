@@ -748,3 +748,70 @@ confidence = """probable"""
 note = """Static only: a reader through another copy of the object would be missed."""
 negative = true
 source = """docs/CONSOLE_ERA_RESEARCH.md Recorded and not pursued"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_824C7390"""
+name = """event prize lookup"""
+what = """Returns the event's `Events.CashPrize` for the results computation; career style 6 returns a fixed 50,000 instead under a profile condition (probable: the style's first win)."""
+how = """Generated code; the query string names the column."""
+confidence = """confirmed"""
+note = """The style 6 condition is probable."""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_82619798"""
+name = """career race reward computation"""
+what = """Per racer after a race: credits = the prize split by the mode's `WinningsDistribution` from `CareerRaceModes.xml` (default C×(N−p+1)/N truncated; WinnerTakesAll C to 1st; TopThreeFinish C, C/2, C/4; N = 1 gives 0), rounded by `sub_825F4270`, times an online multiplier (`sub_82866780`, 1.0 offline), into result `+0x00`; not-finished states (2, 5) get 0. Career wristband points come from `sub_82602B40` into `+0x2C`; `sub_82602DC8` adds a second term into `+0x0C` and the total `+0x14`, floored at 0. Without a career event it instead builds (base `+0x2C` + bonus `+0x30`, `sub_82612AB0`) × three multipliers `+0x38`, `+0x3C`, `+0x40` (the last two at least 1.0) + 0.5, floored, into `+0x34` (probable: free-play/online XP)."""
+how = """Generated code; WinningsDistribution names from CareerRaceModes.xml, 2026-11-20."""
+confidence = """confirmed"""
+note = """The non-career path's multipliers and the `+0x0C` term are open. `EventScoring` and `Events.CreditsMultiplier` have no reader."""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_825F4270"""
+name = """prize rounding"""
+what = """Rounds a credit amount to two significant figures, half up: 0 below 10, else floor(x/s + 0.5)×s with s = 10^(floor(log10 x) − 1)."""
+how = """Generated code."""
+confidence = """confirmed"""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_82602B40"""
+name = """wristband points by improvement"""
+what = """Festival races (career style 1) only: points = `WristbandScoring` for level `Events.Level` (negative as 0) and the place, minus the points of the previous best place in `Career_EventResults`, at least 0."""
+how = """Generated code; table and column names from the query strings."""
+confidence = """confirmed"""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_82607BF8"""
+name = """race and event result records"""
+what = """Writes `Career_RaceResults(RaceId, Place)` (insert, or update when better) and `Career_EventResults(EventId, Place, RivalsBeaten)`: event place = the worst best place over its races (9 if one is unraced); insert (id, place, 0) and set a first-completion flag, else update when better; place 1 sets a won flag. A distinct-events-won count drives an achievement."""
+how = """Generated code; table names from the query strings."""
+confidence = """confirmed"""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_82618F58"""
+name = """profile stats on a finished race"""
+what = """Applies a race result to the profile: `Main/Credits` (setter `sub_824F2FA0`, clamped to 999,999,999; getter `sub_824E4F78`) and `Main/TotalWinnings` + credits, `Main/OnlineWinnings` online only, `Main/TotalRepairs`, `Main/DistanceDriven`, `Main/TopSpeed` and `Main/LongestJump` (max), `Main/NumRaces` when finished, `Main/NumVictories` for 1st, `Main/NumPodiums` for 1st-3rd in some modes, `Main/TimeIn{Street,Festival,Exhibition}Races` by mode; then the points go to the progression object (`sub_82623098`)."""
+how = """Generated code; key strings."""
+confidence = """confirmed"""
+note = """Which modes count podiums is open."""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_8277E4C8"""
+name = """reward breakdown lines"""
+what = """Builds the results reward breakdown from heading strings in this order: Finished bonus, Bounty, Mileage, Session size, Skills, Nemesis, Difficulty, Wristband, then a total; values come from the results UI object."""
+how = """Generated code; heading strings; the oracle finish screen (m5-fr22-a) shows `FINISHED 3RD PLACE` with Continue, Restart, Race Results and View Replay."""
+confidence = """probable"""
+note = """Where the difficulty and assist bonus percentages come from (CAssistDiffBonusDataSrc classes, one per assist) is open."""
+source = """docs/specs/EVENT_REWARDS.md"""

@@ -67,6 +67,12 @@ Pinyon Shift's **AI OPPONENTS** setting ([Playing](playing.md#ai-opponents)) rew
 
 {{findings:systems/AI opponents}}
 
+## Race rewards
+
+A finished career race pays a share of the event's prize by place and mode, rounded to two significant figures, and festival races add wristband points for an improved place only. The result goes to two profile tables (best place per race and per event) and to the profile's stat counters.
+
+{{findings:systems/Race rewards}}
+
 ## Wheel force feedback
 
 With a wheel that reports force feedback, the game does not rumble it through the controller call. It drives the wheel through the kernel's XInputdFF calls instead, as it drove the Microsoft Wireless Racing Wheel: it downloads five effects (inertia, friction, damper, a spring that stiffens with speed and a constant force), starts them, then updates the constant force every frame. The SDK answers those calls, and its raw wheel path (**F6 > CONTROLS > RACING WHEEL > SEPARATE DEVICES**, [Playing](playing.md#racing-wheels)) plays them on the wheel.

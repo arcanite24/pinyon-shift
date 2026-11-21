@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-EVENTS` |
-| Status | first playable draft for M5: the event-to-route chain, route files, grid, start/finish line, laps, countdown and finish confirmed or measured on two oracle races (one circuit, one festival sprint); checkpoint races, wrong-way and reset rules, rewards and the results screen's contents are interim |
+| Status | first playable draft for M5: the event-to-route chain, route files, grid, start/finish line, laps, countdown and finish confirmed or measured on two oracle races (one circuit, one festival sprint); checkpoint races, wrong-way and reset rules, the results screen's contents are interim; rewards are in SPEC-EVENT-REWARDS |
 | Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [content findings](../../site/findings/content.toml), group "Events and career" (event definition, routes and AI lines, race route files, race grid and start, race countdown, race finish); [systems findings](../../site/findings/systems.toml), "race statistics and finish" |
 | Implements it | `shift-engine` events module (not yet) |
@@ -42,7 +42,7 @@ counts on the whole disc.
 | opponents | `EventParticipants` (742 rows, 112 events) | per row: `AIPlayerID` → `AIPlayers`, and the car: the column named `Ordinal` holds the car's `Data_Car.Id` (confirmed: the eight cars loaded for `FR22` are exactly its seven rows' cars and the player's) |
 | difficulty | `Events.AISkill*`, `AITemperament*`, `AIRubberband*` | [SPEC-RACE-AI](RACE_AI.md#difficulty-and-rubber-banding) |
 | grid | `Events.PlayerGridPosition` and the route file's start slots | below |
-| prizes | `Events.CashPrize`, `EventScoring`, `Rewards_*` | interim, below |
+| prizes | `Events.CashPrize`, `CareerRaceModes.xml`, `WristbandScoring`, `Rewards_EventPrizes` | [SPEC-EVENT-REWARDS](EVENT_REWARDS.md) |
 | collision | the active route of [FORMAT-COLLISION](../formats/COLLISION.md#route-groups) | R = `Tracks.RouteId` (probable, not re-checked here) |
 
 **Race type.** `Events.CareerTypeId` names the type (`CareerEventTypes`
@@ -208,11 +208,10 @@ crossing (4.5 to 8.3 s). The finish screen read "FINISHED 3RD PLACE".
 **Results data** for each car: place, race time, best lap (circuits), the
 driver's name and car. Interim for anything else the screen shows.
 
-**Rewards (interim):** credits for place k as `EventScoring` row k (1,000
-down to 0 over places 1 to 8; one scoring set) times `Events.CashPrize` /
-1,000, and no XP. The rule is not decoded; `RaceWinnings` in the tunables
-(1,500 credits a mile, caps) and `Events.CreditsMultiplier` may take part.
-Rewards are not part of the first race's gate.
+**Rewards:** credits by place and mode, wristband points, the saved
+result and the profile counters are in
+[SPEC-EVENT-REWARDS](EVENT_REWARDS.md) (Q50, 2026-11-20). Rewards are
+not part of the first race's gate.
 
 ## Wrong way, resets and leaving the track
 
@@ -255,7 +254,7 @@ finish crossings are interpolated within a step.
 | Place rule within a lap | not decoded | nearest AI-line point |
 | Countdown digits | between captures | 1 s steps from 3.0 s |
 | Resets and wrong way | names only | the table above |
-| Rewards, XP, results contents | not decoded | as above |
+| Rewards, XP, results contents | in [SPEC-EVENT-REWARDS](EVENT_REWARDS.md); its bonus lines open | that spec |
 | Collision route R during an event | probable (data) | `Tracks.RouteId` |
 
 ## Tolerances
