@@ -902,6 +902,21 @@ where the game shows yellow aspens.
 out to cast shadows in the game, that is an open question for the
 shadow pass, not for the colour pass.
 
+**The hole at pixel (530, 207) (Q44e, 2026-11-21).** In the
+hill-2244-707 frame (1280 × 720) the scenery draw nearest the camera at
+that pixel and across the 60 × 20 px around it is terrain:
+`TERR_CLRD_ZONE02_AREA3_MIDDIST_06_LOD00` (`coloradoout.12436`, effect
+`H_VBLND_NORM_AO_LM`, submeshes 5, 1 and 3), 353 to 377 m away. It is
+one of the 17 `MIDDIST` objects the game drew in that frame, an
+ordinary hill model, not a `_CAGE`, `TERR_CUBE`, occluder or
+placeholder model. Its other two levels, `_LOD01` (12,437) and `_LOD02`
+(12,438), also cover all three test pixels at the same depth (within
+5 m), so whichever level an engine picks, a hole there means
+`MIDDIST_06` was not drawn. Its box is about 314 m from the camera at
+its nearest. The yellow aspens are billboards in front of that terrain,
+not the only cover. Confirmed (the frame's raster of tied draws, and
+each level's triangles projected with the frame's matrix).
+
 ### Trees
 
 Two systems, both found in the frame:
