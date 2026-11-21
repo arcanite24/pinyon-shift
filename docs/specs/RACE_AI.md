@@ -109,6 +109,53 @@ Which code turns the skill scalars into these targets is not decoded:
 these constants are fits to make the first race run at the oracle's pace,
 and the M5 gate tests the result, not the rule.
 
+## Routes with no AI line
+
+Street and nemesis routes have no `OWTM` file and the disc has no other
+line for them (`colorado.owr` and `colorado.oww` are empty stubs). On the
+two oracle checkpoint races ([SPEC-EVENTS](EVENTS.md#checkpoint-races-street-and-nemesis))
+the AI drove on the road graph of [SPEC-TRAFFIC](TRAFFIC.md) (`colorado.nav`):
+
+| Measure (each AI car, samples every 0.2 s) | Route 186, 7 AI | Route 61, 1 AI |
+| --- | --- | --- |
+| distance from the nearest nav road's centre line, median | 1.0 to 2.7 m | 1.8 m |
+| the same, 90th percentile | 3.7 to 5.5 m | 4.4 m |
+| side of that centre line (+ left of travel), median | −0.7 to +0.3 m | 0.0 m |
+| the same, 10th and 90th percentiles | −4.5 to −2.4 m, +1.8 to +4.8 m | −4.1, +3.1 m |
+| distance from the straight lines between checkpoints, median | 8 to 10 m | 21 m |
+| distance from the `route_waypoint` polyline, median | 10 to 12 m | 23 m |
+| distance from the nearest other AI car's path, median | 1.1 to 1.7 m | |
+
+So the AI follows the roads between the checkpoints, spread over the whole
+road around its centre line (both sides, about ±4.5 m), not a line built
+from the checkpoints or the waypoints, and not one traffic lane; the cars
+follow nearly the same path (1.1 to 1.7 m apart), as on a racing line.
+The player's car under the title's AI did the same (1.6 and 2.0 m).
+
+Interim for the engine:
+
+- **Route:** the shortest path on the nav road graph through the
+  checkpoints in order (grid → 00 → … → last). Not checked against the
+  game's own route choice, only that every AI sample was on a nav road;
+- **line:** the centre line of that path as the line's centre, a half
+  width of 4.5 m (the measured spread; the lane count is open in
+  SPEC-TRAFFIC), and a racing offset the engine computes to the inside of
+  bends, as the OWTM lines have; then the speed, braking and steering
+  rules of [following the line](#following-the-line);
+- **traffic:** the race's traffic is on; the `streetrace` set of the AI
+  tunables (`AIRacing.xml`) says pass on the right, track-edge avoidance
+  off, and a wider clearance for traffic cars (0.35 m) than for AI (0.2 m)
+  or the player (0.3 m). How the cost weights combine is not decoded;
+  interim, the avoidance rule of [traffic between cars](#traffic-between-cars-interim)
+  with traffic cars as obstacles;
+- **resets:** the `streetrace` set resets a car stuck within 1, 4 or 8
+  waypoints for 25, 30 or 35 s, slower than 3 m/s for 25 s, upside down
+  for 3 s, or fallen 50 m (cancelled once it moves 20 m).
+
+Confidence: the road-graph following is measured on two routes
+(probable); the route choice, the line within the road and the pass and
+avoidance costs are interim.
+
 ## Difficulty and rubber-banding
 
 Confirmed from the records (systems findings "AI opponents") unless

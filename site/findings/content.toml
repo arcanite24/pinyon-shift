@@ -495,6 +495,17 @@ source = """docs/specs/RACE_AI.md#oracle-races-over-ten-events"""
 
 [[finding]]
 group = """Events and career"""
+base = """TrackRouteNNN.xml route_checkpoint_NN, CareerRaceModes.xml EndConditionOptions Checkpoint"""
+v4 = """not tested"""
+name = """checkpoint races (street and nemesis)"""
+what = """Street and nemesis races (ribbon 6, 37 races) have no AI line, gantry or finish cannons; their modes end on `Checkpoint` with traffic on. `route_checkpoint_NN` are numbered from 00 without gaps on all 45 routes that have them (4 to 50 a route); street and nemesis widths are 50 m on 513 of 624, 6.5 to 48.9 m on the rest. A car passes each checkpoint in order by crossing the vertical plane through it within half its width; the race ends at the last one. The facing of 7 routes' last checkpoints points backwards (cosine below -0.9 against the line from the checkpoint before), so the crossing direction cannot come from it. The player's race record matched the last checkpoint's plane to -0.08 s (route 186) and +0.02 s (route 61), and the crossings ordered the eight finishers as the AI trace's final places did. Every route's last checkpoint has a pair of indicators (`NN`, `NNb`, tag `e`). `PlayerGridPosition` 0 put the player last on both."""
+how = """Census of the route files (45 routes, 692 checkpoints); oracle races STREET_PLNS_002 (route 186) and NR02 (route 61) with body positions every 2 frames against each checkpoint plane, compared with the race record (2026-11-20)."""
+confidence = """probable"""
+note = """No car missed a checkpoint, so the missed-checkpoint rule is open; what the narrower widths do was not run."""
+source = """docs/specs/EVENTS.md#checkpoint-races-street-and-nemesis"""
+
+[[finding]]
+group = """Events and career"""
 base = """gamemodes.zip Colorado/autoshow.xml and siblings"""
 v4 = """same"""
 name = """shops are activities"""

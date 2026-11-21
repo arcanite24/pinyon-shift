@@ -585,6 +585,16 @@ source = """docs/specs/RACE_AI.md#following-the-line"""
 
 [[finding]]
 group = """AI opponents"""
+base = """colorado.nav, AIRacing.xml streetrace settings, colorado.owr, colorado.oww"""
+name = """AI on routes without a line"""
+what = """On street and nemesis races the AI drives the `colorado.nav` road graph between the checkpoints: each AI car's median distance from the nearest nav road's centre line was 1.0-2.7 m (90 % within 3.7-5.5 m), centred (median side -0.7 to +0.3 m) and spread about 4.5 m to both sides, not in one lane; the cars' paths lay 1.1-1.7 m apart, and 8-21 m (median) from straight lines between checkpoints. `colorado.owr` (12 bytes) and `colorado.oww` (32 bytes) are empty stubs, and `aiopenworld.zip` holds only the 46 ribbon lines. The `streetrace` set of `AIRacing.xml` passes on the right, turns track-edge avoidance off and widens traffic cars by 0.35 m."""
+how = """Body positions every 2 frames of the 8 cars of STREET_PLNS_002 (route 186) and the 2 of NR02 (route 61) against the decoded road graph (tools/re/traffic.py), the checkpoints and the waypoints; tunables read (2026-11-20)."""
+confidence = """probable"""
+note = """The route choice between checkpoints (shortest path or the GPS route) and the line within the road are not decoded."""
+source = """docs/specs/RACE_AI.md#routes-with-no-ai-line"""
+
+[[finding]]
+group = """AI opponents"""
 base = """GameTunableSettings.ini [HandOfGodReset], surfacetypes.xml IsHandOfGodTriggerSurface, NoHandOfGodReset"""
 name = """automatic reset tunables"""
 what = """The automatic reset reads facing (above 40 mph, cos below 0.342, 3 s), progress (below 5 mph, 3 s) and off-track (5 m for 6 s, 15 m for 3 s) limits, a 0.5 speed scale, 2 s fade out, 1 s fade in and 3 s without car collisions afterwards. No surface sets `IsHandOfGodTriggerSurface`. The only reader of the section name is the tunables parser."""

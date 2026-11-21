@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-EVENTS` |
-| Status | first playable draft for M5: the event-to-route chain, route files, grid, start/finish line, laps, countdown and finish confirmed or measured on two oracle races (one circuit, one festival sprint); ten oracle races over every race type for the M5 gate (SPEC-RACE-AI Tests); the player's grid slot for `PlayerGridPosition` 0 measured; checkpoint races, wrong-way and reset rules, the results screen's contents are interim; rewards are in SPEC-EVENT-REWARDS |
+| Status | first playable draft for M5: the event-to-route chain, route files, grid, start/finish line, laps, countdown and finish confirmed or measured on two oracle races (one circuit, one festival sprint); ten oracle races over every race type for the M5 gate (SPEC-RACE-AI Tests); the player's grid slot for `PlayerGridPosition` 0 measured; checkpoint races (pass rule and finish probable, measured on a street and a nemesis race), wrong-way and reset rules, the results screen's contents are interim; rewards are in SPEC-EVENT-REWARDS |
 | Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [content findings](../../site/findings/content.toml), group "Events and career" (event definition, routes and AI lines, race route files, race grid and start, race countdown, race finish); [systems findings](../../site/findings/systems.toml), "race statistics and finish" |
 | Implements it | `shift-engine` events module (not yet) |
@@ -63,8 +63,8 @@ Ribbon 0 is a closed loop (every ribbon-0 AI line is marked closed; the
 start slots stand 12 to 58 m behind the start line). Ribbon 2 is open: its
 AI line runs past both ends. The 5 circuit races and 3 multi-lap sprints
 on ribbon-2 routes are **open**: the first race uses ribbon 0 for circuits
-and ribbon 2 with one lap for sprints. Street races (ribbon 6) have no AI
-line and are out of scope for the first race.
+and ribbon 2 with one lap for sprints. Street and nemesis races (ribbon 6)
+have no AI line and run on checkpoints ([below](#checkpoint-races-street-and-nemesis)).
 
 ## Route files
 
@@ -130,6 +130,61 @@ alone; the AI line differs between them, which points at a distance along
 the line (open). The race clock's link to the trace is good to ±0.05 s
 (2 to 3 m) on these runs. Interim: the last pair's plane moved 3.5 m
 forward; the oracle exports carry each race's fitted plane.
+
+### Checkpoint races (street and nemesis)
+
+Street (career type 4, 30 races) and nemesis races (type 11, 7) run on
+ribbon-6 routes: no AI line, no start gantry and no finish cannons. The
+race is defined by the route file's checkpoints; `CareerRaceModes.xml`
+gives these modes the end condition `Checkpoint` and traffic on (the
+festival and showcase modes: `NumLaps`, no traffic). Measured on two
+oracle races, `STREET_PLNS_002` (route 186, 18 checkpoints, 7 opponents)
+and `NR02` (route 61, 13 checkpoints, 1 opponent).
+
+**Data.** `route_checkpoint_NN`, numbered from 00 with no gaps on all 45
+routes that have them (4 to 50 a route, 13 to 18 on the two measured);
+the race reads them in number order. Each is a position, a facing and a
+`width`: 50 m on 513 of the 624 street and nemesis checkpoints and on all
+of the two measured routes, 6.5 to 48.9 m on the other 111. Checkpoint
+00 stands 59 to 799 m from grid slot 00. The
+`route_checkpoint_indicator_NN` markers are presentation; every route's
+last checkpoint has a pair of them (`NN` and `NNb`, tag `e`), one on
+each side of it.
+
+**Pass rule** (probable). A car passes checkpoint k when its body
+reference point crosses the vertical plane through the checkpoint's
+position, within half its width of it, and only after it has passed
+checkpoint k − 1 (the grid before 00). Take the plane's normal from the
+facing, but accept a crossing in either direction: the facing points
+backwards (cosine below −0.9 against the line from the checkpoint before)
+on 7 routes' last checkpoints, `NR02`'s among them, and at 16 other
+checkpoints it is 91 to 135° off that line, at bends. Measured: all 8
+cars on route 186 and both on route 61 passed every checkpoint in order,
+within 6.6 m of its position (median 2 m); no car missed one, so the
+**missed-checkpoint rule is open**. Interim: a car that skips a gate is
+not counted past it and falls under the off-route reset of the table
+below.
+
+**Finish** (probable). The race ends for a car when it passes the last
+checkpoint. The player's time in the game's race record against the
+crossing of that plane: 121.064 s against 121.141 s on route 186 (the
+record 0.08 s, 4 m, early), 133.938 s against 133.921 s on route 61
+(0.02 s late); both inside the ±0.1 s that the trace timing allows. The
+last checkpoint's crossings ordered the eight finishers exactly as the
+AI trace's final places did (the player 2nd), and the race's progress
+value reaches 1.0 there.
+
+**Distance.** Cars drove 4,383 to 4,444 m from the grid on route 186
+(`Tracks.Length` 4,426 m) and 4,965 and 4,984 m on route 61 (5,024 m):
+on these routes `Tracks.Length` is within 1 to 2 % of the driven
+distance, unlike the festival sprints.
+
+**Grid.** As for the other races (slots 00 to 07); `PlayerGridPosition` is
+0 on all 37 and the player started on the last slot (07 of 8, 01 of 2).
+Traffic spawns when the countdown ends (16 traffic cars around the race on
+route 186, 21 on route 61).
+
+**The AI's path** on these routes is [SPEC-RACE-AI](RACE_AI.md#routes-with-no-ai-line).
 
 ## Grid
 
@@ -257,7 +312,8 @@ finish crossings are interpolated within a step.
 | --- | --- | --- |
 | AI slot assignment | not the rows' order or PI | rows by `ID` from pole |
 | Ribbon-2 circuits and multi-lap sprints | 8 races | out of the first race |
-| Street races (checkpoints, no AI line) | 37 races | out of the first race |
+| Missed checkpoint | never happened on the two runs | not counted past it; off-route reset |
+| Route the AI takes between checkpoints | on nav roads (measured) | shortest road-graph path |
 | Place rule within a lap | not decoded | nearest AI-line point |
 | Countdown digits | between captures | 1 s steps from 3.0 s |
 | Resets and wrong way | names only | the table above |
