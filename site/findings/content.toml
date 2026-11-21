@@ -268,6 +268,38 @@ confidence = """confirmed"""
 source = """docs/formats/CARS.md Wheels; shift-engine docs/SPEC_QUESTIONS.md Q3, Q10"""
 note = """Which of `TireA`-`C` a car draws does not matter for shape (same geometry); the XKR-S drew `TireC`. `CarTrackOffsets` (54 cars), `WheelNormOffsets` and `WheelExceptions` were not on any measured car. A tyre flattening term is zero in every showroom dump. Six models have their own tyre set `Tire<A-C><MediaName>`: the SVT Raptor (disc), its LCE and HALO versions, the H1 Alpha Open Top, the Wrangler and the FJ Cruiser (DLC packages). A car with its own set draws `TireA<MediaName>`, every other car the shared tyre: the FJ Cruiser's frame dump has 24 tyre draws reading `TireATOY_FJCruiser_12`, the HPD Fit's 24 read the shared tyre; 6 of 240 models draw their own. `sub_82DA5558` (base) builds the tyre path from `tire`, a letter by level (`a` below 2, `b` at 2, `c` above) and, under a flag, the media name; that the flag is the archive's presence is inferred. A per-car tyre is sized by the shared rule (the FJ Cruiser's dump: wB 0.2, wA 0.8996, lateral scale = rim scale × rim x extent, centre at the outer radius 0.402 m); its own targets decide the shape: the FJ Cruiser's target A equals its base, so its outer radius stays at the modelled 0.401 m (2026-11-20)."""
 
+[[finding]]
+group = """Cars"""
+base = """0x82043FBC (affordable filter), 0x8204BD10 (any affordable car), 0x820179C8 (BaseCost by id)"""
+v4 = """0x820350B4, 0x8205C710, 0x8201E68C"""
+name = """Autoshow price and the affordable list"""
+what = """The Autoshow prices a car at `Data_Car.BaseCost` in credits. Discount signs do not lower it: on a v4 save with `UpgradeDiscount` 85 the XKR-S (1496) showed and confirmed "120,000 Cr or 3 Tokens", its `BaseCost`, with "Available" equal to the player's credits. The make carousel's first entry lists the listed cars whose value is at or below the credits (`CarValue <= credits`, where the Autoshow's `CarValue` is `BaseCost`); a separate query only asks whether any selectable car is that cheap, for the no-affordable-car message. Token prices came from the online service: v4's `ContentRestrictions` (with a `TokenCost` column) is empty, and a car repriced to 1,000 Cr showed 1 token."""
+how = """Captures of the v4 probe Autoshow route (showroom and buy confirmation) against the database and that route's profile, exported offline (`UpgradeDiscount` 85, 2026-11-20); executable query strings."""
+confidence = """confirmed"""
+note = """One car checked for the sign discount; the token rule is not recoverable offline and the engine shows credits only."""
+source = """docs/specs/AUTOSHOW_PAINT.md Price"""
+
+[[finding]]
+group = """Cars"""
+base = """0x8204D3B4 (tutorial list filter)"""
+v4 = """0x8205E008"""
+name = """Autoshow tutorial list"""
+what = """One Autoshow car-list query restricts the list to cars 1323 and 1009 with the usual visibility filters, sorted by class and index: the two cars the festival's opening offers as a first purchase. The reference save owns 1009 as its third garage row."""
+how = """Executable query strings; the reference save's garage."""
+confidence = """probable"""
+source = """docs/specs/AUTOSHOW_PAINT.md The tutorial list"""
+
+[[finding]]
+group = """Cars"""
+base = """0x8204D640, Rewards_ShowroomUnlocks"""
+v4 = """0x8205E3C8"""
+name = """showroom unlock rewards name no car"""
+what = """A car-list query leaves out the cars of `Rewards_ShowroomUnlocks`, but its two rows (unlocks after 24 and 10 completions) name car ids that no database defines: not the disc's, not v4's, not any of the 21 packages'. The filter removes nothing, so no Autoshow car is locked by progress through it."""
+how = """The table in the disc, v4 and merged databases against `Data_Car`; executable query strings."""
+confidence = """confirmed"""
+negative = true
+source = """docs/specs/AUTOSHOW_PAINT.md Which cars are listed"""
+
 # --- Upgrades, colours and liveries ---------------------------------------
 
 [[finding]]
@@ -392,6 +424,39 @@ what = """The game has code to import vinyl groups from Forza Motorsport 4 (and 
 how = """Class-name strings; the XEX header; SDK source."""
 confidence = """probable"""
 source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Custom content"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """0x8201B9CC, 0x8201BB38, 0x8201BBA0 (finish file lists); Shared/ShaderSettings/Normal.xml, Metallic.xml, Matte.xml, ui.xml"""
+v4 = """0x82022A14, 0x82022B80, 0x82022BE8"""
+name = """paint finish files"""
+what = """A paint finish is a parameter overlay on the car techniques. `Shared/ShaderSettings/Normal.xml` sets 286 techniques (`body` has 39 parameters: paint colour and scale, three specular lobes, Fresnel, `Metal*` and `TwoTone*`); the executable pairs it with `Matte.xml` or `Metallic.xml`. `Metallic.xml` overrides six parameters (cube scalar, paint scale, the second and third specular lobes) of `body`, `body_2`, `body_3`, `body_simple` and `headlight_paint`; `Matte.xml` overrides Fresnel, the cube scalar, all three specular lobes and the `Metal*` terms of the four body techniques. `ui.xml` sets the minimum shadow of the body techniques in menus. No car's own `ShaderSettings.xml` (171 of 177 parse) overrides `body` or `body_2`, so a car does not alter its paint finish. `List_ColorFinish` names Normal, Metallic and CarbonFiber; no colour row uses CarbonFiber and there is no chrome paint."""
+how = """The files from the disc's `Shared` car folder (comments and parameter names); a census of the per-car files; executable strings (2026-11-20)."""
+confidence = """probable"""
+note = """Confirmed as files and strings; which overlay is applied per finish follows from the file lists and the files' comments, not from a frame dump (no metallic or matte car dump is kept)."""
+source = """docs/specs/AUTOSHOW_PAINT.md Finishes and the shader's inputs"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """0x820981A4 (IDS_NormalColors and siblings), CLiveryColorGridDataSource, CLiveryManufacturerColorsDataSource, CLiverySpecialColorsDataSource, CLiveryPreviousColorsDataSource, 0x8201BCE4 (special colour query)"""
+v4 = """0x820A8B00, 0x82022D2C"""
+name = """paint shop colour sets"""
+what = """The paint shop's colour picker has manufacturer colours (the car's `Combo_Colors`), normal, metallic and matte colours from a colour grid with hue, saturation and brightness fine tuning, special colours (`List_SpecialColors`) and previous colours. It paints the body, hood, rear wing, mirrors and aftermarket non-chrome rims and tints windows. The grids are in no data file. `List_SpecialColors` has 102 rows on the disc and v4, every one with a valid primary and secondary colour, finish 1 (Metallic) and two-tone scale, bias and power (18 distinct triples); 30 of the colours carry an extra bit 24 above the RGB; 94 rows have an empty or placeholder name. No paint table has a price."""
+how = """`Livery.str`, `Paint.str` and `List_SpecialColors.str`; RTTI class names; database census (2026-11-20)."""
+confidence = """probable"""
+note = """The grid contents, the two-tone blend and the meaning of bit 24 are open."""
+source = """docs/specs/AUTOSHOW_PAINT.md The paint shop's picker, Special colours"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """Career_Garage.DefaultManufacturerColorIndex, 0x8201B6A0 (garage colour query), 0x8201C3A8 (garage insert), 0x8201B078 (livery name update)"""
+v4 = """0x820226C0, 0x82023128, 0x82021F08"""
+name = """garage paint record"""
+what = """A garage row stores its factory colour in `DefaultManufacturerColorIndex` as the `Combo_Colors.Sequence` of the car's row, not a position: all 57 rows of the two reference trees name an existing sequence, one stores 10 on a car with exactly 10 rows, and the hero Corrado's index 2 is the red its thumbnail shows (its stock thumbnail shows the sequence-1 black). Car 1131 skips sequence 9, where the two readings differ. A paint-shop session sets the car's `LiveryFileName` and leaves the index unchanged, so paint-shop colours live in the encrypted livery file. The hero car's `Liveries/1.liv` (516 bytes) is byte-identical in all 237 copies on multivac, the reference save's included: a design written at the start of every career, not player work."""
+how = """Offline exports of the reference trees and of seed copies before and after a paint-shop session (`ac2-nd-v4-owned`, `ac2-nd-v4-painted`; garage row 7); SHA-256 of every `.liv`; disc thumbnails; executable query strings (2026-11-20)."""
+confidence = """probable"""
+note = """The garage insert's column list names the index and the livery name; that the Autoshow writes the highlighted swatch's sequence is inferred, not traced."""
+source = """docs/specs/AUTOSHOW_PAINT.md The colour bar and the stored colour"""
 
 # --- Events and career ----------------------------------------------------
 
