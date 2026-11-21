@@ -508,6 +508,17 @@ source = """docs/formats/WORLD_MATERIALS.md#small-textures-bundle; tools/re/worl
 
 [[finding]]
 group = """Textures and models"""
+id = """world-placeholder-models"""
+base = """media/tracks/colorado/bin.zip _0x00002CA9.bix and the 53 render models that list it"""
+name = """Placeholder texture and the models that use it: not drawn"""
+what = """Texture _0x00002CA9 (256 x 256 DXT1, 9 levels) is a missing-material marker: flat yellow with a magenta caption saying the object has no game material. 53 render models list it in slot 0, all H_DIFF_1: terrain blockouts (Area01 to Area006, Zone2_Area3_patch01 to 07, Zone2_Area3_6_middistance_*, the FarTerrain models, Zone3_Area2, TERR_Zone1_Area1_*), shadow stand-ins (FT02_ShadowCaster_*, SHADOWBOX_MOUNTAINS_*, Shadow_Terrain_Area04_*), TUNNEL_01 to 05 and two UberLOD _CAGE walls. coloradoout.06765 (Zone2_Area3_patch06, submesh Placeholder001) is a coarse ground shell whose vertices coincide with the far ring coloradoout.06760 and lie about 80 m (55 to 115) below the drawn MIDDIST and PATCH terrain where both cover the ground. None of the 53 is drawn in the RI-0.4 free-roam frame (any view) or in the hill-2244-707 frame, where 06765 is wholly inside the view frustum."""
+how = """Slot chain resolved for every model (world-materials.py); texture decoded; vertex heights compared on a 6 m grid with every overlapping world-space model; frame-dump ties (world-geometry.py tie_draws) for the 53 models on the kept free-roam dump and for the hill frame's 7,229 candidates. 2026-11-21."""
+confidence = """confirmed"""
+note = """Not drawn at those two poses is confirmed; never drawn is probable. H_DIFF_1 is opaque in the game (cables), so no coverage alpha applies. Whether the shadow stand-ins cast shadows is open. Answers engine question Q44(d)."""
+source = """docs/formats/WORLD_MATERIALS.md#placeholder-models-engine-question-q44d"""
+
+[[finding]]
+group = """Textures and models"""
 id = """world-render-state"""
 base = """shaders/track/*.fx (effect families), RI-0.4 free-roam frame"""
 name = """Scenery blend state per effect family: no alpha test, alpha to coverage for cut-outs"""

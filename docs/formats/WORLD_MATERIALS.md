@@ -683,7 +683,9 @@ patches and the `_CAGE` walls) all list a slot-0 texture with a file: all
 (checked for all 58). One chain to compare against:
 `coloradoout.06760.rmb.bin` (`Zone2_Area3_6_middistance_Area3`),
 slot-0 value 0 → list 6,759 (member 6,760) entry 0 → record 11,177
-(type 4, flag 1) → `_0x00002CA9.bix` and `_0x00002CA9_B.bix`.
+(type 4, flag 1) → `_0x00002CA9.bix` and `_0x00002CA9_B.bix`. That
+texture is the placeholder of [Placeholder models](#placeholder-models-engine-question-q44d):
+these objects are not drawn.
 
 ### Terrain shading
 
@@ -853,6 +855,52 @@ checked against the engine's draws. If the patches are not on
 `Blend_B` vertices, check their record chain against the table above
 (a fallback, a layer from another LOD or zone model, or the `UberLOD`
 atlas drawn nearer than the game draws it).
+
+### Placeholder models (engine question Q44d)
+
+Asked 2026-11-21: `coloradoout.06765` (`Zone2_Area3_patch06`) draws as
+solid yellow blobs on the hills of the engine's hill-2244-707 frame,
+where the game shows yellow aspens.
+
+- **It is not foliage: it is placeholder geometry.** Its one submesh is
+  named `Placeholder001`, effect `H_DIFF_1`, and slot 0 resolves to
+  `_0x00002CA9` (256² DXT1, 9 levels). That texture is the tool chain's
+  missing-material marker: flat yellow with a magenta caption across
+  it saying the object has no game material (decoded with
+  `world-materials.py texture`). 53 models list it in slot 0, all
+  `H_DIFF_1`: rough terrain blockouts (`Area01` to `Area006`,
+  `Zone2_Area3_patch01` to `07`, `Zone2_Area3_6_middistance_*`,
+  `*FarTerrain*`, `Zone3_Area2`, the `TERR_Zone1_Area1_*` set), shadow
+  stand-ins (`FT02_ShadowCaster_*`, `SHADOWBOX_MOUNTAINS_*`,
+  `Shadow_Terrain_Area04_*`), `TUNNEL_01` to `05` and two `UberLOD`
+  `_CAGE` walls. Confirmed (data).
+- **Its shape is a coarse terrain shell, not a canopy.** Its vertices
+  coincide with the far ring `Zone2_Area3_6_middistance_Area3`
+  (`coloradoout.06760`, the "far-ring copy", same texture) where they
+  overlap, and where the drawn `MIDDIST` and `PATCH` terrain covers the
+  same ground it lies 55 to 115 m below that terrain (median about
+  80 m), so it is an older or simplified ground surface, not a layer
+  over the trees. Confirmed (vertex comparison).
+- **No coverage alpha exists for it.** `_0x00002CA9` has no alpha, the
+  material has no other slot, and the vertex colour is constant. The
+  game's `H_DIFF_1` draws seen (the cables, above) are opaque with no
+  alpha test and no alpha to coverage; a "coverage" blend for this
+  material is the engine's own assumption. Confirmed for the cables;
+  moot here, since the game does not draw the model.
+- **The game does not draw it.** Not in the hill-2244-707 frame
+  (searched among 7,229 candidate models, its whole mesh inside the
+  view frustum, no draw tied) nor in the RI-0.4 free-roam frame (none
+  of the 53 placeholder models tied to any of its 3,974 draws, in any
+  view, shadow passes included). So it is not a distance band or LOD
+  level: it is left out at those two poses (confirmed), and the
+  likely rule is that the game never loads or draws these models
+  (probable). The aspens in the game image are the hills' tree
+  billboards ([Trees](#trees)) over `MIDDIST` terrain (probable).
+
+**Engine rule.** Skip every material whose slot 0 resolves to
+`_0x00002CA9`: do not draw it in any pass. If the shadow stand-ins turn
+out to cast shadows in the game, that is an open question for the
+shadow pass, not for the colour pass.
 
 ### Trees
 
