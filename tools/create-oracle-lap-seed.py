@@ -141,8 +141,9 @@ def create(args) -> Path:
     with closing(sqlite3.connect(f"file:{game / 'media/db/gamedb.slt'}?mode=ro", uri=True)) as db:
         kind = db.execute("SELECT RibbonConfiguration, MediaName FROM Tracks WHERE id=?",
                           (args.track,)).fetchone()
-        if kind is None or kind[1] != "Colorado" or kind[0] not in (0, 2):
-            raise ValueError(f"track {args.track} is not a Colorado circuit or festival sprint")
+        # 0 circuit, 2 festival sprint, 6 street and nemesis (checkpoints)
+        if kind is None or kind[1] != "Colorado" or kind[0] not in (0, 2, 6):
+            raise ValueError(f"track {args.track} is not a Colorado race route")
         if db.execute("SELECT 1 FROM Events WHERE HorizonEventID=?",
                       (args.source_event,)).fetchone() is None:
             raise ValueError(f"no event {args.source_event}")
@@ -164,8 +165,12 @@ def create(args) -> Path:
     replacements = portal(extract("Colorado/activities.xml", "activities.xml"),
                           extract("Colorado/career_event_activations.xml", "career.xml"))
     if not args.no_autopilot:
+        # Street, nemesis and headline races reuse the festival flow's
+        # prerace_cleanup; showcase races (single make) have their own.
         replacements["game_festival_race_flow.xml"] = rally_seed.autopilot(
             extract("game_festival_race_flow.xml", "race-flow.xml"))
+        replacements["game_showcase_race_flow.xml"] = rally_seed.autopilot(
+            extract("game_showcase_race_flow.xml", "showcase-flow.xml"))
     for member, data in replacements.items():
         target = mod / "members/media/gamemodes.zip" / member
         target.parent.mkdir(parents=True, exist_ok=True)

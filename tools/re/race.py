@@ -13,6 +13,14 @@ run logs and prints counts and measured times.
           every car's start slot, line crossings, lap and finish times,
           order, and the player's race time:
             race.py run .local/runs/m5-fr22-a --game-root .local/game/base --route 143
+          (--gate cannons for a sprint, --gate checkpoint for a street or
+          nemesis race)
+  export  the same race for the engine's M5 gate: <event>-player.csv (the
+          player's path by race time) and <event>-results.json (the table):
+            race.py export RUN --game-root ... --route 143 --laps 4 \\
+                --event FR22 --lines DIR --out-dir ../shift-engine/out/oracle
+          --gate-fit moves a sprint or checkpoint finish plane so the
+          player's crossing matches the game's race record.
 
 DIR is the extracted `aiopenworld.zip` member folder
 `colorado/Ribbon_00` (route_NNN.owt).
@@ -159,7 +167,7 @@ def log_events(run: Path) -> list[dict]:
     return found
 
 
-def cmd_run(args) -> int:
+def analyse(args):
     game = args.game_root
     rt = route_file(game, args.route)
     slots = [rt[n] for n in sorted(rt) if n.startswith("start_location")]
@@ -175,6 +183,18 @@ def cmd_run(args) -> int:
         fx, fz = forward[0] / fn, forward[2] / fn
         gate = ((left[0][0] + right[0][0]) / 2 + args.gate_offset * fx, 0.0,
                 (left[0][2] + right[0][2]) / 2 + args.gate_offset * fz)
+    elif args.gate == "checkpoint":
+        # street and nemesis finish: the last route_checkpoint's plane,
+        # crossed in the direction from the checkpoint before it (its own
+        # facing points backwards on some routes), moved --gate-offset
+        # metres along that direction (docs/specs/EVENTS.md)
+        names = sorted((n for n in rt if re.fullmatch(r"route_checkpoint_\d+", n)),
+                       key=lambda n: int(n.rsplit("_", 1)[1]))
+        last, before = rt[names[-1]], rt[names[-2]] if len(names) > 1 else rt["start_location_00"]
+        fx, fz = last[0][0] - before[0][0], last[0][2] - before[0][2]
+        fn = math.hypot(fx, fz)
+        fx, fz = fx / fn, fz / fn
+        gate = (last[0][0] + args.gate_offset * fx, 0.0, last[0][2] + args.gate_offset * fz)
     else:
         forward = slots[0][1]
         fn = math.hypot(forward[0], forward[2])
@@ -198,7 +218,10 @@ def cmd_run(args) -> int:
             cars[c[1]].append((int(e["frame"]), float(e["t_ms"]) / 1000.0, float(pose[1]), float(pose[2]),
                                float(pose[3]), float(c[3]), int(c[2]), float(pose[4]), int(pose[5]),
                                float(c[6]), float(c[7])))
-    result = dict(cars={})
+    result = dict(cars={}, gate=dict(point=(round(gate[0], 2), round(gate[2], 2)), normal=(round(fx, 4), round(fz, 4)),
+                                    offset_m=args.gate_offset))
+    # race cars only: driver 0 the player, 1 a race AI (4 is traffic)
+    cars = collections.defaultdict(list, {k: v for k, v in cars.items() if v[0][6] in (0, 1)})
     for samples in cars.values():
         samples.sort()
     # The start signal: the player's car is under the title's AI (the seed's
@@ -273,7 +296,165 @@ def cmd_run(args) -> int:
                               catch_up_on=sum(e.get("catch_up") == "1" for e in ai),
                               skills=sorted({e.get("skill_id") for e in ai}),
                               rubber_band_ids=sorted({e.get("rubber_band_id") for e in ai}))
-    print(json.dumps(result, indent=1))
+    return result, cars, t0, rt
+
+
+def cmd_run(args) -> int:
+    print(json.dumps(analyse(args)[0], indent=1))
+    return 0
+
+
+EXPORT_HELP = """t: race clock (s) from the start signal; x, y, z: the car body's
+position in the game frame (m); heading: direction of travel from successive
+positions (deg, yaw from +z towards +x; the trace carries no body yaw, so
+this is the velocity heading and includes the slip angle); distance: metres
+along the route's AI centre line from the start line (unwrapped over laps on
+a closed line), or, on a route with no AI line, along the polyline grid slot
+00 -> route_checkpoint_NN in order; odometer: metres driven from the grid;
+speed: m/s from the trace."""
+
+
+def route_polyline(args, rt):
+    """(points, closed) the distance column is measured along."""
+    if args.lines:
+        path = args.lines / f"route_{args.route:03d}.owt"
+        if path.exists():
+            line = read_line(path)
+            return [(p[0], p[2]) for p in line["points"]], bool(line["closed"])
+    cps = sorted((n for n in rt if re.fullmatch(r"route_checkpoint_\d+", n)),
+                 key=lambda n: int(n.rsplit("_", 1)[1]))
+    start = rt["start_location_00"][0]
+    return [(start[0], start[2])] + [(rt[n][0][0], rt[n][0][2]) for n in cps], False
+
+
+def project(poly, cum, x, z, hint, window, closed=False):
+    """Arc length of the nearest point of poly to (x, z), searching segments
+    near hint (all when hint is None); a closed poly wraps around."""
+    n = len(poly) - 1
+    if hint is None:
+        rng = range(n)
+    elif closed:
+        rng = [(hint + k) % n for k in range(-window, window)]
+    else:
+        rng = range(max(0, hint - window), min(n, hint + window))
+    best = None
+    for i in rng:
+        (ax, az), (bx, bz) = poly[i], poly[i + 1]
+        dx, dz = bx - ax, bz - az
+        L2 = dx * dx + dz * dz or 1e-9
+        u = max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / L2))
+        d = (ax + u * dx - x) ** 2 + (az + u * dz - z) ** 2
+        if best is None or d < best[0]:
+            best = (d, i, cum[i] + u * math.sqrt(L2))
+    return best[2], best[1]
+
+
+def fit_gate(args, result, cars, t0) -> float | None:
+    """The gate offset at which the player's crossing equals the player's
+    race time in the game's race record (the finish of a route whose rule
+    is not decoded, docs/specs/EVENTS.md)."""
+    last = result.get("player_race_trace_last") or {}
+    if last.get("ended") != "1":
+        return None
+    record = float(last["time_72"])
+    key = next(k for k, v in result["cars"].items() if v["driver"] == 0)
+    s = cars[key]
+    (gx, gz), (fx, fz) = result["gate"]["point"], result["gate"]["normal"]
+    for a, b in zip(s, s[1:]):
+        if a[1] - t0 <= record <= b[1] - t0:
+            u = (record - (a[1] - t0)) / (b[1] - a[1])
+            x, z = a[2] + u * (b[2] - a[2]), a[4] + u * (b[4] - a[4])
+            return args.gate_offset + (x - gx) * fx + (z - gz) * fz
+    return None
+
+
+def cmd_export(args) -> int:
+    result, cars, t0, rt = analyse(args)
+    if args.gate_fit:
+        offset = fit_gate(args, result, cars, t0)
+        if offset is not None:
+            args.gate_offset = round(offset, 2)
+            result, cars, t0, rt = analyse(args)
+            args.finish_rule += f"; plane fitted to the player's race record: offset {args.gate_offset} m"
+    poly, closed = route_polyline(args, rt)
+    if closed:
+        poly = poly + [poly[0]]
+    cum = [0.0]
+    for a, b in zip(poly, poly[1:]):
+        cum.append(cum[-1] + math.dist(a, b))
+    total = cum[-1]
+    by_slot = {v["slot"]: (k, v) for k, v in result["cars"].items()}
+    player_key = next(k for k, v in result["cars"].items() if v["driver"] == 0)
+    player = result["cars"][player_key]
+    finish = player["finish_s"]
+    if finish is None and args.player_time is not None:
+        finish = args.player_time
+    samples = [s for s in cars[player_key] if s[1] - t0 >= -2.0
+               and (finish is None or s[1] - t0 <= finish + 10.0)]
+    # the start line on the polyline: the projection of the gantry (or slot 00)
+    anchor = rt.get("start_gantry_cannon_00", rt["start_location_00"])[0]
+    s_line, _ = project(poly, cum, anchor[0], anchor[2], None, 0)
+    rows, hint, laps, prev, odo, last = [], None, 0, None, 0.0, None
+    for i, s in enumerate(samples):
+        x, y, z = s[2], s[3], s[4]
+        s_raw, hint = project(poly, cum, x, z, hint, 25 if hint is not None else 0, closed)
+        if prev is not None and closed:
+            if s_raw - prev < -total / 2:
+                laps += 1
+            elif s_raw - prev > total / 2:
+                laps -= 1
+        prev = s_raw
+        dist = s_raw + laps * total - s_line
+        if last is not None:
+            odo += math.dist((x, y, z), last)
+        last = (x, y, z)
+        a = samples[max(0, i - 1)]
+        b = samples[min(len(samples) - 1, i + 1)]
+        dx, dz = b[2] - a[2], b[4] - a[4]
+        heading = math.degrees(math.atan2(dx, dz)) if math.hypot(dx, dz) > 0.05 else float("nan")
+        rows.append((s[1] - t0, x, y, z, heading, dist, odo, s[5]))
+    # fill headings at rest from the next moving sample
+    nxt = next((r[4] for r in rows if not math.isnan(r[4])), 0.0)
+    for k in range(len(rows) - 1, -1, -1):
+        if math.isnan(rows[k][4]):
+            rows[k] = rows[k][:4] + (nxt,) + rows[k][5:]
+        else:
+            nxt = rows[k][4]
+    out = args.out_dir
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / f"{args.event}-player.csv").open("w", encoding="utf-8", newline="\n") as f:
+        f.write("t,x,y,z,heading,distance,odometer,speed\n")
+        for r in rows:
+            f.write(",".join(f"{v:.3f}" if k else f"{v:.4f}" for k, v in enumerate(r)) + "\n")
+    # the game's own race time for the player (race statistics record)
+    last = result.get("player_race_trace_last") or {}
+    record = round(float(last["time_72"]), 3) if last.get("ended") == "1" else None
+    ai = [v for v in result["cars"].values() if v["driver"] != 0]
+    fin =[v for v in ai if v["finish_s"] is not None]
+    order = sorted(result["cars"].values(), key=lambda v: (v.get("place") is None, v.get("place") or 0))
+    table = dict(
+        event=args.event, route=args.route, laps=args.laps or 1, finish_rule=args.finish_rule, gate=result["gate"],
+        provisional=args.provisional,
+        start="race clock 0 = the start signal, from the " + ("race statistics record" if "race_clock_zero_host_bounds" in result else "player car's first gas under the title's AI (within one step of it)"),
+        csv_columns=EXPORT_HELP, route_line_length_m=round(total, 1), route_line_closed=closed,
+        player=dict(slot=player["slot"], place=player.get("place"), time_s=finish,
+                    record_time_s=record, distance_m=player["distance_to_finish_m"],
+                    laps_s=player["laps_s"][:args.laps or 0]),
+        cars=[dict(slot=v["slot"], driver="player" if v["driver"] == 0 else "ai",
+                   place=v.get("place"), time_s=v["finish_s"], laps_s=v["laps_s"][:args.laps or 0],
+                   distance_m=v["distance_to_finish_m"]) for v in order],
+        ai_times_s=sorted(v["finish_s"] for v in fin),
+        ai_mean_time_s=round(sum(v["finish_s"] for v in fin) / len(fin), 3) if fin else None,
+        ai_mean_distance_m=round(sum(v["distance_to_finish_m"] for v in fin) / len(fin), 1) if fin else None,
+        ai_unfinished=len(ai) - len(fin),
+        winner_slot=order[0]["slot"] if order and order[0].get("place") else None,
+        last_slot=max((v for v in result["cars"].values() if v.get("place")),
+                      key=lambda v: v["place"])["slot"] if fin else None)
+    if args.extra:
+        table.update(json.loads(args.extra))
+    (out / f"{args.event}-results.json").write_text(json.dumps(table, indent=1) + "\n",
+                                                   encoding="utf-8", newline="\n")
+    print(json.dumps(table, indent=1))
     return 0
 
 
@@ -291,12 +472,26 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("run", type=Path)
     p.add_argument("--game-root", type=Path, required=True)
     p.add_argument("--route", type=int, required=True)
-    p.add_argument("--gate", choices=("gantry", "trigger", "cannons"), default="gantry")
+    p.add_argument("--gate", choices=("gantry", "trigger", "cannons", "checkpoint"), default="gantry")
     p.add_argument("--gate-offset", type=float, default=0.0)
     p.add_argument("--mode", default="3", help="game mode of the race's trace events (3 festival race)")
     p.add_argument("--laps", type=int, help="circuit laps (the finish is crossing number LAPS); "
                    "without it the first crossing of the gate is the finish")
     p.set_defaults(func=cmd_run)
+    e = sub.add_parser("export", parents=[], help="the oracle race for the engine: "
+                       "<event>-player.csv and <event>-results.json")
+    for action in p._actions[1:]:
+        e._add_action(action)
+    e.add_argument("--event", required=True)
+    e.add_argument("--out-dir", type=Path, required=True)
+    e.add_argument("--lines", type=Path, help="extracted aiopenworld colorado/Ribbon_00")
+    e.add_argument("--finish-rule", default="start line, crossing LAPS")
+    e.add_argument("--provisional", action="store_true")
+    e.add_argument("--gate-fit", action="store_true", help="move the gate along its normal so the player's crossing "
+                   "matches the player's race record")
+    e.add_argument("--player-time", type=float, help="the player's race time when no crossing is found")
+    e.add_argument("--extra", help="JSON merged into the results file")
+    e.set_defaults(func=cmd_export)
     args = parser.parse_args(argv)
     return args.func(args)
 
