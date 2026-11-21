@@ -1004,9 +1004,20 @@ name = """Rally stage timing data"""
 what = """Each Rally stage track has 4 `SplitPoints` fractions of route progress (0.18 to 0.85), and `rallytracktimings.xml` holds 5 best split times for 29 tracks (the 28 stages and the heats). `rallyaidifficulty.xml` gives four (Min, Max) fractions of the best time per difficulty ("higher generates faster"), per-stage overrides for all 28 stages (7 differ from the global set) and a field of 49 AI drivers (an `AIPlayers` id and a skill 0 to 1 each, one `SkillVariance`); with the player that is 50 places, as in `RallyScoring`. Stage route files have start slots, a start gantry, route waypoints, a post-race location and `RallyCall` gates, but no checkpoints or finish cannons."""
 how = """Reading the v4 files and database and five Rally route files (2026-11-20)."""
 confidence = """confirmed"""
-note = """How the fractions turn into AI times and where a stage ends are not traced (SPEC-V4-CONTENT gives interims)."""
+note = """How the fractions turn into AI times is not traced (SPEC-V4-CONTENT gives an interim). Where a stage ends: record "Rally stage progress range". The heats (track 1137) has placeholder timings: 86.1 s in all, a first split of 1.1 % of it, and no SplitPoints rows though NumSplitPoints is 4; its road, AI line and Length are track 1132's."""
 source = """docs/specs/V4_CONTENT.md The AI field and times"""
 
+
+[[finding]]
+group = """Rally expansion"""
+id = """rally-stage-progress-range"""
+v4 = """sub_82587B40, sub_82595B60, sub_82F1A560, sub_82F1A710"""
+name = """Rally stage progress range"""
+what = """A race's progress runs over the range [StartLine, FinishLine] of its Tracks row; a stage finishes when progress reaches FinishLine, and split k sits at StartLine + (FinishLine - StartLine) x SplitPoints_k, so the last split ends with the range. All Rally tracks have 0 and 0.9821. The v4 track loader `sub_82587B40` keeps StartLine at track+496, FinishLine at +500 and the split rows from +512; `sub_82595B60` passes them to the range setter `sub_82F1A560` and adds each split through `sub_82F1A710`, which interpolates inside the range. Rally route files have no finish gantry, transform or trigger, and the AI line runs on past 0.9821."""
+how = """Reading the v4 generated code of the loader, range setter and split inserter, the v4 Tracks rows and the Rally route files (2026-11-21)."""
+confidence = """probable"""
+note = """That progress is distance along the AI line over Length is probable from festival fits (SPEC-EVENTS), not traced on a Rally stage."""
+source = """docs/specs/V4_CONTENT.md Where a stage ends"""
 [[finding]]
 group = """Rally expansion"""
 v4 = """Data_Car 1626-1635"""

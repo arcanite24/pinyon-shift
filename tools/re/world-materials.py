@@ -240,14 +240,25 @@ def read_texture(root: str, texture_id: int) -> Texture:
         return Texture(texture_id, "bix", w, h, levels, fmt, base_bytes, chain[28:])
     if os.path.exists(stem + ".bin"):
         data = Path(stem + ".bin").read_bytes()
-        if not data.startswith(b"CAFF") or b"texture" not in data[0x190:0x2B0]:
+        if not data.startswith(b"CAFF") or b"texture" not in data[0x190:0x1C0]:
             raise FormatError(f"{stem}.bin: not a CAFF texture")
+        # The .data block's size (u32 at 0x1C4) leads to the length of the
+        # source-path string; 0x40 bytes follow it, and the texels start at
+        # the next 4-byte boundary: 0x2B0 for Colorado's paths, 0x2C4 for
+        # ColoradoDirt's longer ones. The texel size is at path end + 0x1A.
+        (block,) = struct.unpack_from(">I", data, 0x1C4)
+        (plen,) = struct.unpack_from(">I", data, 0x1C4 + block)
+        end = 0x1C4 + block + 8 + plen
+        start = (end + 0x40 + 3) & ~3
+        (kind,) = struct.unpack_from(">I", data, 0x1AC)
+        if kind != 0:
+            raise FormatError(f"{stem}.bin: resource kind {kind} (2: six faces), not 2D")
         (fmt,) = struct.unpack_from(">I", data, 0x1A8)
         w, h = struct.unpack_from(">HH", data, 0x1B4)
         levels = data[0x1C0]
         tex = Texture(texture_id, "caff", w, h, levels, fmt, b"", b"")
         levels_, base_size, total = layout(tex)
-        payload = data[0x2B0:]
+        payload = data[start:]
         if len(payload) != total:
             raise FormatError(f"{stem}.bin: payload {len(payload)} != layout {total}")
         tex.base, tex.chain = payload[:base_size], payload[base_size:]

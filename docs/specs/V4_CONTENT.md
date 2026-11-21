@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-V4-CONTENT` |
-| Status | draft for M6: package layout, mounts, merge sources and the licence rule confirmed from the 22 installed packages; 1000 Club challenge files, their grammar and counts confirmed, the check of each condition probable from the files and their strings, medals probable; the profile's 1000 Club record upgraded from a guess (order, blob and completed flag probable, the key's algorithm open); Rally events, stages, routes, splits, classes, unlock chain and AI field confirmed from v4's database and the files; Rally scoring, XP and the stage finish probable or interim; Rally block 2 payloads open |
+| Status | draft for M6: package layout, mounts, merge sources and the licence rule confirmed from the 22 installed packages; 1000 Club challenge files, their grammar and counts confirmed, the check of each condition probable from the files and their strings, medals probable; the profile's 1000 Club record upgraded from a guess (order, blob and completed flag probable, the key's algorithm open); Rally events, stages, routes, splits, classes, unlock chain and AI field confirmed from v4's database and the files; Rally scoring, XP and the stage finish (`FinishLine` of the track's progress range) probable or interim; Rally block 2 payloads open |
 | Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [content findings](../../site/findings/content.toml): groups "Downloadable content" (Marketplace package set, DLC database merge, DLC car files, package mounts and merge sources, car-pack database contents), "Entitlements and licences" (ContentOffersMapping and licence masks), "Rally expansion" (Rally package contents, car roster, championships and stage routes, Rally tables in v4, Rally stage timing data, Rally twins), "Title update content" (car challenge data is local, 1000 Club challenge files, achievement ID ranges); [saves findings](../../site/findings/saves.toml), "Profile values" (1000 Club record, v4-only profile fields, DLC ownership is not in the profile) |
 | Depends on | [FORMAT-PROFILE](../formats/PROFILE.md) (the save), [SPEC-EVENTS](EVENTS.md) (routes, grid, start line, progress), [SPEC-EVENT-RESTRICTIONS](EVENT_RESTRICTIONS.md) (class limits), [SPEC-EVENT-REWARDS](EVENT_REWARDS.md) (credits, results), [SPEC-AUTOSHOW-PAINT](AUTOSHOW_PAINT.md) (which DLC cars are listed), [SPEC-FREEROAM-COLLECTIBLES](FREEROAM_COLLECTIBLES.md) (speed cameras, signs), SPEC-GARAGE-UPGRADES (`docs/specs/GARAGE_UPGRADES.md`, parts and the garage), [FORMAT-CARS](../formats/CARS.md) (a pack's car files) |
@@ -370,9 +370,46 @@ entered from trigger zones of 25 m radius (entry under 150 mph) in
 | route file | the `ColoradoDirt` route: `start_location_00` to `_07`, `start_gantry_cannon_00`, `route_waypoint_NN` (7 to 30), `post_race_location_00`, and the `RallyCall` gates of the co-driver (findings "Rally pace-note route data"); no checkpoints, no finish cannons |
 | grid and start | one car, the player, on slot 00 (stages have no `EventParticipants`; `PlayerGridPosition` 1 puts the player on slot 00 by SPEC-EVENTS' rule); the start line is the gantry's plane as in SPEC-EVENTS |
 | mode | career type 9 is race mode 10, Mission: no traffic, end condition laps, Rally grid ordering (`careerracemodes.xml`; the type-to-mode offset of one is SPEC-EVENTS', probable) |
-| finish | interim: the run ends when the race's progress along the route's AI line reaches 1 ([SPEC-EVENTS](EVENTS.md#laps-on-an-open-route-ribbon-2), progress linear in distance); not measured on a Rally stage |
-| splits | split k is passed when progress reaches the stage's k-th `SplitPoints` fraction (4 per stage, between 0.18 and 0.85), giving 5 split times; the HUD shows SPLIT TIME |
+| finish | the stage ends when the race's progress p reaches the track's `FinishLine` (below); there is no finish gantry, transform or trigger in the route file, and the AI line runs on past that point |
+| splits | split k is passed when p reaches `StartLine` + (`FinishLine` − `StartLine`) × the stage's k-th `SplitPoints` fraction (4 per stage, between 0.18 and 0.85), giving 5 split times; the HUD shows SPLIT TIME |
 | clock and countdown | SPEC-EVENTS' |
+
+**Where a stage ends.** A track's progress range is [`StartLine`,
+`FinishLine`] from the v4 `Tracks` row: 0 and 0.9821 on the Rally
+tracks (the 28 stages and the heats); festival tracks have their own
+values (sprints 0.99).
+The game builds the range when the track loads and places the split
+markers inside it by the equation of the table, so the last split ends
+where the range ends:
+
+```text
+p        = s / Length              (s: metres along the route's AI line
+                                    from the start line; Length from Tracks)
+split k  : p ≥ StartLine + (FinishLine − StartLine) × Split_k
+finish   : p ≥ FinishLine          (Rally: 0.9821 × Length from the start)
+```
+
+The range and the split placement are read from the code; that p is
+distance along the AI line over `Length` is probable (SPEC-EVENTS' race
+fits on festival routes: a measured finish of 3,522 m against
+0.99 × 3,552 = 3,516 m, 5,356 m against 5,331 m), not traced on a
+Rally stage. An engine that ends the run at the gantry's start line
+plus `FinishLine` × `Length` along the line implements this rule.
+
+**The heats.** `RALLY_HEATS` (track 1137) is the road of stage track
+1132: the same route waypoints, post-race location and AI line (the two
+line files are identical), the same `Length` (4,548 m) and the same
+range, so it ends at the same place, about 4,467 m from the start; it
+does not end earlier. Its `rallytracktimings.xml` row is the odd one:
+five best splits summing to 86.1 s, the first only 1.1 % of the total,
+an average of 187 km/h against 128 to 183 km/h for the stages, and the
+track has no `SplitPoints` rows although its `NumSplitPoints` is 4 (the
+28 stages are the other way round: rows, and −1). About 130 s for the
+4,467 m (124 km/h) is a normal stage pace, so the driven time is
+right and the row is placeholder data, not a sign of a shorter run.
+Interim: the heats shows no split times, and its AI times come from
+the row's total by the equation below; the save's heats result (place
+25) does not settle how the game ranks it.
 
 ### The AI field and times
 
@@ -470,7 +507,8 @@ Rally split and stage times are race-clock times (SPEC-EVENTS).
 | Medal per challenge | probable | one medal per completed challenge |
 | `distance` unit, location shape | open, interim | metres; horizontal circles |
 | Per-condition timing of `then` groups and resets | probable from the names | as stated |
-| Rally stage finish | interim | progress 1 along the AI line |
+| Rally stage finish | probable: progress reaches `FinishLine` (0.9821) of [`StartLine`, `FinishLine`]; the progress curve not traced on a Rally stage | the gantry's start line plus `FinishLine` × `Length` along the AI line |
+| Heats splits and AI times | interim: its timing row is placeholder data | no splits; AI times from the row's total |
 | Rally AI time formula | probable form | the equation above |
 | Rally credits, unlock condition, tie order | guess or interim | as stated |
 | Rally-upgraded test | guess | Rally tyre fitted |

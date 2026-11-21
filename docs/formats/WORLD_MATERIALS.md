@@ -389,14 +389,44 @@ first thing in the file), while the `_B` base was not yet resident.
 ### CAFF `.bin`
 
 `_0x<ID>.bin` starts with `CAFF` and a version string; a `.data`
-section at 0x190 (0x120 bytes) holds the type string `texture`, its own
-version string, then the format word (u32 at 0x1A8), width and height
-(u16 each at 0x1B4 and 0x1B6) and the level count (u8 at 0x1C0); the
-texels (`.gpu`) run from 0x2B0 (688) to the end of the file, base level
-first. Confidence: confirmed for the 2,962 textures whose payload equals
-the layout; 3 (`_0x00000D9D`, `_0x00001A09`, `_0x00002A9D`, 256 × 256,
-one level) have a 196,604-byte payload that does not fit and are not
-decoded.
+section at 0x190 holds the type string `texture`, its own version
+string, then the format word (u32 at 0x1A8), a resource kind (u32 at
+0x1AC), width and height (u16 each at 0x1B4 and 0x1B6), the level count
+(u8 at 0x1C0) and the size B of the block that follows (u32 at 0x1C4).
+At 0x1C4 + B is the length L of the source-path string the texture was
+built from, and the string itself (with its terminating zero) starts
+8 bytes later. 0x40 bytes follow the string, unaligned; one of them,
+the u32 at string end + 0x1A, is the texel size. The texels (`.gpu`)
+start at the next 4-byte boundary after those 0x40 bytes and run to the
+end of the file, base level first:
+
+| | Colorado | ColoradoDirt (Rally) |
+| --- | --- | --- |
+| path length L (2D texture) | 100 | 118 |
+| texels start | 0x2B0 (688) | 0x2C4 (708) |
+
+The offset is not fixed: it moves with the path. Every Colorado path is
+100 bytes long, which is why a fixed 0x2B0 reads Colorado; the Rally
+expansion's textures were built in another source branch with an
+18-byte longer path, so their texels start 20 bytes later, and a
+reader with a fixed 0x2B0 sees 20 extra bytes at the end and every
+block 20 bytes off. The version strings, format words and layout are
+otherwise the same: ColoradoDirt has no other CAFF variant. With the
+offset taken from the path length, the texel size field equals the
+bytes to the end of the file in all 4,789 CAFF files of both tracks
+(2,965 and 1,824), and 2,962 and 1,821 payloads equal the 2D layout.
+
+The other 3 of each track (Colorado `_0x00000D9D`, `_0x00001A09`,
+`_0x00002A9D`; ColoradoDirt `_0x000001A3`, `_0x00000793`,
+`_0x0000192A`) have resource kind 2 (kind 0 for all the others), a
+block size B 4 smaller (0x3C), 256 x 256, one level, DXT1 and 196,608
+texel bytes: six times the 32,768 of one 256 x 256 DXT1 level. They
+are probably cube maps (six faces, one 32,768-byte region each, in
+face order); the frame bound them at 256 x 256 (below). Face order and
+untiling are not verified, so they are not decoded.
+
+Confidence: confirmed for the offset rule and the sizes (all 4,789
+files); probable for the six-face reading.
 
 ### Layout and untiling
 
@@ -404,7 +434,7 @@ The `.xds` rules of [CARS.md](CARS.md) ("`.xds`: textures") apply, with
 these differences:
 
 - Every `.bix` texture is a power of two on each side (8 to 1,024).
-  Twelve CAFF textures are not: ten are 768 wide (768 × 256 or
+  Twelve Colorado CAFF textures are not: ten are 768 wide (768 × 256 or
   768 × 128), `_0x000010F2` is 255 × 256 and `_0x00004578` is 7 × 256.
   These are the stored sizes, not misreads: the level counts (10 for
   the 768-wide ones, 9 for the other two) are those of the stated
@@ -413,6 +443,11 @@ these differences:
   its last column. Decode ceil(width / 4) blocks per row and crop. All
   have the packed-tail layout; the header pitch is not stored: use the
   width.
+  ColoradoDirt has 13 such: eleven 768 wide (`_0x00000B64` is 768 x
+  128, the other ten 768 x 256), `_0x00000399` 255 x 256 and
+  `_0x000032BF` 7 x 256, with the same level counts. With the texel
+  offset of [CAFF `.bin`](#caff-bin) all 13 fit the layout to the byte:
+  a reader that fails only these mishandles the width, not the file.
 - **The last region is trimmed.** Each level up to the tail gets a
   region of whole 32 × 32-block tiles rounded to 4,096 bytes, as for
   `.xds`; but the last region (the packed tail, or the last level when
@@ -1136,7 +1171,8 @@ timed out before free roam and was relaunched once.
    (666 `AO`, `AOMap` and `Light_Map` slot uses), the 24
    bundle entries that read past their payload, and whether the
    type-3 magenta is data.
-4. The 3 CAFF textures with a 196,604-byte payload.
+4. The 3 six-face CAFF textures per track (resource kind 2): face order
+   and untiling ([CAFF `.bin`](#caff-bin)).
 5. The pixel constants' meaning beyond the terrain tilings; the
    `Blend_C` weight on near terrain and the road weights; whether the
    sun term takes the AO factor. Testing the terrain reading against
