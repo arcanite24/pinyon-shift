@@ -3,10 +3,10 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-CAMERAS` |
-| Status | first usable draft for M4: the camera set, cycle, button, default, the per-car placement of all five cameras and their lenses confirmed on two cars at rest, except the R34's low chase height (5.8 cm over, open); chase springs and the look rule probable; the chase look-at drop, behaviour at speed and the shake layers open |
+| Status | first usable draft for M4: the camera set, cycle, button, default, the per-car placement of all five cameras and their lenses confirmed on two cars at rest, except the R34's low chase height (5.8 cm over, open); the low chase at speed confirmed on an oracle lap (Q51, 2026-11-21): heading spring (yaw-rate sign corrected), height spring and slope term, the distance's FOV factor (sine, full angle), the g, speed and pitch layers and how they compose into the view; the look rule probable; the chase look-at drop a measured constant; collision, bump and shake layers open |
 | Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [world findings](../../site/findings/world.toml), group "Collision and cameras" ("driving camera cycle and button", "per-car camera overrides", "chase camera loaded tuning and per-car offsets", "cockpit-family camera placement", "car collision box for cameras", "camera physics layer"); [objects findings](../../site/findings/objects.toml), "camera controllers and free camera"; [rendering findings](../../site/findings/rendering.toml), "camera vertical field of view" and "camera position constants" |
-| Implements it | `shift-engine` camera module (not yet; the M3 chase camera in `apps/carview/showroom_main.cpp` is a placeholder) |
+| Implements it | `shift-engine` `libs/drive` (`drive::DriveCamera`, cameras.h), from the Q45 interims; the chase at speed below replaces them |
 
 ## What it is
 
@@ -181,16 +181,31 @@ h'' = K_h · (target − h) − D_h · h'
 target = (MaxY − CoM y) + slope term
 ```
 
-with `Spring\HeightSpringK` and `Spring\HeightSpringD`. The slope term is
-the height of the car's own ground plane (through its four contacts,
-tilted with the car) at the eye's horizontal position, relative to under
-the car; it is limited to a fixed fraction of r. So on a hill the eye
-keeps its height above the road behind the car, not above the car. It is
-applied while the car is upright and its wheels are down (a car state,
-probably three or more wheels in contact) and for a short time after;
-otherwise the target is the box top alone. (Measured parked
-on a 2.7° slope, rear uphill: the low chase eye is 1.56 m above the CoM
-looking forward and 1.10 m looking back, both 1.80 m above the plane.)
+with `Spring\HeightSpringK` and `Spring\HeightSpringD`, stepped
+semi-implicitly: first h' from the old h and h', then h += |dt| · h'. The
+slope term is the height of the car's own tilted plane at the eye's
+horizontal position, relative to the CoM:
+
+```text
+slope term = −(n_x · d_x + n_z · d_z) / n_y,  limited to ±2 r
+```
+
+n is the car's up axis in the world and d the eye's horizontal offset
+from the CoM (the previous frame's eye). So on a hill the eye keeps its
+height above the road behind the car, not above the car; the ±2 r limit
+never acts on a road. The term is applied while the car's up axis has
+n_y > 0.7 (tilted less than about 46°) and the hold time is under 0.2 s;
+the hold time is reset to 0 while three or four wheels touch and grows by
+|dt| otherwise. Without it the target is the box top alone. When the
+heading or the look angle moves the eye round the car, h is shifted at
+once by the change of the slope term between the old and the new
+direction, so swinging round on a slope does not spring (read from the
+update, probable). Measured parked on a 2.7° slope, rear uphill: the low
+chase eye is 1.56 m above the CoM looking forward and 1.10 m looking back,
+both 1.80 m above the plane. Measured on the oracle lap (slope term
+−0.56 to +0.49 m): the target the trace implies is the box top plus 1.000
+× the slope term within 6 mm rms, and replaying the spring from the car's
+pose keeps h within 3 mm rms (16 mm at worst).
 
 **Look-at.** The camera looks at a point above the CoM:
 
@@ -208,16 +223,24 @@ one with the disc's globals.
 
 ```text
 e  = wrap(ψ − θ)
-ω' = g · (K_y · e − D_y · (ω + s · ψ'))
-θ' = ω, |ω| ≤ YRotMaxSpeed
+ω' = g · (K_y · e − D_y · (ω − s · ψ'))
+ω  = clamp(ω + dt · ω', ±YRotMaxSpeed)
+θ  = wrap(θ + dt · ω)
 ```
 
-`Spring\YRotSpringK` and `Spring\YRotSpringD` give K_y and D_y; s is
-`Spring\YRotCarDampScale`; ψ' is the car's yaw rate. g is the mean
-ground contact of the four wheels (1 with all wheels down, 0 in the air),
-so the heading stops following in a jump. θ is wrapped to ±π. The form is
-read from the update; the sign of the yaw-rate term is probable, and the
-heading's response has not been measured in a turn.
+`Spring\YRotSpringK` and `Spring\YRotSpringD` give K_y and D_y (4.5 and
+4.4 on the disc for both chase cameras); s is `Spring\YRotCarDampScale`
+(0.67); ψ' is the car's yaw rate. ψ and θ are measured the same way round:
+the eye sits behind the CoM along the heading θ, and ψ is the heading of
+the car's forward axis. The damping acts on the camera's rate relative to
+s times the car's: in a steady turn the heading trails the car by
+D_y · (1 − s) · ψ' / K_y, about 0.33 s of the car's yaw rate. g is the
+fraction of the four wheels in contact (1 all down, 0 in the air), so the
+heading stops following in a jump. Measured on the oracle lap (heading
+lag up to 13°): replaying this spring from the car's pose and the trace's
+dt keeps θ within 0.3° rms (0.6° at worst); with the sign of the yaw-rate
+term the other way, as the first draft had it, the replay is 21° rms off
+and swings up to 49° wide in the corners.
 
 **Side.** At rest the eye is directly behind the CoM in the world (0 to
 2 mm sideways on both cars); the car's small roll shows as a 3 cm model-x
@@ -299,14 +322,17 @@ to the full 22° at 190 mph, the hood and the bumper from 20 mph (10° and
 23° at 190 mph), the cockpit only above 140 mph (8°). The horizontal FOV follows from the
 aspect ratio.
 
-**Chase distance at speed.** The chase cameras also move back with speed
-(a `SpeedMPH` layer on the car-space z offset, sprung), and the distance
-r0 is multiplied by tan(F) / tan(F + ΔF), F the tuning FOV and ΔF the
-FOV layers' output, so the camera moves in as the lens widens and the
-car keeps its size on screen (read from the update, probable; whether F
-is the full or the half angle is not settled). The cruises do not
-confirm it: at 14 to 27 mph, accelerating gently, the chase was farther
-back than at rest, while the g layers were live as well:
+**Chase distance at speed.** The chase distance r0 is multiplied by
+sin(F) / sin(F + ΔF), F the tuning FOV (the full vertical angle, 48.5° or
+58°) and ΔF the FOV layers' sum, so the camera moves in as the lens
+widens: on the oracle lap at 91 mph (ΔF 11.6°) the low chase sits 4.48 m
+from the R34's CoM against 5.19 m parked. Confirmed within 0.2 mm over
+the lap; tan(F) / tan(F + ΔF) misses by up to 1.12 m and the half-angle
+tangents by up to 0.45 m. The layers then move the eye along the car's
+axes ([how they compose](#how-the-layers-compose)): the speed layers and
+the acceleration layer put it 0.3 to 0.75 m farther back. That is why the
+cruises below, accelerating gently at 14 to 27 mph, sat farther back than
+at rest:
 
 | Camera, car | Speed | ΔF | Distance from the CoM, rest / cruising |
 | --- | --- | --- | --- |
@@ -316,8 +342,8 @@ back than at rest, while the g layers were live as well:
 | FollowCam2, CR-X | 17.0 mph | 1.48° | 4.929 / 5.131 m |
 | FollowCam2, R34 | 27.2 mph | 3.05° | 5.290 / 5.459 m |
 
-How the speed layer, the g layers and the FOV factor combine at speed is
-open.
+Over the lap the final eye is 0.1 to 0.75 m behind the chase eye
+(braking pulls it forward, accelerating pushes it back).
 
 ### Camera physics layers
 
@@ -347,14 +373,72 @@ elements. Each enabled layer:
 
 For a first playable engine only the layers without noise and without
 collision or impulse inputs matter: the constant layers, the speed
-layers and the pitch-angle layers above. The g, slip and bump layers are
-sprung motion effects; the noise layers are shake.
+layers, the g layers and the pitch-angle layers. The slip and bump layers
+are motion effects; the noise layers are shake.
+
+**Inputs** (measured on the oracle lap by replaying the low chase's
+layers from the car's pose, below):
+
+| `InputType` | Value |
+| --- | --- |
+| `SpeedMPH` | the car's speed in mph |
+| `Gs_Longitudinal` | the body's acceleration along its forward axis, in g (9.81 m/s²), positive when speeding up; gravity not included |
+| `Gs_Lateral` | the same along the car's right axis |
+| `PitchAngleDegrees` | the car's nose-up pitch: the angle of its forward axis above the horizontal, in degrees, positive nose up |
+
+**Curve.** The clamped input is mapped through the curve's points as a
+polyline, flat beyond the first and last point; `Linear` passes the
+input through; a mirrored curve is applied to |x| and takes the input's
+sign. **Spring.** A sprung layer's factor x follows the curve's output f
+as x'' = K · (f − x) − C · x', with K = `SpringK` and C = `SpringDPercent`
+× 2√K, a fraction of critical damping, stepped implicitly each frame
+(x' from x' + dt · K · (f − x) over 1 + dt · C + dt² · K, then x += dt ·
+x'). Explicit Euler is unstable for the stiffest layers at 60 Hz.
+
+#### How the layers compose
+
+Per frame, after the chase rule has placed its eye and look-at:
+
+- **Eye**: the chase eye plus the summed car-space offsets along the
+  car's current axes (x right, y up, z forward).
+- **Direction**: the chase eye's direction to the look-at, its pitch
+  raised by the summed car-space pitch (positive looks down), not re-aimed
+  at the look-at from the moved eye. The summed yaw turns it (no stock
+  chase layer drives yaw outside collisions).
+- **Roll**: the summed roll alone; the view never takes the car's own
+  roll or pitch.
+- **FOV**: the tuning FOV plus the summed FOV.
+
+The stock low chase layers that act on a clean lap, by what they do
+(values from `CameraPhysics.xml`; magnitudes measured on the R34):
+
+| Input | Output | Effect on the lap |
+| --- | --- | --- |
+| speed | FOV | +11.6° at 91 mph (and the distance factor above) |
+| speed | eye z (two layers) | together about 0.25 m back from 10 mph on: one peaks (0.3 m) near 15 mph and fades, the other grows with speed (0.15 m at 91 mph) |
+| longitudinal g, accelerating | eye z, pitch | 0.5 m back and 1.2° up within 0.1 g |
+| longitudinal g, braking | eye y, z, pitch | up to 4° down, the eye 0.05 m lower and up to 0.3 m forward |
+| lateral g | roll | up to 1.2° |
+| pitch above +3.5° or below −3.5° | eye y, pitch | both bands raise the eye and look down, more nose up (0.15 m, 1.5° at 6°) than nose down (0.10 m, 1.0° at −6°); nothing within ±3.5° |
+
+The pitch layers therefore never tilt the camera toward the slope. How
+far the view looks down on a hill comes from the height spring's slope
+term (the eye stays 1.8 m above the road behind the car, so the camera
+looks down more on a descent and less on a climb) and from the look-at
+above the CoM: on the lap the view looks down 10.8° to 14.1° braking on a
+5° descent and 0.1° to 3.3° over a 7° crest.
 
 ### What to change in the engine's chase camera
 
 The M3 chase camera puts the eye 1.9 + 0.6 × length behind the car's
 origin and 0.6 + 0.77 × height up, and trails the heading with a 0.2 s
 time constant. For the game's cameras:
+
+The Q45 build follows the first seven items; at speed it must also take
+the corrections of Q51: the heading spring damps ω − s · ψ' (it had
+ω + s · ψ'), the distance factor is sin(F) / sin(F + ΔF) of the full angle,
+the slope term is limited to ±2 r and held 0.2 s, and the layers compose
+as above (item 8).
 
 1. Pivot on the CoM, not the model origin.
 2. Distance: the collision box rear extent behind the CoM plus the
@@ -369,6 +453,8 @@ time constant. For the game's cameras:
 6. FOV 48.5° or 58° plus the speed layer, and the speed layer's pull-back.
 7. Add the cockpit, hood and bumper cameras and the right-shoulder cycle;
    the right stick's look back and sides as above.
+8. Run the speed, g and pitch layers with the curves and springs above
+   and compose them into the view.
 
 The engine's pull-in against the ground's collision can stay; the game's
 own clearance rule is above.
@@ -391,9 +477,9 @@ own clearance rule is above.
 | Which shift the box z takes when `MAXData.xml` and `Data_CarBody` disagree (31 models) | both test cars agree | use `Data_CarBody.BottomCenterWheelbasePosZ` |
 | Collision box for models whose `MAXData.xml` was not checked (65 of 240 in this extraction, DLC packs) | the file is in every checked car archive | read it from the car archive; failing that, the pristine box |
 | The cockpit availability flag | a car field the cycle tests; 69 cars have no cockpit offsets | allow the cockpit for every car |
-| Chase distance at speed: the FOV factor and the layers | factor read from the update (probable); the low-speed cruises sit 0.17 to 0.44 m farther back than at rest | the speed layer plus the factor as read |
-| Heading spring sign of the yaw-rate term, and its response in a turn | read from the update, not measured in motion | as written |
-| `SpringDPercent` meaning | name | damping as that fraction of critical damping (2√K) |
+| The high chase (FollowCam2) at speed | same update and tuning keys as the low chase; only the low chase was driven at speed | the low chase's rules with its own tuning and layers |
+| Slope hold: the wheel count and the 0.2 s | the reset at three or more wheels and the n_y limit read from the update; on the lap two wheels for up to 0.08 s, the term kept (probable) | as written |
+| Gravity in the g inputs | the lap's fits use the body's acceleration without gravity (longitudinal z within 2.5 cm, pitch 0.17°); a slope's gravity was not tested apart | leave gravity out |
 | Noise, impulse, collision, bump and head-tracking layers | layer semantics known, values not checked | ignore them |
 | Look spring rate | the dumps were taken 1 s after the stick, fully turned | ease the look angle with a 0.1 s time constant |
 | Hood near-plane correction with a non-zero pitch (2 cars) | read from the start code | ignore |
@@ -406,6 +492,10 @@ own clearance rule is above.
   ground plane (chase), and its vertical FOV within 1°.
 - View pitch at rest within 0.5°.
 - At speed, FOV within 1° of the oracle at the same trace speed.
+- Chase at speed, replayed from the oracle's car pose and dt
+  (`chase-<run>.csv`): heading within 1° rms, chase eye height (h) within
+  1 cm rms, distance from the CoM within 1 cm, layer sums within 3 cm and
+  0.3°, final view direction within 0.5° rms and FOV within 0.1°.
 
 ## Tests
 
@@ -493,3 +583,34 @@ From the player's disc:
 - `CameraOverrides` gives the counts under "Per-car overrides".
 - The cycle from FollowCam visits the five cameras in the table's order
   and wraps.
+
+Chase at speed (Q51), the oracle lap of SPEC-CAR-PHYSICS (stock R34 on
+`m3-lap-r34`, the title's AI driving circuit track 158, 38.79 s) in the
+default low chase, immersive camera layers at 0, base build, run hidden
+twice with `--pinyon_shift_camera_trace=true`; `tools/re/chase.py fit`
+over the lap (route frames 2780 to 4520, 1,655 kept samples, 34.5 s,
+0 to 91 mph, car pitch −6.1° to +7.0°, a 1.4 g stop from 83 to 53 mph,
+corners with the heading 13° behind the car, two wheels off for up to
+0.08 s):
+
+| Check | Result (two runs) |
+| --- | --- |
+| Heading spring replayed from the car's pose and dt, yaw-rate term −s · ψ' | 0.30° / 0.44° rms, 0.59° / 1.42° worst |
+| The same with +s · ψ' (the first draft) | 21° rms, 49° worst |
+| Height target against the box top plus the slope term | coefficient 1.000, 6 / 7 mm rms |
+| Height spring replayed | 3 / 4 mm rms, 16 / 24 mm worst |
+| Distance r0 · sin(F) / sin(F + ΔF) | within 0.2 mm (tan, full angle: 1.12 m off; tan, half angle: 0.45 m) |
+| Layer sums replayed (speed, g, pitch layers; one run) | FOV 0.009°, eye y 7 mm, eye z 25 mm, pitch 0.17°, roll 0.14° rms |
+| `PitchAngleDegrees` positive nose up, against nose down, on frames past ±3.5° | eye y 12 / 7 mm and pitch 0.16° / 0.10° rms (nose up / nose down frames), against 26 / 18 mm and 0.32° / 0.25° |
+| Final eye from the chase eye plus the offsets | 13 mm rms, 28 mm worst |
+| Final direction from the chase direction plus the pitch sum | 0.15° rms, 0.38° worst (re-aimed at the look-at: 0.78°) |
+
+The engine's comparison: `shift-engine/out/oracle/chase-r34-lap.csv`, one
+row per sample: t and dt (from the trace's own integration, the game's
+frame time varies), the car's CoM, axes, velocity, speed and wheels in
+contact, the view's eye, forward and up axes and FOV, the chase eye,
+look-at, heading, its rate, h, h' and the slope hold time, and the layer
+sums. Replay the car's pose through the engine's camera with the row's
+dt and compare. Stretches: braking t = 13.1 to 14.8 s (83 to 53 mph on a
+5° descent), a long corner t = 15.3 to 19.5 s, a 7° crest t = 24.7 to
+26.1 s, a climb t = 28.4 to 30.1 s.
