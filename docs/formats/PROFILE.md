@@ -39,14 +39,16 @@ material, profile bytes or game data are reproduced.
 
 A Pinyon Shift state root holds two user trees: `user` (the player's own
 profile) and `user-modded` (the isolated profile the game plays while
-cheats or mods are on, [SAVE_SYNC.md](../SAVE_SYNC.md)). Inside a tree:
+cheats or mods are on, [SAVE_SYNC.md](../SAVE_SYNC.md)). Inside a tree,
+and the installed content, which is only under `user` whichever profile
+tree is played (`user-modded` has no content folder):
 
 ```text
 <tree>/<XUID>/4D5309C9/00000001/ForzaProfile/   the profile folder
 <tree>/<XUID>/4D5309C9/Headers/00000001/ForzaProfile.header
 <tree>/<XUID>/4D5309C9/00000001/marketplace/, photo/
-<tree>/0000000000000000/4D5309C9/00000002/<package>/   installed DLC
-<tree>/0000000000000000/4D5309C9/Headers/00000002/<package>.header
+user/0000000000000000/4D5309C9/00000002/<package>/   installed DLC
+user/0000000000000000/4D5309C9/Headers/00000002/<package>.header
 ```
 
 `<XUID>` is the profile owner's 64-bit id as 16 hex digits, and it is an
@@ -106,8 +108,10 @@ A secure payload (the `cmss` payload, or the whole `.liv` file) is:
 
 The plaintext size is n = w0 XOR w1 XOR w2 XOR w3 XOR w4, and the CBC
 initialisation vector is the header's last 16 bytes (w1..w4). The
-plaintext is the first n bytes of the decrypted text; the rest is zero
-padding. There is no compression at this level and no other checksum.
+plaintext is the first n bytes of the decrypted text; the rest is
+padding, 0xBB on every file read, which the game clears after decrypting
+and the importer ignores. There is no compression at this level and no
+other checksum.
 
 **Keys.** Both keys are derived from a 96-byte table T (read-only data in
 the player's executable; the findings give its location in the base and
@@ -209,7 +213,10 @@ and every record is
 all big-endian. A record whose class is `CHorizonLocationState` has a
 payload of a child count and that many child records of the same form.
 An importer skips any record by its payload size, so an unknown class or
-version never stops the import.
+version never stops the import. The blocks run to the end of the
+plaintext (size n). A body taken from a save-trace snapshot instead of
+the file still carries the 0xBB padding after the last block, so the
+walk stops at fewer than 8 remaining bytes or at a 0xBB word.
 
 Block 1 (both builds):
 
@@ -218,7 +225,7 @@ Block 1 (both builds):
 | `Colorado` | `CHorizonLocationState` v2, 191 children | signs, barns and the rest below |
 | `ColoradoDirt` | `CHorizonLocationState` v2, 23 children | road discovery and speed cameras of the Rally map; preserve |
 | `CareerState` | `CCareerState` v1, 4 bytes | preserve |
-| `Player0` | `CPlayerState` v13, 51 bytes | the free-roam return point (findings: profile resume data); the layout is open: spawn at the festival |
+| `Player0` | `CPlayerState` v13, 51 bytes | probably the free-roam return point (findings: profile resume data); the layout is open: spawn at the festival |
 | `CCarChallengeState` (v4 only) | `CCarChallengeState` v4 | the 1000 Club, below |
 | 20 route and speed challenges, 3 skill challenges, `Drive8000Miles` | `CBasicChallengeState` (1 byte), `CSkillsFreeRoamChallengeState`, `CDistanceDrivenChallengeState` | preserve; their meaning is open |
 | `DialoguesState`, `SponsorshipState` | `CHorizonDialoguesState`, `CHorizonSponsorshipState` | preserve |
@@ -242,7 +249,7 @@ Rally statistics from `Main`.
 | `CAverageSpeedState` v1 | 9 | 6 bytes | preserve |
 | `CActivityState` v1 | 6 | 1 byte | preserve |
 | `CStreetRaceHubState` v1 | 3 | 2 bytes | preserve |
-| `CFirstTimeCareerState` v1 | 1 | 5 bytes: active, stage (findings: CFirstTimeCareerState) | a stage below 10 means the opening career is unfinished |
+| `CFirstTimeCareerState` v1 | 1 | 5 bytes: active, stage (findings: CFirstTimeCareerState) | preserve; which stage ends the opening career is open |
 | `CRoadDiscovery` v2 | 1 | 1,512 bytes | preserve (roads driven; layout open) |
 
 A sign or barn without a record is not found, as the collectibles spec
@@ -292,7 +299,7 @@ Nineteen tables, the same on both builds:
 | `CarId` | the `Data_Car` model (base disc or DLC database) | the car; a model the engine cannot load is kept but hidden, as the game keeps a disabled DLC car (findings: missing DLC car falls back to Corrado) |
 | `PerformanceIndex`, `ClassID`, `PartsValue`, the five `*Rating` columns, `CurbWeight`, `WeightDistribution`, `AspirationTypeId`, `SimPeak*`, `SimRedlineAngVel`, `PeakIntakePSI`, `MirroredPerformanceIndex` | cached results of the car with its parts | recompute; the stored value is a check |
 | `DistanceDriven`, `TimeDriven`, `TotalWinnings`, `TotalRepairs`, `NumVictories`, `NumPodiums`, `NumRaces`, `NumOwners`, `NumTimesSold`, `CurOwner*`, `OriginalOwner` | per-car history | as is |
-| 45 part slots, `Engine` to `WheelStyle` (engine, drivetrain, body, brakes, springs, anti-roll bars, tyres, wheels, aero, induction, the conversions…) | the part installed in each slot: a part id, or -1 for none; `TireBrand` is empty on every row | as is; the parts spec (Q54 item 3) gives the ids' meaning |
+| 45 part slots, `Engine` to `WheelStyle` (engine, drivetrain, body, brakes, springs, anti-roll bars, tyres, wheels, aero, induction, the conversions…) | probably the part installed in each slot: a part id, or -1 for none (188 of the 654 positive values on `user` are parts that car bought; the rest are probably stock parts); `TireBrand` is empty on every row | as is; the parts spec (Q54 item 3) gives the ids' meaning |
 | 36 `Tuning_*` | the tune: pressures, gear ratios, alignment, anti-roll bars, springs, ride height, damping, aero, brakes, differential | as is |
 | `DefaultManufacturerColorIndex` | the factory colour, an index into the model's colours | the paint, while liveries are open |
 | `LiveryFileName`, `Guid`, `Thumbnail` | the livery file (relative to the profile folder), an id, and the card image (a disc thumbnail or the profile's own `.xdc`) | livery: see Unknowns; thumbnail: ignore |
@@ -307,7 +314,8 @@ file is not an error.
 The profile does not record which packs are owned (findings: DLC
 ownership is not in the profile; `Main/IsVip` reads 0 with the VIP pack
 installed). Ownership is the set of package folders under
-`0000000000000000/4D5309C9/00000002` in the same tree, each with a
+`user/0000000000000000/4D5309C9/00000002`, whichever profile tree is
+played (`user-modded` has no content folder), each with a
 matching header under `Headers/00000002`; a package moved under
 `Disabled/00000002` is installed but off. The profile depends on DLC only
 through garage cars from DLC databases, `ContentSeen` rows and the v4
@@ -351,8 +359,9 @@ exists; until then the stored values are used.
 ## Tests
 
 Counts from private copies of the reference state, 2026-11-20, produced
-by `profile-export.py export` and `summary`. The engine's import of the
-same tree must reproduce them.
+by `profile-export.py export` and `summary` (every row below is a
+`summary` key). The engine's import of the same tree must reproduce
+them.
 
 **`user` tree (base-written, the path the M6 gate names):**
 
@@ -392,7 +401,7 @@ same tree must reproduce them.
 | 1000 Club: cars, challenges, flag A set | 9, 49, 8 |
 | `Main/NumRallies`, `NumRallyStages` | 1, 1 |
 
-**Content tree (shared by both):** 22 installed packages (21 official,
+**Content tree (`user/0000000000000000`, used with either profile):** 22 installed packages (21 official,
 including the Rally and 1000 Club expansions, plus the community UDLC
 pack), each with a header, none disabled.
 

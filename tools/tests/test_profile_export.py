@@ -85,6 +85,8 @@ class ProfileExportTests(unittest.TestCase):
                 + struct.pack(">II", 2, 1) + record(b"User", b"Rally::CRallyDriverState", 2, b"\x00" * 4))
         blocks = MODULE.tail_blocks(tail)
         self.assertEqual([len(b) for b in blocks], [2, 1])
+        # A save-trace snapshot keeps the cipher padding after the blocks.
+        self.assertEqual([len(b) for b in MODULE.tail_blocks(tail + b"\xbb" * 13)], [2, 1])
         self.assertEqual(blocks[0][1][0], "Colorado")
 
     def test_export_output_must_be_untracked(self):

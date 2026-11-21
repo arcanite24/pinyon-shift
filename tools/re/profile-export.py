@@ -246,8 +246,10 @@ def _load(name: str, path: Path):
 
 
 def tail_blocks(tail: bytes) -> list[list[tuple[str, str, int, bytes]]]:
+    # The blocks run to the plaintext's end; a save-trace snapshot keeps the
+    # 0xBB padding after them, so stop there too.
     blocks, at = [], 0
-    while at + 8 <= len(tail):
+    while at + 8 <= len(tail) and tail[at:at + 4] != bytes([0xBB]) * 4:
         _version, count = struct.unpack_from(">II", tail, at)
         at += 8
         records = []
@@ -276,6 +278,11 @@ def summary(directory: Path, content: Path | None) -> dict:
     main = {f.name: f.value for f in profile.find(decoded, "Main").children}
     blocks = tail_blocks(decoded.tail)
     result = {"main_fields": len(main), "tail_blocks": [len(b) for b in blocks]}
+    flags = directory / "export.json"
+    if flags.is_file():
+        exported = json.loads(flags.read_text(encoding="utf-8"))
+        result["version_flags"] = exported.get("VersionFlags", 0)
+        result["profile_mac_window"] = exported["ForzaProfile"]["mac_window"]
     for name, cls, _version, payload in blocks[0]:
         if name == "Colorado":
             kids = children(payload)
@@ -286,11 +293,28 @@ def summary(directory: Path, content: Path | None) -> dict:
             result["barns"] = len(barns)
             result["barns_found"] = sum(1 for k in barns if struct.unpack_from(">I", k[3], 11)[0] == 2)
         if cls == "CCarChallengeState":
+            # Layout a guess (FORMAT-PROFILE 1000 Club): cars, then per car its
+            # id, a challenge count and challenges of key, flag A, flag B and a
+            # length-prefixed blob.
             (cars,) = struct.unpack_from(">I", payload, 0)
+            at, challenges, done = 4, 0, 0
+            for _ in range(cars):
+                _car, n = struct.unpack_from(">II", payload, at)
+                at += 8
+                for _ in range(n):
+                    _key, flag_a, _flag_b, length = struct.unpack_from(">IBBI", payload, at)
+                    at += 10 + length
+                    challenges += 1
+                    done += flag_a
             result["car_challenge_cars"] = cars
+            result["car_challenges"] = challenges
+            result["car_challenges_flag_a"] = done
     result["upgrade_discount"] = main.get("UpgradeDiscount")
     result["wristband_level"] = main.get("WristbandLevel")
     result["rally_fields"] = "RallyXP" in main
+    if "NumRallies" in main:
+        result["num_rallies"] = main["NumRallies"]
+        result["num_rally_stages"] = main["NumRallyStages"]
     db = sqlite3.connect(f"file:{directory / 'PlayerDatabase.sqlite'}?mode=ro", uri=True)
     count = lambda sql: db.execute(sql).fetchone()[0]
     result["garage"] = count("SELECT COUNT(*) FROM Career_Garage")
@@ -300,12 +324,20 @@ def summary(directory: Path, content: Path | None) -> dict:
     result["events_won"] = count("SELECT COUNT(*) FROM Career_EventResults WHERE Place = 1")
     result["race_results"] = count("SELECT COUNT(*) FROM Career_RaceResults")
     result["event_unlocks"] = count("SELECT COUNT(*) FROM CareerEventUnlocks")
+    result["hub_unlocks"] = count("SELECT COUNT(*) FROM CareerHubUnlocks")
+    result["cars_with_parts"] = count("SELECT COUNT(DISTINCT GarageId) FROM Career_PurchasedParts")
+    result["last_used_garage_id_is_max"] = count("SELECT MAX(LastUsedGarageId) FROM LastUsedGarageId") == count(
+        "SELECT MAX(Id) FROM Career_Garage")
     result["selected_car_owned"] = bool(count(
         f"SELECT COUNT(*) FROM Career_Garage WHERE Id = {int(main.get('CareerCar', 0))}"))
     db.close()
     if content:
-        packages = [p for p in (content / "00000002").iterdir() if p.is_dir()] if (content / "00000002").is_dir() else []
+        folder, headers = content / "00000002", content / "Headers" / "00000002"
+        packages = [p for p in folder.iterdir() if p.is_dir()] if folder.is_dir() else []
         result["content_packages"] = len(packages)
+        result["content_packages_with_header"] = sum(1 for p in packages if (headers / f"{p.name}.header").is_file())
+        disabled = content / "Disabled" / "00000002"
+        result["content_packages_disabled"] = len(list(disabled.iterdir())) if disabled.is_dir() else 0
     return result
 
 
