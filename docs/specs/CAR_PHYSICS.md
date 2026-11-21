@@ -532,6 +532,72 @@ second, arcade curve, which on the R34 gives the same values; the
 longitudinal peak's dirt rule was not checked. The surface table itself is
 the surface spec's.
 
+**A rear tyre on dirt** (Q40, 2026-11-21). No separate off-road curve acts
+on the R34 (the arcade blend gives the same values): its rear on dirt is its asphalt curve, read with the rule
+above and scaled by the surface. With OffRoadness 1, OffRoadDryPeakSA 18°,
+FrictionScale 0.95 and RearGripMultiplier 0.93:
+
+```text
+asphalt:  s_y = α / α_peak,road(N)      μ_y = curve(α, N)
+dirt:     s_y = α / 18°                 μ_y = curve(α · α_peak,road(N) / 18°, N) × 0.95 × 0.93
+F_y = μ_y · (s_y / s) · N · (the other scales of "Force", the AI's grip factor included)
+```
+
+So on dirt the slip axis is stretched by 18° / α_peak,road (2.0 to 2.4 on
+the R34's rear), the peak moves to about 18°, and the peak force falls by
+0.88. α_peak,road is the load-blended, sidewall-stretched peak (7.6° to
+8.8° on the R34's rear). Rear F_y / N with every scale of "Force" except
+the AI factor and the rear-grip fix (off once the fronts are turned past
+1°), from the compound-5 curves:
+
+| Load | Surface | Peak F_y / N | at α | F_y / N at 1.5° | 2° | 3° | 5° | 9° | 17° |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2.0 kN | asphalt | 1.75 | 8.8° | 0.78 | 0.97 | 1.26 | 1.61 | 1.74 | 1.68 |
+| 2.0 kN | dirt | 1.54 | 16.5° | 0.43 | 0.54 | 0.73 | 1.04 | 1.40 | 1.54 |
+| 5.0 kN | asphalt | 1.63 | 8.2° | 0.80 | 0.98 | 1.24 | 1.53 | 1.62 | 1.53 |
+| 5.0 kN | dirt | 1.44 | 16.7° | 0.42 | 0.52 | 0.70 | 0.99 | 1.31 | 1.44 |
+| 6.5 kN | asphalt | 1.57 | 7.6° | 0.81 | 0.98 | 1.23 | 1.50 | 1.56 | 1.45 |
+| 6.5 kN | dirt | 1.39 | 16.1° | 0.42 | 0.51 | 0.69 | 0.96 | 1.26 | 1.39 |
+
+At the slips of a fast corner (2° to 3°) a rear on dirt gives about 0.55
+of the asphalt force. The same law, fed the first corner's traced slips
+and loads, gives the traced per-wheel F_y within 1 % on the outer wheels
+and 8 to 10 % high on the inner ones, with the traced s_y to three digits.
+The surface's `VelDepFriction` lateral term (0.35 on dirt, "Surface drag")
+is not in these numbers; its size on dirt is open.
+
+The **AI's grip factor** (rear 1 + 0.55 k, "What the AI's controls mean")
+then multiplies all four wheels, the ones on asphalt too, whenever any
+wheel is on dirt. It is the car's own state: k follows its own surfaces,
+speed, yaw rate and time on dirt, so a car on another line than the
+oracle's gets another factor. Rear slip needed in a steady corner on the
+R34 (rear axle force m · a_lat · a / L; load transfer of "Load transfer
+in the corner"; slips past the peak shown as none):
+
+| a_lat | Both rears on asphalt | Outer rear on dirt | Both rears on dirt |
+| --- | --- | --- | --- |
+| 12 m/s², factor 1 | 2.9° | 5.7° | 7.2° |
+| 13.5 m/s², factor 1 | 3.7° | 8.1° | 10.0° |
+| 13.5 m/s², factor 1.2 | 2.6° | 5.1° | 6.4° |
+| 15 m/s², factor 1 | 4.8° | none | none |
+| 15 m/s², factor 1.2 | 3.2° | 6.7° | 8.1° |
+
+**Check against the oracle's 622 to 647 m** (left turn, the left wheels
+on dirt: the inner rear on 80 % of the samples, the outer rear on 12 %;
+the AI factor 1.20 on the rear). With the kinematic rear slip of "Check:
+speed in a full-throttle corner" (1.34°, median) and estimated loads, the
+law gives 0.59 of the rear axle force the lateral acceleration needs. On
+the asphalt either side the same method gives 0.72 (600 to 622 m) and 0.95
+(647 to 662 m), so the kinematic slips read low by a varying amount and
+the check only supports the rule; it does not confirm it. Without the AI
+factor the dirt stretch gives 0.49, and with the dirt wheels counted as
+asphalt 0.56. So the oracle loses about 12 % of its rear's force at a given
+slip by having its lightly loaded inner rear (about 1.7 kN) on dirt, and
+the factor's 1.20 on all four wheels more than returns it. That is why its
+rear stays at a low slip there. An outer rear on dirt (about 4.8 kN) with
+the factor at 1 loses about 35 %, and at 13.5 to 15 m/s² it needs 8° or
+more, at or past the dirt curve's knee, so the rear steps out.
+
 **Not seen.** A further multiplier on both forces applies only when a
 dynamics byte is clear and a wheel word passes a threshold. The byte is 1
 on the lap and 0 in pad runs, but the forces rebuild without the
@@ -1371,7 +1437,7 @@ tyre's peak F/load of about 1.8 under "Scenario B".
 | Aligning torque | outputs seen, not used here | steering feel, after M3 |
 | Other surfaces | grass (surface 2) seen past 110 m | the surface spec |
 | Collision shape | out of scope here | [FORMAT-COLLISION](../formats/COLLISION.md) |
-| Dirt friction | lateral rule confirmed on the oracle lap (`FrictionScale`, `OffRoadness`, `OffRoadDryPeakSA`, `RearGripMultiplier`); the longitudinal peak on dirt not checked | a braking or launch trace on dirt |
+| Dirt friction | lateral rule confirmed on the oracle lap (`FrictionScale`, `OffRoadness`, `OffRoadDryPeakSA`, `RearGripMultiplier`); a rear on dirt tabulated for the R34 and checked on the oracle's 622 to 647 m with only the inner wheels on dirt (supports, kinematic slips); an outer rear on dirt not seen in the oracle; the `VelDepFriction` lateral term's size on dirt and the longitudinal peak on dirt not checked | a braking or launch trace on dirt; an oracle corner with the outer wheels on dirt |
 
 ## Tolerances
 
