@@ -535,14 +535,17 @@ hi points:
 
 - if P ≤ C + 300 (`PIAdditionForFaking`): start from P. If
   hi − 5 ≤ P + 5 use hi − 5; then if that − 5 ≤ lo + 5 use lo + 5 (5 =
-  `FakedPIRange`). Add a random offset r: draw k uniform in 0..4; r = +k
-  for odd k, −k for even k (0, +1, −2, +3, −4). Clamp to lo..hi;
+  `FakedPIRange`). Add an offset r: k in 0..4 is one step of a linear
+  congruential generator on a per-participant value (which field is
+  open), so it repeats for the same car; r = +k for odd k, −k for even
+  k (0, +1, −2, +3, −4); a flag byte on the participant forces r = +5.
+  Clamp to lo..hi;
 - if P > C + 300: the target is C + 300;
 - (a second form, without a player car: min(C + 300, hi), less k when
   a flag is set.)
 
 So the field does not aim at the class cap: it aims at the player's
-points pulled 5 inside the class, ±4. With the stock R34 (462 points) as
+points pulled 5 inside the class, ±4. With the stock R34 (461 points) as
 the player:
 
 - on `FR01` (class C, 301 to 400) every AI aims at 395 (391 to 398);
@@ -584,34 +587,50 @@ solved from its own PI to its own target.
 
 **4. The oracle check: masses** (trace mass over `CurbWeight`; the
 player's R34 traces at exactly its `CurbWeight`, so the scale is on the
-curb weight). Torque and friction are not in the traces; they follow t
-(confirmed in the code, not measured).
+curb weight). Torque and friction come from the capacity tables of the
+same car stock and upgraded (the `ai.tables` dumps of
+[the speed planner](#following-the-line); lateral and braking
+divide by mass, so their ratio is the friction scale; forward over 7.5
+to 20 m/s is torque × the mass ratio):
+
+| Car | t from mass | Friction predicted, measured (lateral, braking) | Torque predicted, from forward |
+| --- | --- | --- | --- |
+| R34 445 (`FR22` AI against the player's stock car) | 0.19 | 1.038; 1.037, 1.037 | 1.074; 1.050 |
+| Jeep 1554 (`FR22` AI against a stock free-roam Jeep) | 0.40 | 1.079; 1.076, 1.081 | 1.159; 1.147 |
+
+Friction follows t (confirmed). Torque reads 1 to 2 % low, probably
+because the forward query subtracts losses the scale does not touch;
+take torque from t (probable).
 
 | Event, car | Own points | Gap to target | Trace mass / curb | t |
 | --- | --- | --- | --- | --- |
 | `FR01` Corvette 312 | 400 | −5 | 1.0036 | down 0.03 |
-| `FR01` Focus ST 1399 | 399 | −4 | 1.0033 | down 0.03 |
+| `FR01` Focus ST 1399 | 398 | −3 | 1.0033 | down 0.03 |
 | `FR01` Jeep 1554 | 390 | +5 | 0.9972 | 0.03 |
 | `FR01` FR-S 1548 | 375 | +20 | 0.9923 | 0.08 |
 | `FR01` Charger 513 | 288 | +107 | 0.9552 | 0.45 |
 | `FR01` Raptor 1460 | 245 | +150 | 0.9390 | 0.61 |
 | `FR01` Firebird 1276 | 214 | +181 | 0.9254 | 0.75 |
 | `FR22` RS4 419 | 535 | −29 | 1.0177 | down 0.16 |
-| `FR22` R34 445 (two) | 462 | +44 | 0.9815 | 0.19 |
+| `FR22` R34 445 (two) | 461 | +45 | 0.9815 | 0.19 |
 | `FR22` Sport Quattro 633, Evo VI 375 | 434, 423 | +72, +83 | 0.970, 0.965 (pair by mass) | 0.30, 0.35 |
 | `FR22` Range Rover 1525 | 404 | +102 | 0.9598 | 0.40 |
 | `FR22` Jeep 1554 | 390 | +116 | 0.9605 | 0.40 |
 
 Every sign matches the rule, and t grows with the gap: about 1/240 per
 point up (0.0039 to 0.0042 on eight of the nine upward cars) and about
-1/170 per point down.
+1/170 per point down (gaps from the nominal targets 395 and 506;
+the offset moves each by up to 4).
 
 **Interim for the engine** (until it rates its own PI lap): per car,
-compute the target as in step 1 (offset 0), the gap g in points, and
+compute the target as in step 1 from the player's car at run time
+(offset 0; never a fixed 395 or 506), the gap g in points, and
 t = min(1, g / 240) up or min(1, −g / 170) down; then apply the scales
 above. On `FR01` this leaves the Corvette, Focus and Jeep stock within
 1 % (the Corvette and Focus slightly slower than stock), the FR-S at
-torque 1.03, the Charger at 1.18 and the Firebird at 1.30.
+torque 1.03, the Charger at 1.18 and the Firebird at 1.30. So on
+`FR01` the upgrade explains the Charger's, Raptor's and Firebird's pace,
+not the Corvette's, Focus's or FR-S's.
 
 ## Traffic between cars (interim)
 
@@ -643,7 +662,7 @@ interim, every step.
 | Speed planning rule | decoded: tables, scalars, corner and braking passes; the capacity queries' inside, the point flags, the second estimate and the torque-only nemesis variant's size open | the rule above, the engine's tyre model for the tables |
 | Lines 2 and 3 | not on the disc | one line |
 | Overtaking and avoidance | parameters named only | the rule above |
-| AI car upgrades | rule decoded (Q53 follow-up); torque and friction scales not measured; the per-event mass and power limits | per car t from the PI gap ([AI car upgrades](#ai-car-upgrades)) |
+| AI car upgrades | rule decoded (Q53 follow-up), friction and torque checked on two cars; the offset's seed field; the per-event mass and power limits | per car t from the PI gap ([AI car upgrades](#ai-car-upgrades)) |
 | Slot order | not rows, not PI | rows by `ID` |
 | 1.0 and 1.25 skill values on leaders | seen, cause open | ignore |
 | Reset of a stuck AI | [SPEC-EVENTS](EVENTS.md#wrong-way-resets-and-leaving-the-track) | that rule |
