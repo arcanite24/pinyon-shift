@@ -104,6 +104,9 @@ REXCVAR_DEFINE_BOOL(fh1_render_test_rally_ai_driver, false, "Pinyon Shift",
 REXCVAR_DEFINE_INT32(pinyon_shift_physics_trace, 0, "Pinyon Shift",
                      "Diagnostic: record every car's speed, rpm, gear and controls as "
                      "fh1.physics_trace every this many frames (0 off)");
+REXCVAR_DEFINE_BOOL(pinyon_shift_camera_trace, false, "Pinyon Shift",
+                    "Diagnostic (base game): record the player car's pose and the driving "
+                    "camera's view and chase state every frame as fh1.camera_trace");
 REXCVAR_DEFINE_BOOL(pinyon_shift_car_challenge_gate_probe, false, "Pinyon Shift",
                     "Diagnostic (v4): pass 1000 Club's LIVE and Forza-server checks to "
                     "trace what its challenges need offline")
@@ -6473,6 +6476,77 @@ static void QueuePhysicsTrace() {
   });
 }
 
+// SPEC-CAMERAS chase capture (Q51): every frame, the player car's body
+// pose and the world's first camera controller: its mode (+8), its view
+// matrix (+0xF0, world to camera, four float4 rows) and vertical FOV in radians
+// (+0x130), and floats +0xC0..+0x140 of the active camera (+0x14), which
+// for a chase camera hold its eye (+0xD0), look-at (+0xE0), heading
+// (+0xF0), height spring (+0xF8, +0xFC) and slope hold time (+0x100),
+// and floats +0x20..+0xC0, the summed outputs of its camera layers.
+// tools/re/chase.py reads it.
+static void QueueCameraTrace() {
+  if constexpr (pinyon_shift::fh1::kTitleUpdateV4) return;
+  if (!REXCVAR_GET(pinyon_shift_camera_trace)) return;
+  static uint64_t host_frames = 0;
+  ++host_frames;
+  const uint64_t frame = pinyon_shift::fh1_render_test::Enabled()
+                             ? pinyon_shift::fh1_render_test::CurrentFrame()
+                             : host_frames;
+  pinyon_shift::mod::EnqueueHostGuestTask([frame] {
+    namespace cd = car_dynamics;
+    auto pointer = [](uint32_t field, uint32_t size) -> uint32_t {
+      if (!PinyonShiftGuestRangeReadable(field, 4)) return 0;
+      const uint32_t value = LoadGuestU32(field);
+      return value && PinyonShiftGuestRangeReadable(value, size) ? value : 0;
+    };
+    auto floats = [](uint32_t base, uint32_t count) {
+      std::string out;
+      for (uint32_t i = 0; i < count; ++i) {
+        if (i) out += ',';
+        out += fmt::format("{:.5f}", LoadGuestF32(base + 4 * i));
+      }
+      return out;
+    };
+    const uint32_t holder = pointer(FH1_ADDR(0x832DF024u), 8);
+    const uint32_t manager = holder ? pointer(holder + 4, 56) : 0;
+    const uint32_t world = manager ? pointer(manager + 4, 0x100) : 0;
+    if (!world) return;
+    const uint32_t controller = pointer(world + 0xFC, 0x140);
+    if (!controller) return;
+    const uint32_t camera = pointer(controller + 0x14, 0x140);
+    const uint32_t begin = LoadGuestU32(world + 128);
+    const uint32_t end = LoadGuestU32(world + 132);
+    if (end < begin || end - begin > 4 * 64 || !PinyonShiftGuestRangeReadable(begin, end - begin)) return;
+    std::string car_fields;
+    for (uint32_t entry = begin; entry < end; entry += 4) {
+      const uint32_t car = pointer(entry, cd::kDriverType + 4);
+      if (!car || int32_t(LoadGuestU32(car + cd::kDriverType)) != 0) continue;
+      const uint32_t dyn = pointer(car + cd::kInterface, cd::kWheels + 4 * cd::kWheelStride);
+      if (!dyn) continue;
+      const uint32_t body = dyn - 0xAD0u;
+      if (!PinyonShiftGuestRangeReadable(body, 0x5040)) continue;
+      std::string contact;
+      for (uint32_t w = 0; w < 4; ++w)
+        contact += fmt::format("{}{}", w ? "," : "",
+                               LoadGuestU8(dyn + cd::kWheels + w * cd::kWheelStride + cd::kWheelContact));
+      // position; x, y, z axes (rows +0x70, +0x80, +0x90); velocity (+0xC0)
+      car_fields = fmt::format("{};{},{},{};{};{:.4f};{}", floats(body + 0x4EA0, 3),
+                               floats(body + 0x70, 3), floats(body + 0x80, 3),
+                               floats(body + 0x90, 3), floats(body + 0xC0, 3),
+                               LoadGuestF32(dyn + cd::kSpeed), contact);
+      break;
+    }
+    pinyon_shift::diagnostics::RecordEvent("fh1.camera_trace", {
+        {"frame", fmt::format("{}", frame)},
+        {"mode", fmt::format("{}", LoadGuestU32(controller + 8))},
+        {"view", floats(controller + 0xF0, 16)},
+        {"fov", fmt::format("{:.6f}", LoadGuestF32(controller + 0x130))},
+        {"cam", camera ? floats(camera + 0xC0, 32) : std::string()},
+        {"layers", camera ? floats(camera + 0x20, 40) : std::string()},
+        {"car", car_fields}});
+  });
+}
+
 static void QueueRallyRaceTrace() {
   if constexpr (pinyon_shift::fh1::kTitleUpdateV4) {
     PumpCarChallengeCommits();
@@ -6939,6 +7013,7 @@ void PinyonShiftTraceFrameTelemetry(PPCRegister& r28, PPCRegister& r31) {
   QueueRallyRaceTrace();
   QueueCarTelemetry();
   QueuePhysicsTrace();
+  QueueCameraTrace();
   pinyon_shift::head_tracking::Update();
   // frame.tick for mods: their guest tasks, then the hook.
   pinyon_shift::mod::RunGuestTasks();
