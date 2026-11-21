@@ -344,6 +344,15 @@ to the full 22° at 190 mph, the hood and the bumper from 20 mph (10° and
 23° at 190 mph), the cockpit only above 140 mph (8°). The horizontal FOV follows from the
 aspect ratio.
 
+The tuning `FOV` is the **full** vertical angle in degrees, not the half
+angle: the camera controller's final FOV, which the projection uses, is
+0.8465 rad = 48.50° for the low chase at rest, and the car draws' clip
+matrices give 48.5° (the parked table under Tests). At 16:9 that is a
+horizontal FOV of 2 · atan(16/9 · tan 24.25°) = 77.4°. Oracle frame
+(Q45 FOV check, 2026-11-21): the R34 parked in free roam at the FR06
+entry, default low chase, 1280 × 720, hidden: the body spans 427 px at
+the rear bumper (pixels 428 to 855), 1/3 of the frame width.
+
 **Chase distance at speed.** The chase distance r0 is multiplied by
 sin(F) / sin(F + ΔF), F the tuning FOV (the full vertical angle, 48.5° or
 58°) and ΔF the FOV layers' sum, so the camera moves in as the lens
