@@ -585,6 +585,16 @@ source = """docs/specs/RACE_AI.md#following-the-line"""
 
 [[finding]]
 group = """AI opponents"""
+base = """sub_824C4048 (AI upgrade solver), sub_824AA3C0 (power-limit torque bisection), sub_825F7098 and sub_825F6FE0 (faked PI target), called from sub_8260AF78 (per participant, PI float at entry +20); sub_82BE0378 (index to shown points); tunables object +0x690..+0x6A8 (MinMassScale, MaxTorqueScale, MaxFront/RearTireFrictionScale, Iterations, FakedPIRange, PIAdditionForFaking), registered in sub_82521200"""
+name = """AI car upgrades (AIAutoUpgrades)"""
+what = """On UpgradeAI events each AI car is scaled to its own target PI. Target: from the player's shown points P, pulled to hi - 5 if within 10 of the class top, then to lo + 5 if within 10 of the bottom, plus a random 0, +1, -2, +3 or -4, clamped to the class (if P > the car's points + 300, the car's points + 300). Solve: six scales (mass, torque, two front and two rear tyre-friction) between stock and mass x 0.9, torque x 1.4, friction x 1.2 (or the inverse for a car above its target); the far end is rated with the PI lap, then ten bisection steps on the midpoint of all six together. Per car, one fraction t. Mass checked on FR01 (target 395: Corvette and Focus 1.003 of curb, Firebird 0.925) and FR22 (target 506: R34 0.98, RS4 1.018); t is about 1/240 per point up, 1/170 down."""
+how = """Generated code read 2026-11-21 (tunables registration, the solver and the faking routines); trace masses of the m5-fr01 and m5-fr22 oracle runs over Data_Car.CurbWeight."""
+confidence = """confirmed"""
+note = """Confirmed: the solver structure, ends, ten bisection steps, per-car solve and the masses. Probable: that the faking input is the player's PI (the choice between the two faking forms tests a value above a constant), and the limits row (128-byte rows at +68, chosen by a byte at the setup +12502: minimum mass +16, maximum mass +20, power limits +12 up and +8 down, zero for none). Torque and friction scales are not in the traces."""
+source = """docs/specs/RACE_AI.md#ai-car-upgrades"""
+
+[[finding]]
+group = """AI opponents"""
 base = """colorado.nav, AIRacing.xml streetrace settings, colorado.owr, colorado.oww"""
 name = """AI on routes without a line"""
 what = """On street and nemesis races the AI drives the `colorado.nav` road graph between the checkpoints: each AI car's median distance from the nearest nav road's centre line was 1.0-2.7 m (90 % within 3.7-5.5 m), centred (median side -0.7 to +0.3 m) and spread about 4.5 m to both sides, not in one lane; the cars' paths lay 1.1-1.7 m apart, and 8-21 m (median) from straight lines between checkpoints. `colorado.owr` (12 bytes) and `colorado.oww` (32 bytes) are empty stubs, and `aiopenworld.zip` holds only the 46 ribbon lines. The `streetrace` set of `AIRacing.xml` passes on the right, turns track-edge avoidance off and widens traffic cars by 0.35 m."""

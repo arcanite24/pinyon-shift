@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-RACE-AI` |
-| Status | first playable draft for M5: the AI line format, line source and line adherence confirmed; difficulty, skill rolls, rubber-banding and catch-up confirmed from the records and checked on one oracle circuit race; the speed planner (per-car capacity tables, scalars, corner and braking passes) decoded from the records (Q53, 2026-11-20), the capacity queries' inside probable and not checked against a planned-speed trace; overtaking interim; AI car upgrades and the slot order open |
+| Status | first playable draft for M5: the AI line format, line source and line adherence confirmed; difficulty, skill rolls, rubber-banding and catch-up confirmed from the records and checked on one oracle circuit race; the speed planner (per-car capacity tables, scalars, corner and braking passes) decoded from the records (Q53, 2026-11-20), the capacity queries' inside probable and not checked against a planned-speed trace; overtaking interim; AI car upgrades decoded (Q53 follow-up, masses checked on two races) and the slot order open |
 | Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [content findings](../../site/findings/content.toml), "routes and AI lines"; [systems findings](../../site/findings/systems.toml), group "AI opponents" (event AI assignment, AI config, missing id, rubber-band state, catch-up, skill re-roll, per-track override, code-only boosts, rubber-banding measured, rubber-banding in an oracle race, AI line following, dynamic difficulty) |
 | Implements it | `shift-engine` race AI module (not yet) |
@@ -510,13 +510,108 @@ out of reach, the factors neutral, and the far-behind maxima off.
   `Data_Car.Id` (confirmed on `FR22`). `ColorSequence`, `LiveryLevel`
   and `TuningLevel` choose its paint and tune (not needed for the first
   race: stock paint).
-- **Upgrades (open).** Events with `UpgradeAI` 1 (110 of 119 races) seem
-  to tune the AI cars (`AIAutoUpgrades` in the tunables: minimum mass
-  scale 0.9, torque up to 1.4, tyre friction up to 1.2, 10 iterations, a
-  faked PI range of 5 and +300). On `FR22` the AI cars' masses were 0.96
-  to 0.98 of their `CurbWeight` (the two R34s 1,531 kg against 1,560) and
-  one 1.02. Interim: stock cars at stock mass.
+- **Upgrades** (Q53 follow-up, decoded from the records 2026-11-21; masses checked
+  on `FR01` and `FR22`). On an `UpgradeAI` event each AI car gets its own
+  scales, solved for a target PI. See [AI car upgrades](#ai-car-upgrades).
 - **Slots:** [SPEC-EVENTS](EVENTS.md#grid) (open; interim by row order).
+
+### AI car upgrades
+
+`GameTunableSettings.ini` `[AIAutoUpgrades]`: `MinMassScale` 0.9,
+`MaxTorqueScale` 1.4, `MaxFrontTireFrictionScale` and
+`MaxRearTireFrictionScale` 1.2, `Iterations` 10, `FakedPIRange` 5,
+`PIAdditionForFaking` 300.
+
+**PI in shown points.** The rule works on the shown index of
+[SPEC-GARAGE-UPGRADES](GARAGE_UPGRADES.md#class-bands-and-the-shown-index)
+(the code takes D(k−1) + 1 + the band fraction × 100, truncated, inside
+the band). Class C runs 301 to 400, B 401 to 500, A 501 to 600.
+
+**1. The target PI, per car** (decoded, confirmed for the rule;
+probable that the player's PI is the input). The two settings fake each
+AI car's PI. With P the player's car's points, C the AI car's own
+points, and the event class (`Events.TargetClass`) running from lo to
+hi points:
+
+- if P ≤ C + 300 (`PIAdditionForFaking`): start from P. If
+  hi − 5 ≤ P + 5 use hi − 5; then if that − 5 ≤ lo + 5 use lo + 5 (5 =
+  `FakedPIRange`). Add a random offset r: draw k uniform in 0..4; r = +k
+  for odd k, −k for even k (0, +1, −2, +3, −4). Clamp to lo..hi;
+- if P > C + 300: the target is C + 300;
+- (a second form, without a player car: min(C + 300, hi), less k when
+  a flag is set.)
+
+So the field does not aim at the class cap: it aims at the player's
+points pulled 5 inside the class, ±4. With the stock R34 (462 points) as
+the player:
+
+- on `FR01` (class C, 301 to 400) every AI aims at 395 (391 to 398);
+- on `FR22` (class A, 501 to 600) every AI aims at 506 (502 to 509).
+
+**2. The solve: one fraction per car, by bisection** (decoded,
+confirmed). Six scales per car: mass, torque, and four tyre-friction
+scales (two front, two rear). A car above its target moves down, one
+below moves up, between two ends:
+
+| | Low-PI end | High-PI end |
+| --- | --- | --- |
+| Up (target above the car) | stock | mass × 0.9, torque × 1.4, front and rear friction × 1.2 |
+| Down (target below) | mass ÷ 0.9, torque ÷ 1.4, friction ÷ 1.2 | stock |
+
+The solver first rates the far end with the PI lap (the virtual lap of
+[the index](GARAGE_UPGRADES.md#the-index-of-a-car-with-parts), not a formula). If even the
+far end does not reach the target, that end is the result. Otherwise
+it bisects ten times (`Iterations`): the midpoint of the two ends,
+component by component, is rated; if its PI is above the target it
+becomes the high end, else the low end. All six scales move together;
+there is no order between mass, torque and friction. One fraction t of
+the way from stock covers it:
+
+- up: mass 1 − 0.1t, torque 1 + 0.4t, friction 1 + 0.2t;
+- down: mass 1 + 0.111t, torque 1 − 0.286t, friction 1 − 0.167t.
+
+The resolution is 2⁻¹⁰ of the range. The rated PI is written back as the
+car's PI.
+
+Limits (decoded, probable): a per-event row can set a minimum mass, a
+maximum mass and a power limit (zero means none). The mass limits bound
+the far end; the power limit runs its own ten-step bisection on the
+torque scale so the car's power stays under it. Which events set them
+is open; the fits below need none.
+
+**3. Per car**, not one scale for the field (confirmed): each car is
+solved from its own PI to its own target.
+
+**4. The oracle check: masses** (trace mass over `CurbWeight`; the
+player's R34 traces at exactly its `CurbWeight`, so the scale is on the
+curb weight). Torque and friction are not in the traces; they follow t
+(confirmed in the code, not measured).
+
+| Event, car | Own points | Gap to target | Trace mass / curb | t |
+| --- | --- | --- | --- | --- |
+| `FR01` Corvette 312 | 400 | −5 | 1.0036 | down 0.03 |
+| `FR01` Focus ST 1399 | 399 | −4 | 1.0033 | down 0.03 |
+| `FR01` Jeep 1554 | 390 | +5 | 0.9972 | 0.03 |
+| `FR01` FR-S 1548 | 375 | +20 | 0.9923 | 0.08 |
+| `FR01` Charger 513 | 288 | +107 | 0.9552 | 0.45 |
+| `FR01` Raptor 1460 | 245 | +150 | 0.9390 | 0.61 |
+| `FR01` Firebird 1276 | 214 | +181 | 0.9254 | 0.75 |
+| `FR22` RS4 419 | 535 | −29 | 1.0177 | down 0.16 |
+| `FR22` R34 445 (two) | 462 | +44 | 0.9815 | 0.19 |
+| `FR22` Sport Quattro 633, Evo VI 375 | 434, 423 | +72, +83 | 0.970, 0.965 (pair by mass) | 0.30, 0.35 |
+| `FR22` Range Rover 1525 | 404 | +102 | 0.9598 | 0.40 |
+| `FR22` Jeep 1554 | 390 | +116 | 0.9605 | 0.40 |
+
+Every sign matches the rule, and t grows with the gap: about 1/240 per
+point up (0.0039 to 0.0042 on eight of the nine upward cars) and about
+1/170 per point down.
+
+**Interim for the engine** (until it rates its own PI lap): per car,
+compute the target as in step 1 (offset 0), the gap g in points, and
+t = min(1, g / 240) up or min(1, −g / 170) down; then apply the scales
+above. On `FR01` this leaves the Corvette, Focus and Jeep stock within
+1 % (the Corvette and Focus slightly slower than stock), the FR-S at
+torque 1.03, the Charger at 1.18 and the Firebird at 1.30.
 
 ## Traffic between cars (interim)
 
@@ -548,7 +643,7 @@ interim, every step.
 | Speed planning rule | decoded: tables, scalars, corner and braking passes; the capacity queries' inside, the point flags, the second estimate and the torque-only nemesis variant's size open | the rule above, the engine's tyre model for the tables |
 | Lines 2 and 3 | not on the disc | one line |
 | Overtaking and avoidance | parameters named only | the rule above |
-| AI car upgrades | masses 0.96 to 1.02 of stock | stock cars |
+| AI car upgrades | rule decoded (Q53 follow-up); torque and friction scales not measured; the per-event mass and power limits | per car t from the PI gap ([AI car upgrades](#ai-car-upgrades)) |
 | Slot order | not rows, not PI | rows by `ID` |
 | 1.0 and 1.25 skill values on leaders | seen, cause open | ignore |
 | Reset of a stuck AI | [SPEC-EVENTS](EVENTS.md#wrong-way-resets-and-leaving-the-track) | that rule |
