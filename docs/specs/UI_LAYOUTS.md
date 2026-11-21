@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-UI-LAYOUTS` |
-| Status | first draft for UI parity: free-roam HUD, race HUD (event card, grid menu, start, racing), the results banner and cash reward, and the pause menu (free roam and in race) measured on hidden oracle frames at 1280 × 720; fonts by shape against the font roles, string ids from the English tables; texture names matched by name only (guess); anchors inferred from one resolution; discovery popups and level-up not captured (interim from the string tables) |
+| Status | first draft for UI parity: free-roam HUD, race HUD (event card, grid menu, start, racing), the results banner and cash reward, and the pause menu (free roam and in race) measured on hidden oracle frames at 1280 × 720; fonts by shape against the font roles, string ids from the English tables; texture names matched by name only (guess); anchors inferred from one resolution; discovery popups and level-up not captured (interim from the string tables); states and transitions measured on frame sequences (pause, race start, skill chain, finish to free roam) |
 | Written | 2026-11-21, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | none new: no address was read. Fonts: [FORMAT-FONTS](../formats/FONTS.md); strings: [FORMAT-STRINGTABLES](../formats/STRINGTABLES.md); race flow and timing: [SPEC-EVENTS](EVENTS.md); rewards: [SPEC-EVENT-REWARDS](EVENT_REWARDS.md); collectibles: [SPEC-FREEROAM-COLLECTIBLES](FREEROAM_COLLECTIBLES.md) |
 | Implements it | `shift-engine` UI (not yet) |
@@ -192,7 +192,135 @@ string tables give, for an interim:
 
 Confidence: strings confirmed; layout guess. To measure: a seed with an
 unfound sign near a road (copy a save from before the treasure map) and a
-route that drives through it.
+route that drives through it. The wristband points banner after a race
+was captured later (States and transitions, post-race).
+
+## States and transitions
+
+Measured on three more hidden runs (2026-11-21) with captures every 1 to
+30 frames: the pause menu in free roam (every frame around each press),
+a race start, a skill chain, and a finish through the results table, the
+cash reward and the wristband points. Frames are counted at 60 per
+second. A pad press takes 2 to 4 frames to show on screen (the route's
+press frame to the first changed frame), so a "1 frame" transition below
+means the screen changed completely between two consecutive captures.
+
+### Drive HUD (free roam and race)
+
+| State | Visible | Hidden |
+| --- | --- | --- |
+| Free roam, driving or parked | tachometer, speed, gear, minimap; event marker and `ENTER NOW` when in range of an event | lap, place, timers, standings; wristband and credits panel |
+| Free roam, skill chain or sponsor notification | the above plus the chain (top centre) or the notification (bottom centre) | |
+| Race, from the chase camera to the finish | lap, `LAPS`, timers, place, standings, tachometer, speed, gear, minimap with the route, name tags, skill chain when scoring, notifications | event marker |
+| Pause menu open | menu, help bar, wristband and credits panel | every driving HUD element (the world keeps drawing, frozen) |
+| Event card, grid menu, cutscenes, finish banner, results | those screens only | every driving HUD element |
+
+| Transition | Measured | Confidence |
+| --- | --- | --- |
+| Race HUD in (end of the start cutscene) | every race HUD element appears in one frame (none at the capture before, all at full size and opacity at the next, 2 frames apart); no slide or fade | confirmed (2-frame steps) |
+| Race HUD out at the finish | the whole HUD is gone in the first frame of the finish camera, between two 30-frame captures; the finish banner is on at the next | probable (30-frame steps) |
+| Free-roam HUD back after a race | none on the first free-roam frames after loading, on within 250 frames (the HUD and event marker at 12104, not at 11860) | probable (coarse) |
+| Skill chain, scoring | top centre: score (yellow) with `×1.0` multiplier, skill name and points on the line below; the score counts up from its start value to its total over about 40 frames | measured (5-frame steps) |
+| Skill chain, banked | when the chain ends the skill-name line fades in about 5 frames; the total then appears about twice its size and faint, shrinking to its normal size and full white over about 10 frames; the rank disc (top centre) fades in over about 5 to 10 frames as the total turns yellow; both hold about 30 frames and fade out in about 5 | measured (5-frame steps) |
+| Sponsor notification | bottom centre, above the car: a yellow tag (`RANK {0} UNLOCKED!`, `SponsorChallengeScreen / IDS_RankUnlocked`, 569,580–713,602, dark text) over a dark panel 525,605–760,655 with the sponsor logo on white (532,612–590,650), the reward (`+15,000 Cr`, white `B` 18 px, 602,612–699,630) and the challenge name (yellow `B` 12 px, 602,637–749,649); appeared between two 30-frame captures and stayed at least 180 frames without moving | measured position; in and out animation not resolved |
+
+### Pause menu
+
+| State | Visible |
+| --- | --- |
+| Open | the item list with the selection on a pink brush, the help bar (`SELECT`, `RESUME`), the wristband goal, the wristband strip, the car row and the credits panel |
+| Closed | the drive HUD |
+
+| Transition | Measured | Confidence |
+| --- | --- | --- |
+| Open (Start) | complete in one frame: nothing at 2 frames after the press, the whole menu and both top-right panels at full size and opacity at 3; no slide, fade or growth over the next 14 frames | confirmed (1-frame steps) |
+| Close (B) | complete in one frame: menu and panels gone and the drive HUD back at 2 frames after the press; the event marker returns about 4 frames later | confirmed |
+| Selection move (down) | a cross-fade of about 3 frames: at the first changed frame both the old and the new item's brushes are dark pink and the new item is already at its larger size; one frame later the new brush is almost fully pink, the next fully; the old item shrinks at once | confirmed (1-frame steps) |
+
+### Pre-race and start
+
+| Transition | Measured | Confidence |
+| --- | --- | --- |
+| Event card in | on at the first frame after the load screen (the frame before is black); no slide seen | probable (the load-screen edge is a cut) |
+| Grid menu in | from nothing to nearly full in 4 frames, then about 4 more frames of the brushes growing by a few pixels | measured (4-frame steps) |
+| Card and grid menu out (A on `START RACE`) | both gone within 4 frames of the press; then 4 to 10 black frames, a bright white flash fading over about 6 frames into the start cutscene (the flash is the scene, not UI) | measured (2-frame steps) |
+| `GO!` | one flash under 40 frames long (see b2) | measured on one run; a second run's start came earlier than its captures |
+
+### Post-race
+
+| State | Visible | How it advances |
+| --- | --- | --- |
+| Finish banner | `FINISHED`, the place on a pink brush, the help bar `CONTINUE`, `RESTART`, `RACE RESULTS`, `VIEW REPLAY` | waits for a button; X opens the results table, A continues |
+| Race results table | see the table below; help bar `BACK` only | waits; B returns to the banner |
+| Cash reward | `CASH REWARD`, the breakdown lines, `TOTAL` and the value, `BALANCE` | advances on its own to the wristband points |
+| Wristband points | `POINTS EARNED`, the wristband, `COLLECT IT FROM RACE CENTRAL`, a `PLEASE WAIT` spinner bottom left | A: fade to black, load screen, free roam |
+
+| Transition | Measured | Confidence |
+| --- | --- | --- |
+| Banner in | on at the first capture after the finish camera starts (30-frame steps) | probable |
+| Results table in (X) and out (B) | cuts: the whole table within 4 frames of X, the banner back within 4 frames of B | confirmed (4-frame steps) |
+| Banner out (A) | staggered: `FINISHED` gone and the place brush moved left at 4 frames, the place gone at 8; the help bar stays until the cash reward starts, about 60 frames after the press | measured (4-frame steps) |
+| Cash reward | the title and the first line (`FINISHED 4TH  0 Cr`) first, over a close shot of the car, at about 60 frames after the press; all lines, `TOTAL` and `BALANCE` within the next 30 frames, over a wider shot | measured (30-frame steps) |
+| Wristband points | replaced the cash reward on its own about 160 to 180 frames after the cash reward began | measured (60-frame steps) |
+| Back to free roam (A) | the screen darkens over about 12 frames to black, black for about 30 frames, the load screen fades in over about 15 frames | measured (4 to 15-frame steps) |
+
+Race results table (measured, one frame; the table is drawn tilted, rising
+to the right by about 2.8°, so rectangles are approximate):
+
+| Element | Rect | Anchor | Font, cap height | Colour | String | Case | Shows / hides |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `RACE RESULTS` | 160,165–590,230 on a black brush from x 135 | top left | `E`, about 45 px | white on black brush | `ScreenTitles / IDS_PostRace_RaceResults` | upper | with the table |
+| Header strip (`POS`, `DRIVER`, `CLASS`, `CAR`, `BEST LAP`, `TOTAL`) | white strip from 178,240 (left) to 1095,200 (right), about 26 px high | top left | `B`, about 16 px | dark text on white | `Scoreboard / IDS_Pos`, `IDS_Driver`, `IDS_Class`, `IDS_Car`; `InGame / IDS_Header_Best_Lap`, `IDS_Header_Total` | upper | with the table |
+| Rows (eight) | from 180,270 to 1110,500; row pitch 29 px; columns at about x 190 (position), 240 (driver), 552 (class badge), 614 (car), 895 (best lap), 1000 (total) at the first row | top left | `B`, about 16 px | white on dark brushed rows; the player's row on a lighter grey; class badge white letter on the class colour (A red, B orange) with the index on white | driver names; car short names (Data_Car) | names as written; times `mm:ss.fff` | with the table |
+| Help bar `BACK` | 70,654–150,684 | bottom left | `B`, 14 px | white on panel, B red glyph | `HelpButtons / IDS_Back` | upper | with the table |
+
+Wristband points banner (measured, one frame): `POINTS EARNED`
+(`PostRaceFlow / IDS_PointsEarned`, `E`, white on a black brush,
+103,160–575,225); the wristband in its colour, 95,222–454,361, with the
+level number in a white badge; `COLLECT IT FROM RACE CENTRAL`
+(`PostRaceFlow / IDS_WristbandAvailableLn2`, `B`, dark text on a light
+grey panel 100,355–440,395); `PLEASE WAIT` with the festival spinner icon
+bottom left, 60,638–227,687 (`Main / IDS_Please_Wait_Title`).
+
+### Scene names at run time
+
+Not established. The runtime's file-open trace sees `media/UI.zip` opened
+once at start-up and nothing below it: the game reads scene members
+through its own archive reader, which the trace does not hook. Checking
+the static scene answer needs a hook on that reader (probable cost: one
+runtime hook and a log line per member); not done in this timebox.
+
+### Reference captures
+
+Local diff references, one 1280 × 720 PNG each, in
+`shift-engine/out/oracle/ui/` (ignored by git there, never committed in
+either repository):
+
+| File | Screen and state |
+| --- | --- |
+| `hud-freeroam.png` | free-roam drive HUD, parked |
+| `hud-freeroam-event-marker.png` | free-roam HUD with an event marker and `ENTER NOW` |
+| `pause-freeroam.png` | pause menu open, first item selected, career panels |
+| `pause-freeroam-select-wipe.png` | the first frame of a selection move (cross-fade) |
+| `pause-freeroam-settings.png` | pause menu, second item selected |
+| `race-card.png` | event title card |
+| `race-grid-menu-in.png` | grid menu at its first frame |
+| `race-grid.png` | grid menu settled, with the help bar |
+| `race-hud-start.png` | race HUD at its first frame on the grid |
+| `race-hud.png` | race HUD while racing, skill chain counting |
+| `race-hud-skill-banked.png` | skill chain banked, rank disc shown |
+| `race-hud-notification.png` | sponsor notification over the race HUD |
+| `finish.png` | finish banner with the help bar |
+| `finish-exit.png` | the banner's first exit frame |
+| `results.png` | race results table |
+| `results-credits-building.png` | cash reward, lines appearing |
+| `results-credits.png` | cash reward complete |
+| `postrace-points-earned.png` | wristband points banner |
+| `postrace-fade-out.png` | the fade to black after the wristband points |
+
+Missing: the pause menu in a race (its layout is in d.), discovery and
+level-up popups, a wristband unlocked banner (this save had points to
+collect, not a new wristband), the `GO!` frame in the dense run.
 
 ## State
 
@@ -217,7 +345,7 @@ gear, engine speed, lap, place, timers, standings) and the skill chain.
 | Exact fonts and sizes | shape against the four roles; cap heights measured | use the role and cap height given |
 | Textures | names matched by appearance (guess); the brush-stroke panels not identified | flat panels with the given colours, or the brush textures once the scene probe names them |
 | `SETTINGS`, `km/h` and a few labels | no exact English string | use the drawn text |
-| Results table, wristband points, level-up and discovery popups | not captured | the interim above |
+| Level-up, wristband unlocked and discovery popups | not captured (the results table and wristband points are, in States and transitions) | the interim above |
 | Animation curves | step sizes 2 to 20 frames | cut on and off as measured |
 
 ## Tolerances
