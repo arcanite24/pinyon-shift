@@ -117,14 +117,51 @@ database or the line:
   ([CAR_PHYSICS](CAR_PHYSICS.md#curves-and-where-they-live));
 - load transfer. For A_brk, a fixed point of six passes moves load to
   the front by the deceleration × `CMHeight` / wheelbase and re-reads both
-  axles' peak force, each axle's force bounded by its load. A_lat solves
-  a similar balance with more terms (its detail is not decoded).
+  axles' peak force, each axle's force bounded by its load. A_lat also
+  runs six passes (Q53 follow-up, from the records):
+  - each wheel's force is its load × the peak friction at that load (the
+    light- and heavy-load curves' peaks blended by load, as the tyre
+    does) × the wheel's lateral scale × cos(the peak slip angle at that
+    load);
+  - the rear axle's force is capped at (1 − w) / w × the front's, w the
+    front weight share: the yaw balance of a steady turn;
+  - each axle moves load from the inner to the outer wheel by its force ×
+    a per-axle arm / its track;
+  - the sum is × `TorqueFreeLatFrictionScale` (the one value the four
+    wheels share) / mass.
+
+  A_brk's sum is × the car's braking friction scale (the wheel's braking
+  value × a car factor, × a global unless a car flag is set), / mass,
+  plus the aero drag over mass. Both use peak, not sliding, friction, and
+  apply `FrictionScale` once, through the curves' peaks.
 
 The result is the summed peak force over the mass. Interim for the
 engine: evaluate its own tyre model (SPEC-CAR-PHYSICS) this way at the 40
-speeds. Use the peak of the lateral curve for A_lat and of the
-longitudinal curve for A_brk, with `TorqueFreeLatFrictionScale` on the
-lateral one, and the same transfer rule.
+speeds, with the AI car's own mass.
+
+**Measured tables** (`ai.tables`, a one-off dump per driver added to the
+AI trace for Q53; runs on the `FR22` and `FR16` seeds, 2026-11-20). Values
+in m/s² at 0, 20, 40 and 60 m/s; braking is stored negated:
+
+| Car (event) | Trace mass | Drivetrain field | A_lat | A_brk | Top speed |
+| --- | --- | --- | --- | --- | --- |
+| R34, the player's car under the title's AI (both) | 1,560 kg | 2 | 15.31, 15.44, 15.82, 16.39 | 17.23, 17.60, 18.68, 20.33 | 77.6 m/s |
+| R34, AI (`FR22` ×2, `FR16`) | 1,531 kg | 2 | 15.87, 16.01, 16.42, 17.02 | 17.88, 18.26, 19.40, 21.12 | 79.0 m/s |
+| 419, AWD (`FR22`) | 1,679 kg | 2 | 15.05, 15.10, 15.26, 15.50 | 17.27, 17.48, 18.09, 19.05 | 86.5 m/s |
+| 1554, AWD (`FR22`) | 2,294 kg | 2 | 15.53 at every speed | 17.76, 17.87, 18.21, 18.78 | 80.6 m/s |
+| 1525, AWD (`FR22`) | 2,476 kg | 2 | 15.25 at every speed | 17.84, 17.96, 18.30, 18.87 | 80.3 m/s |
+| 375 or 633, AWD (`FR22`) | 1,237 kg | 2 | 16.35, 16.46, 16.78, 17.25 | 18.31, 18.66, 19.70, 21.31 | 74.4 m/s |
+| 1323, AWD (`FR16`) | 1,489 kg | 2 | 16.40, 16.44, 16.54, 16.69 | 18.82, 19.00, 19.53, 20.38 | 79.1 m/s |
+| 1103 or 461, RWD (`FR16`) | 1,486 kg | 1 | 15.81, 15.88, 16.10, 16.43 | 17.98, 18.22, 18.92, 20.02 | 83.7 m/s |
+| 441, RWD (`FR16`) | 1,187 kg | 1 | 16.58, 16.65, 16.89, 17.22 | 18.42, 18.67, 19.43, 20.61 | 78.1 m/s |
+
+The R34's tables at 20 m/s are 15.44 and 17.60 m/s² on the stock car and
+16.01 and 18.26 on the AI's (0.98 of the mass, on an `UpgradeAI` event).
+A table that stays flat over speed has hit the yaw-balance cap.
+
+**The drivetrain field** is 2 on every four-wheel-drive car above
+(`DrivetypeID` 3) and 1 on every rear-drive one (`DrivetypeID` 2). So it
+is `DrivetypeID` − 1 (front drive 0, probable).
 
 The aero factor is f(v) = 1 up to 15 m/s, then
 1 − 0.22 × ((v − 15) / 60.1)^3.8 up to 75.1 m/s, then 0.78. So the
@@ -134,10 +171,11 @@ planner counts on 78 % of the downforce at top speed.
 
 - cornering C = the skill's cornering value as rubber-banding and
   catch-up leave it ([difficulty](#difficulty-and-rubber-banding)), × 1.0;
-- braking B = the skill's braking value × k_B, with k_B = 0.96 when the
-  car's drivetrain is rear-drive (`Data_Car.DrivetypeID` 2) and 0.94
-  otherwise. The value the planner compares is the car's own drivetrain
-  field; that it equals `DrivetypeID` is probable.
+- braking B = the skill's braking value × k_B, with k_B = 0.96 for a
+  four-wheel-drive car (`Data_Car.DrivetypeID` 3) and 0.94 otherwise
+  (confirmed on every race car of two runs; the earlier draft had
+  rear-drive, which was wrong). A second driver value is 0.97 for four-wheel drive and
+  0.94 otherwise; it is not used in these passes.
 - **Boosts clamp them.** While a code-only boost is on
   ([below](#difficulty-and-rubber-banding), the nemesis rival and the
   race-start boost), each scalar becomes min(m × s, max(s, cap)). Here s
@@ -145,9 +183,21 @@ planner counts on 78 % of the downforce at top speed.
   the cap 1.25 for cornering and 1.0 for braking. So a nemesis rival with
   rolled cornering 0.90 and braking 0.84 plans with 1.25 and 1.0. A
   scalar already above its cap is kept. `ai.trace` reads the skill object
-  before this step, so it never shows the boosted values. Which race
-  state switches the nemesis boost on is open (the finding "code-only
-  boosts").
+  before this step, so it never shows the boosted values.
+- **When the nemesis skill boost is on (probable).** The boost update
+  runs only for race-AI cars, and only after the start boost has ended.
+  It then asks whether the car is a nemesis rival. If so, it counts the
+  other race-AI cars and those of them ahead of it in route progress.
+  The 1.5 skill multiplier and +0.3 torque apply only while at least one
+  other race AI is ahead. Otherwise, with no other race AI in the race at
+  all, a torque-only variant applies: it ramps with the rival's gap
+  behind the player between two distances (50 and 100 m in the finding)
+  and ends near the finish. It leaves the skill scalars at 1. A
+  one-on-one nemesis race (`NR02`) therefore never gets the skill boost:
+  its rival plans with its rolled scalars. The torque variant's size is
+  a tunable not read here (interim: none). The start boost also carries
+  a skill multiplier, ramped to 1 with the torque, whose start value is
+  not read (interim: 1).
 
 *Corner pass* (per line point i, every 2 m):
 
@@ -188,13 +238,16 @@ probable) and walks them backwards from the farthest:
 1. v_lim(j) = min(v_carry, the mean of the corner speeds at j − 1, j and
    j + 1), at least 0.001 m/s. The first point walked starts from
    v_carry = 1,000.
-2. The braking the corner leaves: a(j) = B × A_brk(v_lim) ×
-   √(1 − min(v_lim² / v_c(j)², 1)) + a_g(j), with v_c(j) the point's
-   corner speed. So a car at its corner speed has no braking left, the
-   friction circle, and a downhill grade takes from the braking.
+2. The braking the corner leaves, signed (negative is deceleration):
+   a(j) = −B × A_brk(v_lim) × √(1 − min(v_lim² / v_c(j)², 1)) + a_g(j),
+   with v_c(j) the point's corner speed and a_g = −9.81 × m_s × s_g
+   (negative uphill). So a car at its corner speed has no braking left,
+   the friction circle; an uphill grade adds to the braking and a
+   downhill grade takes from it. The title stores the braking table
+   already negated, so its sum has this sign (confirmed, Q53 follow-up).
 3. Carry to the point before (2 m back):
-   v_carry = v_lim + 2 a / v_lim from 10 m/s up, and
-   v_carry = √(v_lim² + 4 a) below 10 m/s.
+   v_carry = v_lim − 2 a / v_lim from 10 m/s up, and
+   v_carry = √(v_lim² − 4 a) below 10 m/s.
 
 The target speed at the car is v_lim at j₀. The planner also takes the
 minimum with a second estimate built from the same scalars and tables,
@@ -211,8 +264,11 @@ step ([CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean)).
 cars on dirt.
 
 **What the old fit becomes.** "Cornering × 1.7 g" stood for C × A_lat(v),
-and "braking × 2.0 g" for k_B × A_brk(v) on the R34 (2.0 / 0.94 = 2.13 g
-of tyre capacity). The passes above replace both. Two parts of the
+and "braking × 2.0 g" for k_B × A_brk(v). The passes above replace both.
+The fit's constants were tuned for the old, simpler passes, so they are
+not a calibration for the tables. The calibration is the measured R34
+tables (16.0 and 18.3 m/s² on the AI car at 20 m/s), not 16.7 and
+20.9. Two parts of the
 title's rule change the pace on every route, not only for other cars, and
 an engine without them is off by route:
 
@@ -231,12 +287,12 @@ of 1,200 to 1,300 kg at 8.9 to 10.0. On `FR22` the same R34 corners at
 pace deficit is not their corner speed. An engine that plans 1.7 g × C
 (10.5 to 11.7 m/s²) there already corners faster than the oracle. It
 loses time elsewhere: on its braking, its acceleration or its line. On
-`NR02` the nemesis Challenger (1,882 kg) corners at 11.1 m/s², with
-rolled cornering about 0.90. If the nemesis boost was on (which state
-turns it on is open), it planned with 1.25, which implies A_lat ≈
-8.9 m/s² (0.91 g). Without the boost the same corners would imply
-12.3 m/s². An engine that plans this car at 1.7 g × 0.9 asks more than
-either value, so its 23 % deficit is not the planner's corner speed
+`NR02` the nemesis Challenger (1,882 kg) corners at 11.1 m/s². Its
+controller ran skill 31 (Med 36 plus the driver's modifier), with
+rubber-band row 43, rolled cornering 0.823 to 0.890 (mostly 0.84 to 0.86)
+and braking 0.82 to 0.88. With no skill boost on a one-on-one race, that
+implies A_lat ≈ 13 m/s². An engine that plans this car at 1.7 g × 0.86
+(14.3) asks more, so its 23 % deficit is not the planner's corner speed
 either.
 
 ## Routes with no AI line
@@ -465,7 +521,7 @@ interim, every step.
 
 | Item | State | Interim |
 | --- | --- | --- |
-| Speed planning rule | decoded: tables, scalars, corner and braking passes; the capacity queries' inside, the point flags, the second estimate and the nemesis switch open | the rule above, the engine's tyre model for the tables |
+| Speed planning rule | decoded: tables, scalars, corner and braking passes; the capacity queries' inside, the point flags, the second estimate and the torque-only nemesis variant's size open | the rule above, the engine's tyre model for the tables |
 | Lines 2 and 3 | not on the disc | one line |
 | Overtaking and avoidance | parameters named only | the rule above |
 | AI car upgrades | masses 0.96 to 1.02 of stock | stock cars |
@@ -501,7 +557,7 @@ Synthetic:
   8.4 m/s².
 - Boost clamp: cornering 0.90 × 1.5 → 1.25; braking 0.84 × 1.5 → 1.0;
   cornering 1.30 × 1.5 → 1.30 (already above the cap); no boost leaves
-  both unchanged. k_B: 0.96 for `DrivetypeID` 2, 0.94 for 1 and 3.
+  both unchanged. k_B: 0.96 for `DrivetypeID` 3, 0.94 for 1 and 2.
 
 Disc (`tools/re/race.py line` on each file): 46 files decode; route 158:
 577 points, closed, centre 1,164.4 m, racing line 1,147.1 m, half width
