@@ -477,10 +477,60 @@ of 200.5 m, which is 1 − (200.5 − 140)/(500 − 140) × 0.4 = 0.933 for row 
 (140 m, 500 m, 0.4). Under the oracle's settings no car caught up beyond
 4 % of its samples.
 
-**Catch-up** (while no mode is on and the player leads): on above
-`StartCatchUpDistance` + `CatchUpGapPerPosition` × places behind, off
-below `StopCatchUpDistance` + the same; while on, `CatchUpFactor` pulls
-braking towards 1.0 and cornering towards 1.25. No torque.
+**Catch-up** (confirmed; Q53 follow-up 2026-11-21 for the exact pull
+and the reference car). Measured to the player, not the leader: the
+reference is the best-placed car that passes the controller's human
+filter (an AI that is itself that car skips catch-up). With n = the
+AI's place − the player's place, d = how far the player is ahead along
+the route, and the row's distances:
+
+- on when no rubber-band mode is on and d > `StartCatchUpDistance` +
+  `CatchUpGapPerPosition` × n; off again when d < `StopCatchUpDistance`
+  + `CatchUpGapPerPosition` × n (hysteresis);
+- while on, with f = `CatchUpFactor`, braking b and cornering c (the
+  rolled or far-behind values): b′ = b + f (1.0 − b), c′ = c + f (1.25 −
+  c); f ≥ 1 gives 1.0 and 1.25 outright, f ≤ 0 nothing. Then the
+  boost clamp of the speed planner. No torque.
+
+Row 6 (skill 50 on Med): rubber-banding from 10 m ahead, torque cut
+from 140 m (× 0.6 at 500 m, `TorqueCutFactor` 0.4), catch-up on at
+60 + 20 n m, off at 40 + 20 n m, f = 0.8. So a skill-50 AI one place
+behind and 80 m back plans with b′ = 0.763 + 0.8 × 0.237 = 0.953 and
+c′ = 0.70 + 0.8 × 0.55 = 1.14: 63 % more cornering than its own
+maximum. Row 5: torque cut 160 to 600 m, f = 0.9; row 7: 120 to 400 m,
+f = 0.7; row 43 (`NR02`): rubber-banding from 50 m, torque cut 600 to
+1,200 m × 0.1, catch-up 40/20 m, f = 0.8.
+
+**What else compresses the field (Q53 follow-up): nothing beyond the
+player-relative rules.** The field is held together around the player
+from both sides: AI ahead by the rubber-band modes and the torque cut,
+AI behind by the far-behind maxima (more than
+`DistBehindForMaxPerformance`, 20 m on rows 45 to 52, behind the player:
+the row's braking and cornering maxima) and catch-up on top. There is no
+torque or speed boost while behind on stock data:
+`DistBehindForTorqueBoost` is 0 on skill rows 1 to 80 (1.0 only on rows
+201 to 207, which no event uses) and `FarBehindTorqueBoost` is 1.0 on
+every row. Checked on the oracle traces (2 Hz, AI only):
+
+- torque never above 1.000 on `FR24`, `FR01` or `NR02`; the values below
+  1 are torque cuts more than 140 m ahead (min 0.933 on `FR24`, 0.806 on
+  `FR01`);
+- every sample more than 20 m behind the player has the row's maxima
+  (skill 50: 0.763 and 0.700; `FR01`'s skill 56: 0.725 and 0.640);
+- catch-up was on only while the AI was behind the player in place: 119
+  of 709 such samples on `FR24`, 159 of 593 on `FR01`, 1,420 of 3,488 on
+  `FR22`, and on none of the samples where an AI was ahead of the
+  player (801, 809 and 2,359), however far it trailed the leading AI;
+- the trace's braking and cornering are the rolled values; catch-up
+  writes its pulled values to the planner, so the trace does not show
+  them.
+
+With the player's path replayed, the title's spread on `FR24` (3.8 s,
+every AI within 3.8 s of the player's 108.77 s) comes from these rules.
+An engine tail 10 to 15 s back points at one of them missing or weaker:
+the far-behind maxima step at 20 m, the catch-up pull (not a factor on
+the scalar), the 20 m per place in the thresholds, or the torque cut
+and mistakes on the cars ahead.
 
 **AI-only grip terms.** The AI controller also writes the tyre's AI grip
 factor ([CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean)): a term
