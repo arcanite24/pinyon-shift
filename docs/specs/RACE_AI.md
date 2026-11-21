@@ -337,3 +337,75 @@ time) so the rubber-banding sees the same gaps, then compare the AI mean
 race time (within 3 %: 156.7 to 166.4 s), the AI mean distance over the
 race, and the order statistics (the player's place within one, the
 winner from the front three slots).
+
+### Oracle races over ten events
+
+The M5 gate runs over ten oracle races, one or more of each race type of
+[SPEC-EVENTS](EVENTS.md#data-chain). All ran on multivac at Med, stock
+rubber-banding, the stock R34 (car 445) under the title's AI as the
+player (the single-make event gives the player its own car, the Mini
+1566 of every opponent), each once:
+
+| Event | Type, route, laps | Opponents | Player grid |
+| --- | --- | --- | --- |
+| `FR22` | festival circuit, ribbon 0, route 143, 4 | 7 | `PlayerGridPosition` 6 |
+| `FR33` | festival circuit, ribbon 0, route 5 (track 324), 4 | 7 | 0 |
+| `EXHIBITION_FEST_003` | showcase single make, ribbon 0, route 126, 3 | 7 | 0 |
+| `HEADLINE_EVENT` | headline, ribbon 0, route 150, 5 | 7 | 0 |
+| `FR16` | festival sprint, ribbon 2, route 154, 1 | 7 | 7 |
+| `FR06` | festival sprint, ribbon 2, route 134, 1 | 7 | 7 |
+| `FR24` | festival circuit on ribbon 2, route 111, `NumLaps` 3 (run once, [SPEC-EVENTS](EVENTS.md#laps-on-an-open-route-ribbon-2)) | 7 | 0 |
+| `FR01` | festival sprint on ribbon 2, route 155, `NumLaps` 3 (run once) | 7 | 7 |
+| `STREET_PLNS_002` | street, ribbon 6, route 186, checkpoints, traffic | 7 | 0 |
+| `NR02` | nemesis, ribbon 6, route 61 (track 661), checkpoints, traffic | 1 | 0 |
+
+Results (race clock from the start signal; distance from the grid to the
+finish along each car's path; slots 0 = pole; the player's time is the
+game's race record, except `FR22`, whose run has no record, where it is
+the line crossing):
+
+| Event | AI race times (s) | AI mean | AI mean distance (range) | Slots: winner, AI winner, last | Player slot | Player place, time | AI spread |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `FR22` | 157.22, 157.61, 161.29, 162.32, 163.55, 163.90, 164.79 | 161.53 s | 4,638 m (4,607 to 4,670) | 0, 0, 7 | 5 | 3, 160.93 s | 7.56 s |
+| `FR33` | 230.40, 231.82, 231.92, 233.11, 234.52, 235.27, 236.03 | 233.30 s | 6,977 m (6,949 to 6,996) | 7, 0, 3 | 7 | 1, 227.45 s | 5.63 s |
+| `EXHIBITION_FEST_003` | 176.37, 177.14, 178.26, 178.82, 179.71, 180.61, 182.08 | 179.00 s | 4,991 m (4,973 to 5,018) | 7, 0, 6 | 7 | 1, 174.53 s | 5.71 s |
+| `HEADLINE_EVENT` | 496.82, 503.24, 503.33, 505.30, 506.35, 506.45, 506.65 | 504.02 s | 22,569 m (22,555 to 22,588) | 0, 0, 7 | 7 | 8, 513.34 s | 9.83 s |
+| `FR16` | 122.18, 122.26, 123.15, 124.35, 124.99, 125.27, 125.70 | 123.98 s | 4,101 m (4,078 to 4,127) | 1, 1, 7 | 6 | 5, 124.78 s | 3.52 s |
+| `FR06` | 141.68, 142.73, 143.28, 143.67, 145.39, 145.68, 146.06 | 144.07 s | 5,566 m (5,541 to 5,603) | 2, 2, 7 | 6 | 5, 144.11 s | 4.37 s |
+| `FR24` | 108.78, 109.81, 110.57, 111.03, 111.16, 111.61, 112.57 | 110.79 s | 3,511 m (3,488 to 3,541) | 7, 2, 6 | 7 | 1, 108.77 s | 3.79 s |
+| `FR01` | 98.64, 101.05, 102.07, 102.35, 104.48, 104.67, 105.56 | 102.69 s | 3,926 m (3,900 to 3,954) | 0, 0, 7 | 6 | 3, 101.82 s | 6.92 s |
+| `STREET_PLNS_002` | 120.31, 121.57, 123.47, 123.50, 124.65, 126.70, 128.70 | 124.13 s | 4,401 m (4,380 to 4,440) | 0, 0, 6 | 7 | 2, 121.06 s | 8.38 s |
+| `NR02` | 130.71 | 130.71 s | 4,965 m (4,965 to 4,965) | 0, 0, 1 | 1 | 2, 133.94 s | 0.00 s |
+
+Finishes: the start line at crossing `NumLaps` on ribbon 0; on ribbon 2
+the sprint finish plane, moved along its normal so that the player's
+crossing equals the record (the offset is not one constant, see
+[SPEC-EVENTS](EVENTS.md#sprint-finish)); on ribbon 6 the last
+checkpoint's plane, fitted the same way. The player won three of the ten
+from the last slot (the R34 under the title's AI is quicker than these
+opponents on `FR33`, `FR24` and the Mini event), so the gate's order
+statistics use the AI winner's slot as well as the overall winner's.
+
+**Exports for the engine** (`tools/re/race.py export`, in
+`shift-engine/out/oracle`, not committed): `<event>-player.csv` with the
+columns t, x, y, z, heading, distance, odometer, speed, one row each
+2 frames (about 15 a second) from 2 s before the start to 10 s after the
+player's finish, and `<event>-results.json` with the table above per car,
+keyed by grid slot. Heading is the direction of travel from successive
+positions (degrees, yaw from +z towards +x; the trace has no body yaw, so
+it includes the slip angle). Distance is along the route's AI centre line
+from the start line, unwrapped over laps, or along the polyline grid slot
+00 → checkpoints on a route with no line.
+
+The gate per event: the engine replays the player's path from the CSV,
+runs the AI and compares the AI mean race time (3 %), the AI mean distance
+(3 %), the player's place (within one) and the AI winner's slot (the
+oracle's was 0 on seven events, 1 on one and 2 on two: within the front
+three). One run each; no repeat spread is measured, so treat a miss just
+outside 3 % as open, not as a bug, until a second run exists.
+
+Observations for the rubber-banding: on the headline race the opponents
+were in a rubber-band mode on 85 % of their AI-trace samples (the R34
+finished last, 6.7 s behind the last AI over 22.6 km); with the player
+in front catch-up was on for 18 % (`FR33`), 26 % (the Mini event) and 6 %
+(`FR24`) of the samples.

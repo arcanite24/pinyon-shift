@@ -443,10 +443,10 @@ group = """Events and career"""
 base = """TrackRouteNNN.xml start_location_NN, start_gantry_cannon_00, Events.PlayerGridPosition"""
 v4 = """not tested"""
 name = """race grid and start line"""
-what = """A race's grid slots are the route file's `start_location_00` to `_07` (8 in 223 files), pole first; every car settles exactly on its slot (within 1 cm). `PlayerGridPosition` p from 1 to 8 puts the player on slot p - 1 (6 gave slot 05 on route 143). The start and lap line is the vertical plane through `start_gantry_cannon_00`, normal to the slots' facing: the gantry's own facing points back at the grid on 39 of its 46 files. `StartGridPositions` set 37, every track's default, does not match the slots."""
+what = """A race's grid slots are the route file's `start_location_00` to `_07` (8 in 223 files), pole first; every car settles exactly on its slot (within 1 cm). `PlayerGridPosition` p from 1 to 8 puts the player on slot p - 1 (6 gave slot 05 on route 143); p = 0 puts the player on the last slot (07 of 8 on five races, 01 of 2 on `NR02`), the `PIWithPlayerLast` grid ordering of `CareerRaceModes.xml`. The start and lap line is the vertical plane through `start_gantry_cannon_00`, normal to the slots' facing: the gantry's own facing points back at the grid on 39 of its 46 files. `StartGridPositions` set 37, every track's default, does not match the slots."""
 how = """Settled poses of all eight cars on the FR22 oracle race (route 143) and FR16 (route 154); lap crossings of every car on route 143; a census of the 46 gantries (tools/re/race.py, 2026-11-20)."""
 confidence = """confirmed"""
-note = """p = 0 (98 races) and the opponents' slot order were not measured; on FR22 the order followed neither the participant rows nor PI."""
+note = """The opponents' slot order is open: on FR22 it followed neither the participant rows nor PI, although the mode's ordering is named `PIWithPlayerLast`."""
 source = """docs/specs/EVENTS.md#grid"""
 
 [[finding]]
@@ -479,8 +479,19 @@ name = """sprint finish line"""
 what = """A point-to-point race ends where the car crosses the vertical plane through the midpoint of the last finish cannon pair (`end_race_cannon_left_04`/`_right_04`), normal to their facing, moved 3.5 m forward. The player's race time in the game's race record (124.775 s) matches that crossing to 0.002 s. The `end_race_cannon_trigger` plane is crossed about 1.09 s before the clock stops, so it is not the finish. `Tracks.Length` (3,767 m) does not match the 4,079 to 4,142 m the cars drove. The race record's clock runs at the host's rate from the start signal."""
 how = """Body positions of all eight cars every 2 frames on the FR16 oracle race, crossings interpolated against candidate planes, compared with the player's race record from the rally race trace bounded against the host clock (tools/re/race.py run --gate cannons, 2026-11-20)."""
 confidence = """probable"""
-note = """One race and one timed car; the 3.5 m offset is fitted on the player alone."""
+note = """The 3.5 m offset is fitted on the player alone and is not a constant: the plane that matches the race record lies +4.3 m from the last pair on route 134, +10.3 m on route 111 and -14.0 m on route 155, which shares route 154's start and cannons (2026-11-20); the rule is open."""
 source = """docs/specs/EVENTS.md#sprint-finish"""
+
+[[finding]]
+group = """Events and career"""
+base = """oracle races FR22, FR33, EXHIBITION_FEST_003, HEADLINE_EVENT, FR16, FR06, FR24, FR01, STREET_PLNS_002, NR02"""
+v4 = """not tested"""
+name = """oracle races over ten events"""
+what = """Ten oracle races cover every race type (ribbon-0 circuits, the single-make showcase, the headline, ribbon-2 sprints and circuits, a multi-lap sprint, a street race and a nemesis race), each with the seven or one opponents of its event at Med and the stock R34 under the title's AI as the player. Per race: the AI race times, mean time and mean distance driven from the grid, the slots of the winner, the AI winner and the last car, and the player's slot, place and race time. The AI winner started from slot 0 on seven, 1 on one and 2 on two. The player's path by race time and the table are exported for the engine's M5 gate."""
+how = """Hidden oracle runs on private seed copies with the physics and AI traces (tools/create-oracle-lap-seed.py --grid, tools/run-fh1-render-test.py), crossings interpolated (tools/re/race.py run and export, 2026-11-20)."""
+confidence = """confirmed"""
+note = """One run per event; no repeat spread. The sprint and checkpoint finish planes are fitted to the player's race record."""
+source = """docs/specs/RACE_AI.md#oracle-races-over-ten-events"""
 
 [[finding]]
 group = """Events and career"""

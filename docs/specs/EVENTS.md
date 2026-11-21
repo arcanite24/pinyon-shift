@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-EVENTS` |
-| Status | first playable draft for M5: the event-to-route chain, route files, grid, start/finish line, laps, countdown and finish confirmed or measured on two oracle races (one circuit, one festival sprint); checkpoint races, wrong-way and reset rules, the results screen's contents are interim; rewards are in SPEC-EVENT-REWARDS |
+| Status | first playable draft for M5: the event-to-route chain, route files, grid, start/finish line, laps, countdown and finish confirmed or measured on two oracle races (one circuit, one festival sprint); ten oracle races over every race type for the M5 gate (SPEC-RACE-AI Tests); the player's grid slot for `PlayerGridPosition` 0 measured; checkpoint races, wrong-way and reset rules, the results screen's contents are interim; rewards are in SPEC-EVENT-REWARDS |
 | Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [content findings](../../site/findings/content.toml), group "Events and career" (event definition, routes and AI lines, race route files, race grid and start, race countdown, race finish); [systems findings](../../site/findings/systems.toml), "race statistics and finish" |
 | Implements it | `shift-engine` events module (not yet) |
@@ -51,7 +51,7 @@ shape. Over the 119 races:
 
 | Career type | Races | Ribbon | AI line | Checkpoints | Laps | Opponents |
 | --- | ---: | --- | --- | --- | --- | --- |
-| 1 festival point-to-point | 27 | 2 (25), 0 (1), −1 (1, the free-roam event) | yes, except the free-roam event | none on 25, on 2 | 1 (24), 3 (3) | 7 |
+| 1 festival point-to-point | 27 | 2 (25), 0 (1), −1 (1, the free-roam event) | yes, except the free-roam event | none on 25, on 2 | 1 (24), 3 (5) | 7 |
 | 2 festival circuit | 42 | 0 (37), 2 (5) | yes | none | 1 to 5 | 7 |
 | 4 street point-to-point | 30 | 6 | no | yes | 1 | 7 |
 | 7 showcase single make | 3 | 0, 2 | yes | none | 1, 3 | 7 |
@@ -109,9 +109,10 @@ screen and HUD report (below).
 The finish is the vertical plane through the midpoint of the **last
 finish cannon pair** (`end_race_cannon_left_04` and `_right_04`), normal
 to the pair's facing, moved **3.5 m forward** along that facing, crossed
-forwards (probable: one race). Measured on route 154: the player's race
-time from the game's own race record (124.775 s) matches the car's
-crossing of that plane to 0.002 s; the unmoved plane is 0.065 s early.
+forwards (probable on route 154; the offset varies by route, below).
+Measured on route 154: the player's race time from the game's own race
+record (124.775 s) matches the car's crossing of that plane to 0.002 s;
+the unmoved plane is 0.065 s early.
 
 Not the finish:
 
@@ -120,15 +121,22 @@ Not the finish:
 - `Tracks.Length` (3,767 m on route 154): cars drive 4,079 to 4,142 m from
   their slots to the finish. Do not use it for distance or progress.
 
-Interim for the other sprints: the same rule on their own last cannon
-pair. The pair's facing points along the route on route 154.
+Three more sprints (2026-11-20) show that **3.5 m is not a constant**:
+the plane that matches the player's race record lies +4.3 m from the last
+pair on route 134 (`FR06`), +10.3 m on route 111 (`FR24`) and −14.0 m on
+route 155 (`FR01`). Routes 154 and 155 share the same start and the same
+cannons yet finish 17.5 m apart, so the finish is not tied to the cannons
+alone; the AI line differs between them, which points at a distance along
+the line (open). The race clock's link to the trace is good to ±0.05 s
+(2 to 3 m) on these runs. Interim: the last pair's plane moved 3.5 m
+forward; the oracle exports carry each race's fitted plane.
 
 ## Grid
 
 | | |
 | --- | --- |
 | Slots | `start_location_00` to `_07` of the route file, in grid order: 00 is pole. On route 143 slots alternate sides, 6.3 to 6.7 m apart along the facing, 3.9 m across; on 154, 6.5 m and 4.0 m. Every car settled exactly on its slot's x and z (within 1 cm), facing the slot's facing |
-| The player | `PlayerGridPosition` p from 1 to 8 puts the player on slot p − 1 (measured: p = 6 gave slot 05 on route 143, p = 7 slot 06 on route 154). On the disc p is 0 on 98 races, 6 on 4, 7 on 11, 8 on 6. **p = 0: open**; interim, the player starts last (slot = number of cars − 1), as on the 21 races that set it |
+| The player | `PlayerGridPosition` p from 1 to 8 puts the player on slot p − 1 (measured: p = 6 gave slot 05 on route 143, p = 7 slot 06 on routes 154, 134 and 155). On the disc p is 0 on 98 races, 6 on 4, 7 on 11, 8 on 6. **p = 0 puts the player on the last slot** (slot = number of cars − 1): measured on six oracle races (`FR33`, `FR24`, `EXHIBITION_FEST_003`, `HEADLINE_EVENT` and `STREET_PLNS_002` gave slot 07 of 8, `NR02` slot 01 of 2), as `CareerRaceModes.xml`'s grid ordering `PIWithPlayerLast` names it |
 | Opponents | the other slots, one car per `EventParticipants` row. Which AI gets which slot is **open**: on `FR22` it was neither the rows' order nor their cars' PI order. Interim: the rows in ascending `ID` fill the free slots from pole back |
 | Count | `NumberOfDrivers` opponents (7 on 105 races, 1 on 7, 0 on 7), so 8 cars, 2 or 1. `StartGridPositions` (68 sets of 16) is not used by these races: its set 37 (every race's `DefaultStartGridPositionsId`) is 8 m apart and does not match the measured slots |
 | Settling | cars are dropped on their slots while the race loads and stand still, engines idling at 800 rpm in first gear, until the start |
@@ -247,7 +255,6 @@ finish crossings are interpolated within a step.
 
 | Item | State | Interim |
 | --- | --- | --- |
-| `PlayerGridPosition` 0 | not measured | last slot |
 | AI slot assignment | not the rows' order or PI | rows by `ID` from pole |
 | Ribbon-2 circuits and multi-lap sprints | 8 races | out of the first race |
 | Street races (checkpoints, no AI line) | 37 races | out of the first race |
@@ -297,3 +304,11 @@ Oracle runs (multivac, one game at a time, hidden, private seed copies):
   with `--game-argument=` for `--pinyon_shift_physics_trace=2`,
   `--pinyon_shift_ai_trace=true` and `--fh1_render_test_log_file_opens=true`;
   then `tools/re/race.py run <run> --game-root .local/game/base --route 143 --laps 4`.
+- The eight further races of [SPEC-RACE-AI](RACE_AI.md#oracle-races-over-ten-events)
+  the same way, with `--source-event` and `--track` (the `Tracks.id`, not
+  the route: 324 for `FR33`, 661 for `NR02`) and the event's own laps.
+  Races longer than about 200 s need the route's results presses and
+  `stop` moved past the last car's finish (about 3,950 + 30 frames per
+  race second, then 2,600 frames of presses). `race.py run` and `export`
+  take `--route` (the `RouteId`) and `--gate cannons` for a ribbon-2
+  race, `--gate checkpoint` for a street or nemesis race.
