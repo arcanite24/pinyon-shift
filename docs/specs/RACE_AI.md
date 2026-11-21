@@ -566,6 +566,8 @@ out of reach, the factors neutral, and the far-behind maxima off.
   on `FR01` and `FR22`). On an `UpgradeAI` event each AI car gets its own
   scales, solved for a target PI. See [AI car upgrades](#ai-car-upgrades).
 - **Slots:** [SPEC-EVENTS](EVENTS.md#grid) (open; interim by row order).
+  The measured grids of `FR06` and `HEADLINE_EVENT` are in
+  [Oracle grids](#oracle-grids-and-the-tail-on-fr06-q53-follow-up).
 
 ### AI car upgrades
 
@@ -887,6 +889,82 @@ were in a rubber-band mode on 85 % of their AI-trace samples (the R34
 finished last, 6.7 s behind the last AI over 22.6 km); with the player
 in front catch-up was on for 18 % (`FR33`), 26 % (the Mini event) and 6 %
 (`FR24`) of the samples.
+
+### Oracle grids and the tail on `FR06` (Q53 follow-up)
+
+**Slot to car** (measured 2026-11-21). Each car's start slot, finish
+and trace mass come from `tools/re/race.py run`; the car is the event
+participant whose `CurbWeight` × the upgrade's mass scale
+([AI car upgrades](#ai-car-upgrades)) gives that mass. Two pairs share
+a curb weight or come close; they are split by the rule that the car
+further above the target is detuned more (probable for those two rows
+on each event). Slot 0 is pole.
+
+`FR06` (class A, target 506 points; the player's R34 in slot 6):
+
+| Slot | Car | Mass / curb | Upgrade t | Finish (s), place |
+| --- | --- | --- | --- | --- |
+| 0 | Ferrari California 1062 | 1.021 | down 0.19 | 142.65, 2 |
+| 1 | Lotus Exige 240 454 | 1.016 | down 0.15 | 143.19, 3 |
+| 2 | Camaro ZL1 1419 | 1.053 | down 0.47 | 141.60, 1 |
+| 3 | 370Z 1103 | 1.003 | down 0.03 | 143.58, 4 |
+| 4 | Diablo SV 325 (probable) | 1.041 | down 0.37 | 145.31, 6 |
+| 5 | TVR Sagaris 433 | 1.058 | down 0.53 | 145.59, 7 |
+| 6 | the player | 1 | — | 144.02, 5 |
+| 7 | Ford GT 348 (probable) | 1.072 | down 0.65 | 145.97, 8 |
+
+`HEADLINE_EVENT` (class R1, target 906; the player in slot 7, finish
+513.33 s, 8th):
+
+| Slot | Car | Mass / curb | Upgrade t | Finish (s), place |
+| --- | --- | --- | --- | --- |
+| 0 | Ferrari 599XX 1171 | 0.988 | up 0.12 | 496.82, 1 |
+| 1 | Ferrari FXX 1006 | 1.004 | down 0.03 | 503.24, 2 |
+| 2 | Pagani Zonda R 1175 (probable) | 1.046 | down 0.41 | 506.65, 7 |
+| 3 | Radical SR8 LM 1247 | 1.037 | down 0.33 | 506.35, 5 |
+| 4 | Maserati MC12 Corsa 1539 (probable) | 1.062 | down 0.56 | 503.33, 3 |
+| 5 | Ferrari F40 Competizione 1023 | 1.043 | down 0.39 | 506.45, 6 |
+| 6 | Ferrari F50 GT 1020 | 1.064 | down 0.58 | 505.30, 4 |
+
+So the detuned cars are not the tail: on `FR06` the most detuned but
+one, the Camaro (t −0.47), won, and the 370Z and Exige finished ahead
+of the player.
+
+**Where the `FR06` field ran.** The player started 7th of 8 and
+finished 5th, so most of the field ran ahead of it, not behind: five
+of the seven AI were never more than 20 m behind the player, and the two
+leaders spent 159 and 66 of about 270 samples (2 Hz) in the torque cut.
+Only two AI went more than 60 m behind: one for 90 samples (catch-up on
+105), one for 39 (catch-up on 19). Torque was below 1 only on the
+leaders. A tail that spends the whole race in far-behind maxima or
+catch-up is not what the oracle did.
+
+**Pace per car** (mean speed, m/s, over each 500 m of the car's own
+path from its grid; the last part to the finish left out):
+
+| Slot | 0–500 | –1000 | –1500 | –2000 | –2500 | –3000 | –3500 | –4000 | –4500 | –5000 | –5500 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 31.4 | 35.4 | 37.2 | 46.1 | 47.2 | 50.0 | 38.7 | 30.4 | 41.2 | 41.1 | 39.0 |
+| 1 | 31.2 | 33.2 | 37.5 | 43.9 | 49.2 | 52.8 | 39.5 | 31.4 | 38.8 | 43.7 | 38.0 |
+| 2 | 29.0 | 33.7 | 39.4 | 45.3 | 53.7 | 50.9 | 38.1 | 33.2 | 40.3 | 41.3 | 39.9 |
+| 3 | 28.7 | 33.8 | 37.8 | 45.8 | 46.9 | 50.7 | 40.0 | 33.4 | 38.0 | 43.2 | 38.9 |
+| 4 | 28.2 | 33.0 | 38.2 | 46.4 | 44.3 | 50.3 | 37.1 | 34.2 | 38.9 | 42.8 | 38.5 |
+| 5 | 28.0 | 32.8 | 38.3 | 43.2 | 46.7 | 46.8 | 40.2 | 32.7 | 36.8 | 44.6 | 41.5 |
+| 6 (player) | 28.2 | 32.4 | 39.3 | 45.1 | 45.5 | 49.5 | 42.2 | 35.6 | 36.0 | 44.8 | 38.9 |
+| 7 | 28.4 | 30.2 | 38.7 | 45.6 | 47.4 | 46.1 | 38.6 | 35.4 | 37.2 | 43.5 | 41.6 |
+
+**Nothing else lifts a tail car's pace** (decoded):
+
+- catch-up writes only the planner's two scalars (b′, c′); it does not
+  touch the tyre's AI grip factor;
+- the planner takes C = c′ × 1.0, so a catch-up cornering above 1 (1.14
+  for skill 50 at its maximum) plans corners above the car's own
+  capacity table, at √1.14 ≈ 1.07 × its speed; the physics then decides.
+  The boost clamp applies only while a code-only boost is on;
+- the torque cut needs the AI ahead of the player past
+  `StartTorqueCutDistance`, so a car behind never has it;
+- a car above its target is detuned (t < 0): heavier, less torque,
+  less grip. This is intended and does not keep it at the back.
 
 ### Corner speeds per car (Q53)
 
