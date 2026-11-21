@@ -6448,7 +6448,7 @@ static void QueuePhysicsTrace() {
       const uint8_t gear = LoadGuestU8(dyn + cd::kGear);
       const uint32_t controls = dyn + cd::kControls;
       if (!cars.empty()) cars += '|';
-      cars += fmt::format("{}:{:08X}:{}:{:.3f}:{:.0f}:{}:{:.2f}:{:.2f}:{:.2f}", (entry - begin) / 4,
+      cars += fmt::format("{}:{:08X}:{}:{:.3f}:{:.0f}:{}:{:.2f}:{:.2f}:{:.4f}", (entry - begin) / 4,
                           car, int32_t(LoadGuestU32(car + cd::kDriverType)),
                           LoadGuestF32(dyn + cd::kSpeed),
                           LoadGuestF32(dyn + cd::kEngineSpeed) * cd::kRadPerSecToRpm,
@@ -6456,16 +6456,21 @@ static void QueuePhysicsTrace() {
                           LoadGuestF32(controls + cd::kControlGas),
                           LoadGuestF32(controls + cd::kControlBrake),
                           LoadGuestF32(controls + cd::kControlSteer));
-      // index:x:y:z:mass:path:light per car (SPEC-TRAFFIC): the body's
-      // world position (m), its mass (100 kg units), the step path word
-      // (0 = full dynamics step) and the light-step byte.
+      // index:x:y:z:mass:path:light:fx:fz:vx:vz per car (SPEC-TRAFFIC,
+      // SPEC-RACE-AI steering): the body's world position (m), its mass
+      // (100 kg units), the step path word (0 = full dynamics step), the
+      // light-step byte, the x and z of the body's forward axis and the
+      // body's world velocity in x and z (m/s).
       const uint32_t body = dyn - 0xAD0u;
       if (PinyonShiftGuestRangeReadable(body, 0x5040)) {
         if (!poses.empty()) poses += '|';
-        poses += fmt::format("{}:{:.2f}:{:.2f}:{:.2f}:{:.3f}:{}:{}", (entry - begin) / 4,
-                             LoadGuestF32(body + 0x4EA0), LoadGuestF32(body + 0x4EA4),
-                             LoadGuestF32(body + 0x4EA8), LoadGuestF32(body + 0x160),
-                             LoadGuestU32(body + 2756), LoadGuestU8(body + 20520));
+        poses += fmt::format("{}:{:.2f}:{:.2f}:{:.2f}:{:.3f}:{}:{}:{:.5f}:{:.5f}:{:.3f}:{:.3f}",
+                             (entry - begin) / 4, LoadGuestF32(body + 0x4EA0),
+                             LoadGuestF32(body + 0x4EA4), LoadGuestF32(body + 0x4EA8),
+                             LoadGuestF32(body + 0x160), LoadGuestU32(body + 2756),
+                             LoadGuestU8(body + 20520), LoadGuestF32(body + 0x90),
+                             LoadGuestF32(body + 0x98), LoadGuestF32(body + 0xC0),
+                             LoadGuestF32(body + 0xC8));
       }
       ++count;
     }

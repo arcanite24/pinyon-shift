@@ -82,6 +82,64 @@ the racing line, with the steer written as a fraction of
 The M3 replay of the oracle lap with this rule came within 5.5 % of the
 lap time; its loss was the line follower putting wheels on dirt.
 
+**Steering at speed (measured 2026-11-21, `EXHIBITION_FEST_003`).** One
+hidden oracle race on a pinned seed, the seven stock showcase Minis
+(wheelbase W = 2.031 m, `SteerMaxAngle` 42°) logged every frame (about
+23,000 AI samples, 15,800 above 15 m/s) with the steer control, the
+body's heading and the velocity, against the racing line of route 126.
+
+1. *No speed-sensitive lock.* The AI writes the steer as a fraction of
+   the full lock and the road wheels follow it at every speed:
+   δ = 41.85° × steer, with no speed narrowing and no rate limit
+   (confirmed at the wheels on the R34 under the AI,
+   [CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean); the same
+   path on the Minis, probable). The pad's lock
+   (`SteerSpeedSensitiveMaxGees` and the rest) is not in this path.
+2. *What bounds the angle at speed* is only the controller's own output
+   and the ±1 range of the steer (±41.85°). Over 25 m/s the Minis used
+   a median of 1.4° and a 90th percentile of 4.0°, a 99th of 8.7° and at
+   most 13.4°; the largest values were spread over every speed band
+   (0.31 × lock at 15 to 20 m/s, 0.32 at 25 to 30, 0.30 at 35 to 40),
+   with no pile-up at a bound. The large angles are counter-steer: on
+   the window the engine asked about (lap distance 790 to 830 m, 20 to
+   25 m/s, full gas), the Minis slide with a body slip β down to −11°
+   and a heading 16 to 21° off the line, steer 6 to 9° against the
+   bend for about 1 s, and are back within 0.6 m of the line by 815 m.
+   A cap near 1.7° removes that counter-steer.
+3. *How it steers* (probable form, fitted; the controller is the
+   `PredictiveControllerRLH` block of `AIRacing.xml`, whose update code
+   was not decoded). The best fit of the measured angle is a look-ahead
+   on the line plus a slip term:
+
+   P = the racing line point at arc length s + T v ahead of the car's
+   projection s, with T = 1.0 s (the fit is flat from 0.75 to 1.25 s);
+
+   α = the bearing of P from the car, less the body's heading;
+
+   β = the direction of the velocity, less the body's heading;
+
+   δ = 0.27 α + 0.29 β, clamped to ±41.85° (angles in degrees, all
+   measured in the steer's rotational sense).
+
+   This explains 69 % of the variance over 15 to 50 m/s (residual 1.6°
+   rms of 3.1°; per band 0.71, 0.71 and 0.53). Pure pursuit
+   (δ = atan(2 W sin α / D), D the distance to P) fits worse at any
+   look-ahead (best 20 to 25 m, residual 1.8 to 1.9° of 2.6 to 3.0°)
+   and needs a gain of 1.6 to 1.9 on top. A linear fit on the line's
+   curvature k, the lateral error and the heading error puts the
+   feedforward at 1.8 to 2.5 × atan(W k) above 20 m/s, so the AI steers
+   about twice the geometric angle (the front tyres' slip).
+
+   `AIRacing.xml` gives the controller's look-ahead settings (meaning
+   from the names, not decoded): a minimum look-ahead of 0.25 m that is
+   blended in between 7 and 17 m/s, and a look-ahead stretched up to 4 ×
+   when the dot product of the heading and the velocity falls below 0.98
+   (a slip over about 11.5°).
+
+**Interim for the engine:** the rule in 3 with T = 1.0 s (P at least
+2 m ahead), no speed-sensitive lock, the steer clamped to ±1 of the full
+lock.
+
 **Speed planning (decoded, Q53).** The line carries no speed. Each AI
 driver plans one from three per-car capacity tables, its two skill
 scalars and the line's geometry, in a corner pass and a braking pass over
@@ -774,6 +832,7 @@ interim, every step.
 | Speed planning rule | decoded: tables, scalars, corner and braking passes; the capacity queries' inside, the point flags, the second estimate and the torque-only nemesis variant's size open | the rule above, the engine's tyre model for the tables |
 | Lines 2 and 3 | not on the disc | one line |
 | Overtaking and avoidance | parameters named only | the rule above |
+| AI steering at speed | no speed-sensitive lock, angle bounded only by the full lock (steer controls measured on the Minis, wheel angles on the R34); the controller's form fitted, not decoded | δ = 0.27 α + 0.29 β, look-ahead 1.0 s × v ([Following the line](#following-the-line)) |
 | AI contact response | tunable values; the code that applies them not decoded | 0.2 × the angular contact impulse between race cars, no ghosting |
 | AI car upgrades | rule decoded (Q53 follow-up), friction and torque checked on two cars, the offset's seed is the `Ordinal`; what sets the +5 flag; the per-event mass and power limits | per car t from the PI gap ([AI car upgrades](#ai-car-upgrades)) |
 | Slot order | faked PI, descending, on 13 of 14 cars ([SPEC-EVENTS](EVENTS.md#grid)); the flagged car on `FR06` and the tie order are open | faked PI descending, ties in row order |

@@ -186,7 +186,7 @@ def load_trace(path: Path):
                 i, car, driver, speed = packed.split(":")[:4]
                 cars[int(i)] = dict(car=car, driver=int(driver), speed=float(speed))
             for packed in fields["poses"].split("|") if fields["poses"] else []:
-                i, x, y, z, mass, step, light = packed.split(":")
+                i, x, y, z, mass, step, light = packed.split(":")[:7]
                 if int(i) in cars:
                     cars[int(i)].update(p=(float(x), float(y), float(z)), mass=float(mass),
                                         path=int(step), light=int(light))
