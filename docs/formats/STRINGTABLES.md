@@ -161,7 +161,10 @@ tables.
   the result is the single-brace tag (probable). `font` takes a target
   from `fontmap.xml` (`A` … `E`, `SYM`; docs/UI_ASSETS.md), `font_pop`
   and a bare `font` return to the previous font, and the colour is four
-  bytes 0–255 (probable, by shape).
+  bytes 0–255 (probable, by shape). The three tag names are UTF-16
+  literals in the title beside its font-loading strings (findings "font
+  name to file"), so the text renderer probably parses them;
+  [FORMAT-FONTS](FONTS.md) covers the fonts.
 - Unit tags: `[UI.Flow.<Kind><value>,<Unit>]`, with `<Kind>` `Weight` or
   `Power` and `<Unit>` `Mass` or `Power` (20 in English). They stand for
   a value shown in the player's units (probable, by shape).
