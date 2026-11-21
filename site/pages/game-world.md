@@ -67,8 +67,9 @@ chase, cockpit, hood and bumper, then back to the low chase. The chase
 cameras orbit the car's centre of mass at a distance set by its collision
 box (not its drawn size) and start at a fixed height above the ground,
 1.80 m or 2.08 m, because the minimum and maximum of the height band
-are equal (one car with a height override, the R34, sits 6 cm higher in
-the low chase; why is open). The cockpit eye hangs off the
+are equal (a car with a non-zero chase override for that camera, such as the
+R34's low chase, skips the band and sits at its own box top plus a
+fixed lift and its height override, 6 cm higher for the R34). The cockpit eye hangs off the
 steering wheel's position, the hood eye off one point shared by every
 car, and the bumper eye sits 1.15 m above the ground, 0.61 m behind the
 collision box front. Parked frame dumps of the R34 and the CR-X match

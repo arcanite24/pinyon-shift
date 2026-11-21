@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-CAMERAS` |
-| Status | first usable draft for M4: the camera set, cycle, button, default, the per-car placement of all five cameras and their lenses confirmed on two cars at rest, except the R34's low chase height (5.8 cm over, open); the low chase at speed confirmed on an oracle lap (Q51, 2026-11-21): heading spring (yaw-rate sign corrected), height spring and slope term, the distance's FOV factor (sine, full angle), the g, speed and pitch layers and how they compose into the view; the look rule probable; the chase look-at drop a measured constant; collision, bump and shake layers open |
+| Status | first usable draft for M4: the camera set, cycle, button, default, the per-car placement of all five cameras and their lenses confirmed on two cars at rest, the R34's low chase height explained by its override skipping the start band (2026-11-21); the low chase at speed confirmed on an oracle lap (Q51, 2026-11-21): heading spring (yaw-rate sign corrected), height spring and slope term, the distance's FOV factor (sine, full angle), the g, speed and pitch layers and how they compose into the view; the look rule probable; the chase eye lift L read from the code; collision, bump and shake layers open |
 | Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [world findings](../../site/findings/world.toml), group "Collision and cameras" ("driving camera cycle and button", "per-car camera overrides", "chase camera loaded tuning and per-car offsets", "cockpit-family camera placement", "car collision box for cameras", "camera physics layer"); [objects findings](../../site/findings/objects.toml), "camera controllers and free camera"; [rendering findings](../../site/findings/rendering.toml), "camera vertical field of view" and "camera position constants" |
 | Implements it | `shift-engine` `libs/drive` (`drive::DriveCamera`, cameras.h), from the Q45 interims; the chase at speed below replaces them |
@@ -158,28 +158,45 @@ that the eye is between `HeightMinAboveGround` and
 `HeightMaxAboveGround` above the ground:
 
 ```text
-start height = box top above ground + H + split-screen term
+start height = box top above ground + L + H + split-screen term
 c = (Min − start height) if below Min, (Max − start height) if above Max, else 0
+c = 0 if the car has any non-zero override for this camera
 ```
 
 Box top above ground is the collision box `MaxY` above the ground under
 the car (one wheel's contact height at that moment, the physics wheel 2);
-H is the height offset (global or override). c is added to both the height offset
-and the target offset and kept until the camera restarts. Both chase
-cameras on the disc have Min = Max, so at rest every car's chase eye is
-at the same height above its ground: 1.80 m (FollowCam) and 2.08 m
-(FollowCam2), and the per-car height and target overrides would only
-change where the camera looks. This holds for the CR-X and the Miata
-(no override) and the R34's FollowCam2, but the R34's FollowCam, which
-has a height override, sits 1.858 m up in two runs (see Unknowns).
+H is the height offset (global or override). L is a fixed lift of the eye
+over the box top: 0.35 m for FollowCam and 0.60 m for FollowCam2, code
+constants, not in `CameraSettings.ini`. c is added to both the height
+offset and the target offset and kept until the camera restarts.
+
+**Overrides skip the band.** When a chase camera starts it applies the
+car's `CameraOverrides` for that camera (height, radius and target: the
+`CamFollowLow*` values for FollowCam, `CamFollowHigh*` for FollowCam2),
+each only where it is non-zero. If any of the three is non-zero, the band
+correction is not computed and c = 0: the eye starts at box top above
+ground + L + H, wherever that is. Only a car with no override for that
+camera has its offsets reset to the tuning's H, R and T and brought into
+the band. Both chase cameras on the disc have Min = Max, so at rest every
+car without an override sits at the same height above its ground: 1.80 m
+(FollowCam) and 2.08 m (FollowCam2). That holds for the CR-X and the
+Miata and for the R34's FollowCam2 (no high-chase override). The R34's
+FollowCam has an override (H 0.1375 m), so c = 0 and the eye sits
+1.3725 + 0.35 + 0.1375 = 1.860 m above the ground plane (box top 1.1652
++ ride height 0.2073), against 1.858 m measured parked in two runs. On
+the oracle lap the camera's height offset reads exactly the override,
+0.1375 m, and its target offset exactly T, −0.0025 m, so no c was added.
+72 cars have a low-chase override.
 
 Every frame the eye height above the CoM is H + c + h. The state h
-springs toward the box top above the CoM plus a slope term:
+springs toward the box top above the CoM, plus L, plus a slope term:
 
 ```text
 h'' = K_h · (target − h) − D_h · h'
-target = (MaxY − CoM y) + slope term
+target = (MaxY − CoM y) + L + slope term
 ```
+
+(In split screen L is multiplied by a factor, 1.0 on the disc.)
 
 with `Spring\HeightSpringK` and `Spring\HeightSpringD`, stepped
 semi-implicitly: first h' from the old h and h', then h += |dt| · h'. The
@@ -204,22 +221,25 @@ direction, so swinging round on a slope does not spring (read from the
 update, probable). Measured parked on a 2.7° slope, rear uphill: the low
 chase eye is 1.56 m above the CoM looking forward and 1.10 m looking back,
 both 1.80 m above the plane. Measured on the oracle lap (slope term
-−0.56 to +0.49 m): the target the trace implies is the box top plus 1.000
-× the slope term within 0.2 mm rms (with the previous frame's eye and up
+−0.56 to +0.49 m): the target the trace implies is the box top plus
+0.350 m (L) plus 1.000 × the slope term within 0.2 mm rms (with the previous frame's eye and up
 axis, 7 mm), and replaying the spring from the car's pose keeps h within
 0.3 mm rms (2.5 mm at worst).
 
 **Look-at.** The camera looks at a point above the CoM:
 
 ```text
-look-at height above CoM = (MaxY − CoM y) + T + c − δ
+look-at height above CoM = (MaxY − CoM y) + T + c
 ```
 
-T is the target offset (global or override) and δ an extra drop,
-0.335 m for FollowCam and 0.58 m for FollowCam2, measured (source open).
-At rest on flat ground the view therefore looks down by
-atan((H − T + δ) / r0): about 5° for the low chase and 7° for the high
-one with the disc's globals.
+T is the target offset (global or override). At rest on flat ground the
+eye is H + L − T above the look-at, so the view looks down by
+atan((H + L − T) / r0): about 5° for the low chase and 7° for the high
+one with the disc's globals. On the oracle lap the R34's look-at stays
+0.889 m above the CoM, the box top plus T. (The first draft had an extra
+look-at drop δ, 0.335 m and 0.58 m, fitted parked, with L left out of
+the start and the target. For a car on the band that is the same rule
+with δ = L; for a car with an override it is not, because c = 0.)
 
 **Heading spring.** θ follows the car's world heading ψ with a spring:
 
@@ -449,9 +469,10 @@ as above (item 8).
 2. Distance: the collision box rear extent behind the CoM plus the
    radius offset plus d_base, not a multiple of the length.
 3. Height: set the start correction so the eye is at the band (1.80 m or
-   2.08 m) above the ground, then spring h toward the box top plus the
-   slope term with the height spring; not a multiple of the height.
-4. Look at the CoM plus the box top, T, c and −δ, instead of a point
+   2.08 m) above the ground, but only for a car with no override for that
+   camera (c = 0 otherwise), then spring h toward the box top plus L plus
+   the slope term with the height spring; not a multiple of the height.
+4. Look at the CoM plus the box top, T and c, instead of a point
    0.35 × length ahead.
 5. Heading: the yaw spring above, scaled by wheel contact and limited to
    `YRotMaxSpeed`, instead of the exponential lag.
@@ -477,8 +498,9 @@ own clearance rule is above.
 
 | Unknown | Confidence of the current reading | What to do meanwhile |
 | --- | --- | --- |
-| Why the R34's FollowCam is 1.858 m above the ground, not 1.80 m | measured twice, both times the camera the run started in (a second run with the presses after the car settled found the same; its cycled-back FollowCam was taken while the car rolled and is not usable); the CR-X's start camera is 1.795 to 1.798 m and the R34's FollowCam2 on the band. The R34 is the only car checked with a low-chase height override (72 cars have one), so the override may enter the start correction | put the eye on the band; recheck on a car with an override, parked with the brake held |
-| d_base (2.95 m / 3.10 m) and δ (0.335 m / 0.58 m) | measured on two cars, agree within 2 mm (d_base) and 6 mm (δ) | use the measured values |
+| d_base (2.95 m / 3.10 m) | measured on two cars, agree within 2 mm; the same values are set as constants when the camera applies the overrides | use them |
+| A car with only a radius or target override | the band is skipped when any of the three overrides is non-zero (read from the start, confirmed only with the R34's height override) | c = 0 for any non-zero override |
+| Parked chase look-at drop 1.5 cm over the rule (both cars, low chase) | the lap trace fits L and the look-at to 0.4 mm; parked the slope term at rest is the least certain part | as written |
 | Which shift the box z takes when `MAXData.xml` and `Data_CarBody` disagree (31 models) | both test cars agree | use `Data_CarBody.BottomCenterWheelbasePosZ` |
 | Collision box for models whose `MAXData.xml` was not checked (65 of 240 in this extraction, DLC packs) | the file is in every checked car archive | read it from the car archive; failing that, the pristine box |
 | The cockpit availability flag | a car field the cycle tests; 69 cars have no cockpit offsets | allow the cockpit for every car |
@@ -531,7 +553,7 @@ chase as distance from the CoM and height above the ground plane):
 
 | Camera | Car | Rule | Oracle | FOV rule / oracle |
 | --- | --- | --- | --- | --- |
-| FollowCam | R34 | 5.191 m, 1.800 m | 5.192 m, 1.858 m (fails by 5.8 cm, open) | 48.5 / 48.5 |
+| FollowCam | R34 | 5.191 m, 1.860 m (override, no band) | 5.192 m, 1.858 m | 48.5 / 48.5 |
 | FollowCam | CR-X | 4.828 m, 1.800 m | 4.829 m, 1.798 m | 48.5 / 48.5 |
 | FollowCam2 | R34 | 5.291 m, 2.080 m | 5.290 m, 2.078 m | 58.0 / 58.0 |
 | FollowCam2 | CR-X | 4.928 m, 2.080 m | 4.929 m, 2.078 m | 58.0 / 58.0 |
@@ -542,10 +564,9 @@ chase as distance from the CoM and height above the ground plane):
 | Bumper | R34 | (0, 0.943, 1.450) | (0.000, 0.943, 1.450) | 53.0 / 53.0 |
 | Bumper | CR-X | (0, 0.895, 1.110) | (0.000, 0.895, 1.109) | 53.0 / 53.0 |
 
-Every eye is within 2 mm and every FOV within 0.01°, except the R34's
-low chase height, 5.8 cm over the band: a failed check, open (a second
-R34 run, presses after the car settled, read 5.190 m and 1.858 m
-again for the starting FollowCam).
+Every eye is within 2 mm and every FOV within 0.01° (a second R34 run,
+presses after the car settled, read 5.190 m and 1.858 m again for the
+starting FollowCam).
 
 A third car, the 1994 Miata (car 1110, no chase override, a box shift of
 the other sign: `BottomCenterWheelbasePosZ` −0.0429), from an earlier
@@ -555,9 +576,10 @@ camera's start time unknown): the rule gives 4.819 m from the CoM and
 
 View pitch, parked: cockpit 1.11°, hood 7.20° down in the car frame
 (oracle 1.11° and 7.20°). Chase, the eye-to-look-at drop at the CoM, in
-the world: R34 low 0.721 m by the rule against 0.723 m measured (δ was
-fitted on the CR-X's 0.662 m); high chase 0.58 m extra drop on both cars
-within 4 mm.
+the world, on the 2.7° slope: low chase 0.736 m (R34) and 0.677 m (CR-X)
+by the rule against 0.723 m and 0.662 m measured, 1.5 cm over; high
+chase within 2 cm on both cars. On the oracle lap the R34's target and
+look-at fit the rule within 0.4 mm.
 
 Looking, parked:
 
