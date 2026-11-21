@@ -97,18 +97,19 @@ under the rule below.
 | 2 | camera | 64 bytes: a 4×4 matrix, translation (0, 0, 600) in 259 of 267 |
 | 3 | layer | 24 bytes |
 | 4 | model (`Pill`, `Panel`, `Rectangle`, icons) | u32 geometry index, f32 (1.0) |
-| 5 | material | 104 bytes; the first four floats are an RGBA colour (probable) |
+| 5 | material | 104 bytes; the first four of 17 floats are the diffuse RGBA colour (confirmed, [UI_SCREENS.md](../specs/UI_SCREENS.md)) |
 | 6 | light | 104 bytes |
 | 7 | texture | u32 owner (the material's object id), length-prefixed path, a 4×4 texture matrix, 52 bytes of sampler fields |
 
 **Text box** (kind 1): u32 0; two length-prefixed strings (empty in the
 probe scenes); two floats (0.25, 0.25 in most); a length-prefixed
 **font name**; then eight u32: **size** in pixels, **horizontal
-alignment** (values 0, 1 and 2), then 1, 2 and four further words. A byte follows.
+alignment** (values 0, 1 and 2), then 1, 2 and four further words (floats; see [UI_SCREENS.md](../specs/UI_SCREENS.md) for what each field does and how text anchors). A byte follows.
 Version 1008 then has an f32 **box width** in pixels; versions 1007 and
 1008 then have a flag byte, and a nonzero flag adds a 59-byte extension.
-Version 1006 has neither field. Reading the second word as alignment is a guess
-from its range; the frame check settles it.
+Version 1006 has neither field; the loader then uses a width of −1
+(unbounded). The second word is the horizontal alignment (probable, from
+how text nodes sit on their quads in every scene).
 
 **Fonts.** Text boxes name fonts in lower case. Over all scenes:
 `horizon_b` 1,397, `horizon_d` 1,205, `horizon_e` 364, `horizon_a` 162,
@@ -238,7 +239,7 @@ From `tools/re/uiscenes.py stats --scene …`:
 | projection, origin and y direction (probable: centre, y up, orthographic) | as probable; confirm with the oracle frames |
 | BGF attribute hashes and property meanings | not used |
 | 96-byte geometry records and GPU data (1,613 non-quad models) | draw their bounds |
-| text box fields after alignment; the two leading floats | ignore |
+| text box fields after alignment; the two leading floats | ignore (the floats are scaled by the renderer and are not ignorable; meaning open, see [UI_SCREENS.md](../specs/UI_SCREENS.md)) |
 | material and light bodies beyond the colour | white, opaque |
 | 525 unresolved BGF node references (149 in `036B_D_POPUP`) | skip the item |
 | 1,707 texture paths with no member | draw untextured |
