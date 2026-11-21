@@ -1,0 +1,122 @@
+pinyon-shift-fh1-render-test-v1
+# M5 oracle race (docs/specs/EVENTS.md, docs/specs/RACE_AI.md). Seed:
+# tools/create-oracle-lap-seed.py --source-event <event> --grid (the event's
+# own AI grid; the title's AI at the player's wheel). Enters the event at
+# FR06's trigger as fh1-oracle-lap does. Dense captures across the
+# pre-race countdown, captures through the finish and presses through the results.
+# Run with --pinyon_shift_physics_trace=2, --pinyon_shift_ai_trace=true
+# and --fh1_render_test_log_file_opens=true.
+# expect-race-hud race-moving
+# expect-race-finish
+input 0 0000 0 0 0 0 0 0
+input 360 1000 0 0 0 0 0 0
+input 366 0000 0 0 0 0 0 0
+input 480 1000 0 0 0 0 0 0
+input 486 0000 0 0 0 0 0 0
+input 600 1000 0 0 0 0 0 0
+input 606 0000 0 0 0 0 0 0
+input 720 1000 0 0 0 0 0 0
+input 726 0000 0 0 0 0 0 0
+input 840 1000 0 0 0 0 0 0
+input 864 0000 0 0 0 0 0 0
+input 960 1000 0 0 0 0 0 0
+input 984 0000 0 0 0 0 0 0
+input 1080 1000 0 0 0 0 0 0
+input 1104 0000 0 0 0 0 0 0
+input 1200 1000 0 0 0 0 0 0
+input 1224 0000 0 0 0 0 0 0
+wait 1400 3000 vehicle
+input 1680 4000 0 0 0 0 0 0
+input 1686 0000 0 0 0 0 0 0
+input 2040 1000 0 0 0 0 0 0
+input 2046 0000 0 0 0 0 0 0
+input 2400 1000 0 0 0 0 0 0
+input 2406 0000 0 0 0 0 0 0
+input 2530 1000 0 0 0 0 0 0
+input 2536 0000 0 0 0 0 0 0
+input 2650 1000 0 0 0 0 0 0
+input 2656 0000 0 0 0 0 0 0
+input 2770 1000 0 0 0 0 0 0
+input 2776 0000 0 0 0 0 0 0
+input 2890 1000 0 0 0 0 0 0
+input 2896 0000 0 0 0 0 0 0
+input 3010 1000 0 0 0 0 0 0
+input 3016 0000 0 0 0 0 0 0
+input 3130 1000 0 0 0 0 0 0
+input 3136 0000 0 0 0 0 0 0
+input 3250 1000 0 0 0 0 0 0
+input 3256 0000 0 0 0 0 0 0
+input 3370 1000 0 0 0 0 0 0
+input 3376 0000 0 0 0 0 0 0
+input 3490 1000 0 0 0 0 0 0
+input 3496 0000 0 0 0 0 0 0
+input 3610 1000 0 0 0 0 0 0
+input 3616 0000 0 0 0 0 0 0
+input 3730 1000 0 0 0 0 0 0
+input 3736 0000 0 0 0 0 0 0
+input 3900 0000 0 255 0 0 0 0
+input 9100 1000 0 0 0 0 0 0
+input 9106 0000 0 0 0 0 0 0
+input 9500 1000 0 0 0 0 0 0
+input 9506 0000 0 0 0 0 0 0
+input 9900 1000 0 0 0 0 0 0
+input 9906 0000 0 0 0 0 0 0
+input 10300 1000 0 0 0 0 0 0
+input 10306 0000 0 0 0 0 0 0
+wait 3910 2400 vehicle-moved 30
+capture 1560 event-ready
+capture 2600 start-2600
+capture 2610 start-2610
+capture 2620 start-2620
+capture 2630 start-2630
+capture 2640 start-2640
+capture 2650 start-2650
+capture 2660 start-2660
+capture 2670 start-2670
+capture 2680 start-2680
+capture 2690 start-2690
+capture 2700 start-2700
+capture 2710 start-2710
+capture 2720 start-2720
+capture 2730 start-2730
+capture 2740 start-2740
+capture 2750 start-2750
+capture 2760 start-2760
+capture 2770 start-2770
+capture 2780 start-2780
+capture 2790 start-2790
+capture 2800 start-2800
+capture 2810 start-2810
+capture 2820 start-2820
+capture 2830 start-2830
+capture 2840 start-2840
+capture 2850 start-2850
+capture 2860 start-2860
+capture 2870 start-2870
+capture 2880 start-2880
+capture 2890 start-2890
+capture 2900 start-2900
+capture 2910 start-2910
+capture 2920 start-2920
+capture 2930 start-2930
+capture 2940 start-2940
+capture 2950 start-2950
+capture 2960 start-2960
+capture 2970 start-2970
+capture 2980 start-2980
+capture 2990 start-2990
+capture 4030 race-moving
+capture 5000 late-5000
+capture 5500 late-5500
+capture 6000 late-6000
+capture 6500 late-6500
+capture 7000 late-7000
+capture 7500 late-7500
+capture 8000 late-8000
+capture 8500 late-8500
+capture 9000 late-9000
+capture 9300 results-9300
+capture 9700 results-9700
+capture 10100 results-10100
+capture 10500 results-10500
+stop 10700

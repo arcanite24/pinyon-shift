@@ -56,25 +56,40 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest().upper()
 
 
-def lap_sql(db: sqlite3.Connection, track: int, laps: int) -> str:
-    """INSERT ... SELECT statements that copy the template's rows; the script
-    names columns only, so it carries no game data."""
+def lap_sql(db: sqlite3.Connection, track: int, laps: int, source: str = TEMPLATE,
+            grid: bool = False, player_grid: int | None = None) -> str:
+    """INSERT ... SELECT statements that copy the source event's rows; the
+    script names columns only, so it carries no game data. With grid, the
+    copy keeps the source's opponents (NumberOfDrivers, grid positions and
+    its EventParticipants rows) instead of a solo race (SPEC-EVENTS)."""
     def columns(table):
         return [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
     event_id = f"(SELECT Id FROM Events WHERE HorizonEventID='{EVENT}')"
-    template_id = f"(SELECT Id FROM Events WHERE HorizonEventID='{TEMPLATE}')"
+    template_id = f"(SELECT Id FROM Events WHERE HorizonEventID='{source}')"
     def copy(table, where, changes):
         names = columns(table)
         values = [changes.get(name, name) for name in names]
         return (f"INSERT INTO {table} ({', '.join(names)})\n  SELECT {', '.join(values)}\n"
                 f"  FROM {table} WHERE {where};\n")
-    script = ["-- M3 oracle lap (tools/create-oracle-lap-seed.py): a solo copy of "
-              f"{TEMPLATE} on track {track}, {laps} lap(s).\n"]
-    script.append(copy("Events", f"HorizonEventID='{TEMPLATE}'", {
+    script = ["-- M3 oracle lap (tools/create-oracle-lap-seed.py): a "
+              f"{'copy with its grid' if grid else 'solo copy'} of "
+              f"{source} on track {track}, {laps} lap(s).\n"]
+    event_changes = {
         "Id": "(SELECT MAX(Id) + 1 FROM Events)", "HorizonEventID": f"'{EVENT}'",
-        "NumberOfDrivers": "0", "PlayerGridPosition": "0", "NemesisGridPosition": "0",
-        "CashPrize": "0", "UnlockPointsReq": "0", "Level": "0"}))
-    script.append(copy("Races", f"HorizonEventID='{TEMPLATE}'", {
+        "CashPrize": "0", "UnlockPointsReq": "0", "Level": "0"}
+    if not grid:
+        event_changes.update(NumberOfDrivers="0", PlayerGridPosition="0", NemesisGridPosition="0")
+    if player_grid is not None:
+        event_changes["PlayerGridPosition"] = str(player_grid)
+    script.append(copy("Events", f"HorizonEventID='{source}'", event_changes))
+    if grid:
+        # One INSERT per row: MAX(ID) + 1 is evaluated once per statement.
+        for (row_id,) in db.execute("SELECT ID FROM EventParticipants WHERE HorizonEventID=? "
+                                    "ORDER BY ID", (source,)):
+            script.append(copy("EventParticipants", f"ID={row_id}", {
+                "ID": "(SELECT MAX(ID) + 1 FROM EventParticipants)", "EventID": event_id,
+                "HorizonEventID": f"'{EVENT}'"}))
+    script.append(copy("Races", f"HorizonEventID='{source}'", {
         "Id": "(SELECT MAX(Id) + 1 FROM Races)", "EventId": event_id,
         "HorizonEventID": f"'{EVENT}'", "TrackId": str(track), "NumLaps": str(laps)}))
     for table in ("EventUIColors", "Event_Music", "EventRecommendedCars"):
@@ -126,9 +141,13 @@ def create(args) -> Path:
     with closing(sqlite3.connect(f"file:{game / 'media/db/gamedb.slt'}?mode=ro", uri=True)) as db:
         kind = db.execute("SELECT RibbonConfiguration, MediaName FROM Tracks WHERE id=?",
                           (args.track,)).fetchone()
-        if kind is None or kind != (0, "Colorado"):
-            raise ValueError(f"track {args.track} is not a Colorado circuit")
-        script = lap_sql(db, args.track, args.laps)
+        if kind is None or kind[1] != "Colorado" or kind[0] not in (0, 2):
+            raise ValueError(f"track {args.track} is not a Colorado circuit or festival sprint")
+        if db.execute("SELECT 1 FROM Events WHERE HorizonEventID=?",
+                      (args.source_event,)).fetchone() is None:
+            raise ValueError(f"no event {args.source_event}")
+        script = lap_sql(db, args.track, args.laps, args.source_event, args.grid,
+                         args.player_grid)
     runner.prepare_isolated_state(source, output)
     mod = output / "mods" / MOD
     (mod / "db").mkdir(parents=True)
@@ -165,13 +184,15 @@ def create(args) -> Path:
         subprocess.run([python, str(ROOT / "tools" / (name + ".py")), str(output),
                         "--game-root", str(game), *extra], check=True)
     (output / "seed.json").write_text(json.dumps(dict(
-        manifest, note=f"M3 oracle lap: solo {EVENT} on track {args.track}, {args.laps} lap(s), "
+        manifest, note=f"M3 oracle lap: {'grid' if args.grid else 'solo'} {EVENT} from "
+                       f"{args.source_event} on track {args.track}, {args.laps} lap(s), "
                        f"autopilot {'off' if args.no_autopilot else 'on'}; from {source.name}",
         source=str(source),
         modded_profiles={str(p.relative_to(source)).replace("\\", "/"): sha256(p) for p in modded}),
         indent=2) + "\n", encoding="utf-8")
     (output / "oracle-lap.json").write_text(json.dumps(dict(
-        event=EVENT, template=TEMPLATE, track_id=args.track, laps=args.laps,
+        event=EVENT, template=TEMPLATE, source_event=args.source_event, grid=args.grid,
+        player_grid=args.player_grid, track_id=args.track, laps=args.laps,
         autopilot=not args.no_autopilot, mod=MOD, source_seed=str(source)), indent=2) + "\n",
         encoding="utf-8")
     return output
@@ -183,6 +204,11 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True, help="new seed directory")
     parser.add_argument("--track", type=int, default=158, help="Colorado circuit Tracks.id")
     parser.add_argument("--laps", type=int, default=1)
+    parser.add_argument("--source-event", default=TEMPLATE,
+                        help="HorizonEventID whose rows are copied (the portal stays at FR06's trigger)")
+    parser.add_argument("--grid", action="store_true",
+                        help="keep the source event's opponents and grid (docs/specs/RACE_AI.md)")
+    parser.add_argument("--player-grid", type=int, help="override PlayerGridPosition")
     parser.add_argument("--no-autopilot", action="store_true",
                         help="leave the car to the route's inputs (the control run)")
     parser.add_argument("--game-root", type=Path, default=ROOT / ".local/game/base")
