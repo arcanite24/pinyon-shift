@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-UI-SCREENS` |
-| Status | follow-up to [FORMAT-UISCENES](../formats/UI_SCENES.md), answered 2026-11-21 from static work only. Scene per screen: drive HUD, pause, map, barn-find HUD and help bar settled (confirmed or probable); post-race and pre-race scenes are registered, but their openers are not traced (interim). Text anchoring: probable for left and centre alignment, a guess for right. Material colour: confirmed as fields; the tint (multiply) and the two-texture crop are probable |
+| Status | follow-up to [FORMAT-UISCENES](../formats/UI_SCENES.md), answered 2026-11-21 from static work only. Scene per screen: drive HUD, pause, map, barn-find HUD and help bar settled (confirmed or probable), backed by the title's resource-pack list; post-race and pre-race scenes are named, but their openers are not traced (interim). Text anchoring: probable for left and centre alignment, a guess for right. Material colour: confirmed as fields; the tint (multiply) and the two-texture crop are probable |
 | Written | 2026-11-21, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | `site/findings/ui.toml`: "UI4 bootstrap and scene registry", "UI4 screen openers by slot" (group "UI system"), "FBF native objects" (group "Scene files") |
 | Implements it | `shift-engine`, UI parity (screens drawn from `media/UI.zip` at run time) |
@@ -35,45 +35,69 @@ none: `060_WELCOME`, `DEBUG_SPINNER_LIST_POPUP`,
 `E3_LOADING_CONTROLLER`, `E3_LOADING_WHEEL` and `SCENE_REMOVED`.
 
 One mode check in the retail title is a constant **false**, and a
-second is a constant **true**. Every branch that would open one of the
-7xx scenes, or the split-screen HUD, sits behind one of these two
-checks. So the retail game never opens those scenes:
+second is a constant **true**. Every opener found for `708_PAUSE`
+(two) and `710_POST_RACE` (two) sits behind the always-false check,
+so the retail game never opens those two scenes (confirmed). The HUD
+opener that would choose `948_HUD_Split_Screen` or `711_PRE_RACE` over
+`947_HUD` also sits behind these checks. But `948_HUD_Split_Screen` has
+one more opener, not behind them and not read, and the other
+Kinect-era 7xx scenes have openers without these checks, so they are
+not called dead here.
 
-- `708_PAUSE`, `710_POST_RACE`, `711_PRE_RACE` and their 700–717
-  neighbours, which are Kinect-era scenes;
-- `948_HUD_Split_Screen`.
+**Resource packs.** `ResPack.xml` in `UI.zip` lists which scenes the
+title preloads together, by pack. Read as a cross-check, its packs
+match the screen groups below:
+
+- `HudScene`: `947_HUD`, `925_PAUSE_MENU`, `H_MAP` and
+  `H_BARN_FIND_HUD`;
+- `Global`: `EMPTY_SCENE`, `H_MESSAGE_POPUP`, `H_POPUP_MENU` and
+  `2_C_INI_LOADING`;
+- `PreEvent`: `PRE_CAREER_EVENT_TITLE`, `PRE_AND_POST_RACE` and
+  `H_GENERIC`;
+- `PostCareerEvent`: `H_POST_RACE_CREDITS_BREAKDOWN`,
+  `H_POST_RACE_CAREER_POINTS` and `H_RIVAL_OFFER_CAREER_EVENT`;
+- `PostOnlineEvent`: `H_POST_RACE_ONLINE_XP`.
+
+No 7xx scene and no `948_HUD_Split_Screen` is in any pack.
 
 ### Per screen
 
 | Screen | Scene the game loads | Not this | Evidence | Confidence |
 | --- | --- | --- | --- | --- |
-| Drive HUD (free roam and race) | `947_HUD` | `948_HUD_Split_Screen` (the always-false branch); no `H_*` HUD | The race-start routine opens it, as do two other openers | confirmed |
+| Drive HUD (free roam and race) | `947_HUD` | `948_HUD_Split_Screen` (the always-false branch); no `H_*` HUD | Three openers; the one that could choose the split-screen HUD takes the always-false branch. In the `HudScene` pack | confirmed |
 | HUD notifications (`CombinedNotification`) | part of `947_HUD`; `H_BARN_FIND_HUD` holds its own copy | not a scene | The element is a node in both scenes. The C++ class that drives it is the HUD status notification control | confirmed |
-| Barn-find HUD | `H_BARN_FIND_HUD`, a separate overlay | | Its own slot, opened by the barn-find code | probable |
-| Pause menu | `925_PAUSE_MENU` | `708_PAUSE` (always-false branch); `H_POPUP_MENU` is a different screen | The pause opener has two branches: the dead one opens `708_PAUSE`, the live one opens `925_PAUSE_MENU`. The live slot is one of two that load this scene | confirmed |
+| Barn-find HUD | `H_BARN_FIND_HUD`, a separate overlay | | Its own slot with one opener; in the `HudScene` pack | probable |
+| Pause menu | `925_PAUSE_MENU` | `708_PAUSE` (always-false branch); `H_POPUP_MENU` is a different screen | The pause opener has two branches: the dead one opens `708_PAUSE`, the live one opens `925_PAUSE_MENU`. The live slot is one of two that load this scene. In the `HudScene` pack | confirmed |
 | Popup menus (the options list on a popup) | `H_POPUP_MENU`; plain message boxes use `H_MESSAGE_POPUP` | not the pause menu | The popup helper opens these slots from many screens | probable |
-| Map | `H_MAP` | | Three openers, none behind a mode check | confirmed |
+| Map | `H_MAP` | | Three openers, none behind a mode check; in the `HudScene` pack | confirmed |
 | Help bar | `BUTTON_BAR_SCENE` | | A dedicated button-bar class owns the slot. No opener was found, so it is probably created once and kept alive | probable |
-| Post-race | `H_POST_RACE_FINISHED` (the finish banner), then `H_POST_RACE_RESULTS` | `710_POST_RACE` (always-false branch) | The finish screen is opened from two race-end routines. The results screen is opened through the popup helper | probable |
-| Post-race pages | `H_POST_RACE_CAREER_POINTS`, `H_POST_RACE_CREDITS`, `H_POST_RACE_CREDITS_BREAKDOWN`, `H_POST_RACE_ONLINE_XP`, `H_POST_RACE_WON_CAR` | `POST_RACE_FINISH`, `POST_RACE_CAREER_XP`, `RESULTS_LEADERBOARD` (leftovers) | Each has its own slot and class. No opener found (probably chained from the results screen) | interim |
+| Post-race | `H_POST_RACE_FINISHED` (probably the finish banner) and `H_POST_RACE_RESULTS` | `710_POST_RACE` (never opened) | `H_POST_RACE_FINISHED` has two openers; `H_POST_RACE_RESULTS` is opened through the popup helper. Their order and the routines that call them are not established | probable |
+| Post-race pages | `H_POST_RACE_CAREER_POINTS`, `H_POST_RACE_CREDITS`, `H_POST_RACE_CREDITS_BREAKDOWN`, `H_POST_RACE_ONLINE_XP`, `H_POST_RACE_WON_CAR` | `POST_RACE_FINISH`, `POST_RACE_CAREER_XP`, `RESULTS_LEADERBOARD` (leftovers) | Each has its own slot and class; the career pages are in the `PostCareerEvent` pack, the online page in `PostOnlineEvent`. No opener found by slot number | interim |
 | `924_POST_RACE` | slot 1, its own class | | Registered; opener not traced | interim |
-| Pre-race | `4_C_INI_PRERACE` (slot 2, its own class); `PRE_AND_POST_RACE` (four slots) | `711_PRE_RACE` (always-true branch); `PRE_CAREER_EVENT_TITLE` and `CAREER_EVENT_DESCRIPTION` are leftovers | Registered; openers not traced. The frame-measured event card and grid menu ([UI_LAYOUTS.md](UI_LAYOUTS.md)) still need matching to one of these by element names | interim |
+| Pre-race | `PRE_AND_POST_RACE` (four slots) and `PRE_CAREER_EVENT_TITLE`, preloaded together in the `PreEvent` pack; `4_C_INI_PRERACE` (slot 2) | `711_PRE_RACE`; `CAREER_EVENT_DESCRIPTION` (referenced nowhere) | `PRE_CAREER_EVENT_TITLE` has no slot, so it is probably loaded by name as part of another screen (the event title card). Openers not traced. The frame-measured event card and grid menu ([UI_LAYOUTS.md](UI_LAYOUTS.md)) still need matching by element names | interim |
 | Hubs | `H_STREET_RACE_HUB`, `H_MISSIONS_HUB` | `RACE_CENTRAL` (leftover: the image has only lower-case `race_central` stat names) | Each has one slot; no opener found by slot number | probable for "registered", interim for "live" |
 
 Each element's position and look still comes from that scene file. The
 frame-measured rectangles in [UI_LAYOUTS.md](UI_LAYOUTS.md) check the
-projection. One mismatch is open. The pause rows step 53 scene units
-apart, but on the oracle frames they step **50 px** apart, and the text
-starts about 20 px further left than a 1:1 projection would put it.
-Either the scene is drawn at about 0.94 scale or the menu stacker moves
-the rows at run time. That needs one frame check, below.
+projection. The pause rows step 53 scene units apart in the file but
+**50 px** apart on the oracle frames, and the text starts about 20 px
+further left than a 1:1 projection of the file would put it. Each row's
+tile is 50 units high, the same as the frame pitch. So the likely cause
+is the menu's stacker contract laying the rows out again at run time at
+the item height, not a projection scale (probable). The engine should
+lay out stacker children itself and keep the 1:1 projection for
+everything else (interim).
 
 ### Leftovers
 
-**63 of the 205 scenes** are named by no registry slot. They are
-also referenced nowhere else: not by any string in the title image, not
-by any other scene's document and not by the Lua or XML members of
-`UI.zip`. The engine never needs to load them:
+**62 of the 205 scenes** are named by no registry slot and are
+referenced nowhere else in the base game. No string in the title image
+names them, and neither does any other scene's document or the Lua and
+XML members of `UI.zip`, read through the archive's LZX decoder. The
+same searches do find the registered names: all 138 that have a scene
+file are in the image, and at least 20 appear in the Lua and XML
+members. The v4 and DLC packages were not searched. The base game never
+needs to load these scenes:
 
 `030_BONUS_CONTENT`, `036B_D_POPUP`, `037_D_POP_DIALOG`,
 `039_D_SPINNER_LIST`, `043_D_POP_UP`, `076_I_PLAYERCARD_MENU`,
@@ -96,14 +120,16 @@ by any other scene's document and not by the Lua or XML members of
 `Headline_Champion_Placeholder`, `MER_SLSAMG_11_BRAKES_TIRES`,
 `MER_SLSAMG_11_DRIVETRAIN`, `MER_SLSAMG_11_ENGINE`,
 `MER_SLSAMG_11_TOUR`, `MIN_MEMORY`, `POST_RACE_CAREER_XP`,
-`POST_RACE_FINISH`, `PRE_CAREER_EVENT_TITLE`, `RACE_CENTRAL`,
+`POST_RACE_FINISH`, `RACE_CENTRAL`,
 `RESULTS_LEADERBOARD`, `TEST_OPACITY`.
 
-A second group is registered but is never opened in the retail build,
-because its only openers sit behind the always-false or always-true
-mode checks: `708_PAUSE`, `710_POST_RACE`, `711_PRE_RACE` and
-`948_HUD_Split_Screen`. Other registered scenes whose opener was not
-found are not called leftovers here.
+`PRE_CAREER_EVENT_TITLE` also has no slot, but `ResPack.xml` lists it,
+so it is not counted here (see Pre-race above).
+
+A second group is registered but never opened in the retail build:
+`708_PAUSE` and `710_POST_RACE`, whose every opener sits behind the
+always-false check. Other registered scenes whose opener was not found
+are not called leftovers.
 
 ## Text boxes: fields and anchoring
 
@@ -116,10 +142,10 @@ reading in [UI_SCENES.md](../formats/UI_SCENES.md).
 | font name | resolved to a font handle when the scene loads | confirmed |
 | word 0 | **size**: the font's em size in pixels. The renderer scales the font's own units by it | probable |
 | word 1 | **horizontal alignment**: 0 left (3,608 boxes), 1 centre (897), 2 right (962) | probable |
-| word 2 | **vertical alignment**: 1 in most boxes, with 0 and 2 also present | guess (from the range; see the anchoring test) |
-| word 3 | mode word, usually 2 | open |
-| words 4 to 7 | **floats**, not integers: two small spacing values (whole numbers from −7 to 8, mostly 0), then two zeros | probable for "float", open for meaning |
-| byte after them | a flag, 1 in almost every box | open |
+| word 2 | **vertical alignment**: 1 in 5,090 boxes, 0 in 358, 2 in 25 | guess (from the range; see the anchoring test) |
+| word 3 | mode word: 2 in 4,529 boxes, 0 in 944 | open |
+| words 4 to 7 | **floats**, not integers: two small spacing values (whole numbers from −7 to 10, 0 in about 97 % of boxes), then two that are 0 in every box | probable for "float", open for meaning |
+| byte after them | a flag: 1 in 5,339 of 5,473 boxes | open |
 | f32 width (version 1008) | **box width** in pixels. Versions 1006 and 1007 have no width; the loader then uses −1, meaning unbounded | confirmed (the −1 default), probable (width) |
 | flag and 59-byte extension (1007, 1008) | effect fields, copied whole into the text renderer's format | open |
 
@@ -147,7 +173,11 @@ scale), within 1.5 units:
   x were its left end, so the right end is the likely reading.
 - **Vertical:** 3,386 text-and-quad pairs share the quad's vertical
   centre, against 50 at its top and 31 at its bottom. In the pause menu
-  each row's text is 1 unit off its tile's centre.
+  each row's text is 1 unit off its tile's centre. On the oracle frame,
+  the selected row's text (145 to 186) sits on its brush (125 to 195)
+  with its middle 5 px below the brush's middle. If the node marked the
+  text's top or its baseline, the text would sit 15 to 20 px off the
+  brush instead.
 
 **Box width and growth.** The width bounds the line; text is laid out
 inside it according to the alignment. Whether text wraps to more lines
@@ -155,14 +185,16 @@ downward, or grows both ways about the middle, is not established. No
 probe scene has text that is plainly multi-line. Interim: one line,
 clipped to the width when a width is given.
 
-**Engine rule (interim).** Let the line's advance be *a* and the em
-size be *s*.
+**Engine rule (interim).** Let the line's advance be *a*.
 
 - **x:** for horizontal alignment 0 the line starts at the node's x;
   for 1 it starts at x − *a*/2; for 2 at x − *a*.
-- **y:** the line's vertical middle is at the node's y. For the
-  baseline, use y − (ascent − descent)/2 + descent at size *s*, with y
-  pointing up, from the font's metrics block ([FONTS.md](../formats/FONTS.md)).
+- **y:** the line's vertical middle is at the node's y. Which box's
+  middle is not established: the em box, the ascent-to-descent box or
+  the capitals. Interim: the ascent-to-descent box at the box's size,
+  from the font's metrics block ([FONTS.md](../formats/FONTS.md)). With
+  y pointing up and the descent counted as a positive depth below the
+  baseline, the baseline is at y − (ascent − descent)/2.
 
 ## Materials and textures
 
@@ -183,14 +215,15 @@ combine), but this is not read from the renderer (probable).
 texture matrix, and the loader appends it to its material's texture
 list in file order. The 52-byte tail is 13 words:
 
-- **Words 0–6** are floats: a rotation in degrees (0, 90 or 360), a u
+- **Words 0–6** are floats: probably a rotation in degrees (0 in
+  14,300 of 14,808 textures; also 90, 357, 15, 269 and 270), then a u
   offset, a v offset, a u scale, a v scale and a pivot (0.5, 0.5 when
-  set). These are the matrix's inputs. The u offset equals the matrix's
-  u translation.
+  set). They look like the matrix's inputs, and the u offset equals the
+  matrix's u translation. The rotation reading is a guess.
 - **Word 7** is a flag.
-- **Word 8** is an addressing enum: 4 in 8,291 textures, 3 in 1,595
-  and 5 in 7. All 2,455 textures of two-texture materials use 4. Its
-  meaning is not traced.
+- **Word 8** is probably an addressing enum: 4 in 13,206 of the 14,808
+  textures, 3 in 1,595 and 5 in 7. Every texture of the 2,455 materials
+  with two or three textures uses 4. Its meaning is not traced.
 - **Words 9–12** are small enums (filter or usage; open).
 
 **Texture matrix.** The quad's (0, 0)–(1, 1) coordinates are multiplied
@@ -237,7 +270,7 @@ frame at 1280 × 720:
    `4_C_INI_PRERACE` and `PRE_AND_POST_RACE`.
 2. **Pause row text.** Check the text's top, middle and baseline
    against its tile, and the 53-unit against 50-pixel pitch (the
-   projection scale).
+   projection scale, or stacker reflow).
 3. **A right-aligned text box.** For example the multiplayer timer in
    `925_PAUSE_MENU`, to settle where right alignment anchors.
 4. **A pill or tape crop edge** at a known offset, to confirm the crop
