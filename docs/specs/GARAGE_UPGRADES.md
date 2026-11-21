@@ -17,7 +17,7 @@ or refuse the car by class ([SPEC-EVENT-RESTRICTIONS](EVENT_RESTRICTIONS.md)).
 
 Inputs:
 
-- the game database: `Data_Car`, `CarClasses`, `Powertrains`, the 41
+- the game database: `Data_Car`, `CarClasses`, `Powertrains`, the 43
   `List_Upgrade*` tables, `UpgradeTypes`, `UpgradeAreas`, `Upgrades`,
   `UpgradeWizardParts`, `UpgradeWizardPartsRemoval`,
   `UpgradeWizardPowerRemoval`; `CarPartsList.xml` beside it;
@@ -53,10 +53,13 @@ The Autoshow opens on a make carousel (the all-affordable entry first,
 then the makes that have a listed car, by localised name), and a make
 opens its cars ordered by `ClassID`, then `PerformanceIndex`. The
 all-affordable entry lists cars whose price is at most the player's
-credits. Gift and reward cars (`Rewards_LoyaltyCars`,
-`Rewards_ShowroomUnlocks`, `Rewards_EventPrizes`) are ordinary rows and
-are listed like any other when they pass the filter; the 16 unicorn rows
-(nine barn finds, seven gifts) are never listed.
+credits, with the price at `BaseCost` (finding "Autoshow price and the
+affordable list"). Gift and reward cars (`Rewards_LoyaltyCars`,
+`Rewards_EventPrizes`) are ordinary rows and are listed like any other
+when they pass the filter; `Rewards_ShowroomUnlocks` names no existing
+car (finding "showroom unlock rewards name no car"); the 16 unicorn rows
+(nine barn finds, seven gifts) are never listed. The festival's first
+purchase offers a two-car list (finding "Autoshow tutorial list").
 
 | Field the list shows | Source |
 | --- | --- |
@@ -73,9 +76,9 @@ leaves them out.
 
 Buying car c for colour k:
 
-1. Refuse when `Credits` < `BaseCost`(c) ("not enough CR"). Whether the
-   sign discount applies to car prices is not checked (SPEC-FREEROAM-
-   COLLECTIBLES); the engine charges `BaseCost` in full.
+1. Refuse when `Credits` < `BaseCost`(c) ("not enough CR"). Discount
+   signs do not lower car prices (finding "Autoshow price and the
+   affordable list", one car checked); the engine charges `BaseCost`.
 2. `Credits` ← `Credits` − `BaseCost`(c).
 3. Add a `Career_Garage` row: `Id` = `LastUsedGarageId` + 1 (probable,
    FORMAT-PROFILE) and update `LastUsedGarageId`; `CarId` = c; every
@@ -91,10 +94,13 @@ Buying car c for colour k:
 The purchase cutscene runs partly on wall time (finding "car purchase
 timing"); the engine may skip it.
 
-Some cars arrive with `Career_PurchasedParts` rows of price 0 (the
-starter-car recovery added 20, and one reference-save car has 9 such
-rows and no paid ones). Which parts a new car carries this way is open; the engine
-writes none.
+Some cars arrive with parts: on the pinned seed (85 signs) the 61
+`Career_PurchasedParts` rows of price 0 are the first rows of four cars,
+written before any paid row of that car (20 for the hero Corrado, 9, 21
+and 12 for three others), and the starter-car recovery also wrote 20.
+These are parts delivered with the car, not discounted purchases.
+Which cars come with parts, and which parts, is open; a car bought from
+the Autoshow list comes with none (interim).
 
 ### Selling
 
@@ -135,8 +141,8 @@ row per owned car, with 120 columns. What the engine must keep:
 
 `Career_PurchasedParts` (`GarageId`, `PartEnum`, `PartId`,
 `ManufacturerId`, `PricePaid`) keeps every part ever bought for a car,
-also after it is replaced: on the pinned seed, 102 of 122 rows are the
-fitted part and 20 are parts bought earlier and since swapped out. A part
+also after it is replaced: on the pinned seed, 103 of 122 rows are the
+fitted part and 19 are parts bought earlier and since swapped out. A part
 in this table can be refitted without paying again (the shop's install
 action); a part not in it must be bought.
 
@@ -150,10 +156,12 @@ group, `ClassID`, then `PerformanceIndex`; choosing a car sets
 unless the event's car select picks another owned, eligible car, which
 then becomes `CareerCar` (probable).
 
-The starting car: the reference save's first garage row is the 1995 VW
-Corrado (`Data_Car` 309), the same model the title supplies when
-`CareerCar` names no row. Interim: a new career starts with car 309 as
-garage `Id` 1.
+The starting car: the reference save's first garage row is the hero
+1995 VW Corrado (`Data_Car` 309) with 20 delivered parts and a livery
+file (finding "garage paint record"), the same model the title supplies
+when `CareerCar` names no row; the first Autoshow purchase follows.
+Interim: a new career starts with car 309 as garage `Id` 1, stock parts
+(the delivered set is open).
 
 ### Limits
 
@@ -164,9 +172,14 @@ paid out as their value). The count was not found. Interim: no limit.
 
 ### Areas, slots and tables
 
-`UpgradeTypes` gives each part enum (0 to 44) its menu area
-(`UpgradeAreas`). The part enum is also the position of the slot among
-`Career_Garage`'s 45 part columns, in column order, and a slot holds the
+`UpgradeTypes` (46 rows, 43 distinct part enums from 0 to 44; 3 and 26,
+the empty motor and quad-turbo families, have no row) gives each part
+enum its menu area (`UpgradeAreas`). For enums 0 to 42 the part enum is
+also the position of the slot among `Career_Garage`'s 45 part columns,
+in column order; enum 43 is the wheel style (its purchased row names
+the part the `WheelStyle` column holds), the `TireBrand` column has no
+enum and is empty on every row, and enum 44 is a conversion menu entry
+with no column (probable: the aspiration conversion). A slot holds the
 `Id` of a row in the matching table (every fitted part on two profile
 copies resolves this way):
 
@@ -190,8 +203,9 @@ copies resolves this way):
 | 40 | `WeightReduction` | `CarBodyWeight` | body | platform and handling |
 | 41 | `ChassisStiffness` | `CarBodyChassisStiffness` | body | platform and handling |
 | 42 | `MotorParts` | `MotorParts` | motor | empty |
-| 43 | `TireBrand` | (brand list) | | rims and tyres; empty on every garage row |
-| 44 | `WheelStyle` | wheel styles | | rims and tyres (FORMAT-CARS wheels) |
+| 43 | `WheelStyle` (column 44) | wheel styles | | rims and tyres (FORMAT-CARS wheels) |
+| none | `TireBrand` (column 43) | | | empty on every garage row |
+| 44 | (no column) | | | conversion; probable aspiration conversion |
 
 Keys follow [SPEC-CAR-PHYSICS](CAR_PHYSICS.md#how-a-stock-cars-rows-are-found):
 the car's `List_UpgradeEngine`, `…Drivetrain` and `…CarBody` rows give
@@ -228,7 +242,8 @@ row with `PricePaid` = p', adds p' to the car's `PartsValue`, subtracts
 p' from `Credits`, and fits the part. Refitting an owned part costs 0
 and writes nothing new. Every nonzero `PricePaid` on the pinned seed
 (60 rows) equals this rule for a whole sign count (0, 54, 70, 83 or 85
-signs at the time of purchase); 61 rows paid 0 at the full discount.
+signs at the time of purchase); the 61 rows at 0 are delivered parts
+(above).
 
 | Case | Price |
 | --- | --- |
@@ -370,8 +385,8 @@ shows the result; nothing runs per frame.
 | The floor P0 | probable 0 | 0 |
 | Sale payout and which cars cannot be sold | tunables and the screen known, rule not traced | floor(0.5 × (BaseCost + PartsValue)); not the current or last car |
 | Garage size | a full state exists, the count not found | no limit |
-| Sign discount on car prices | not checked | not applied |
-| Parts a new car carries as 0-price purchases | seen, rule open | none |
+| The cached index and stats of an imported car | FORMAT-PROFILE says recompute; that needs the lap model | trust the stored values until the lap model exists |
+| Parts a car is delivered with (0-price rows) | seen on four cars, rule open | none for an Autoshow purchase; stock parts for the starter |
 | One upgraded car 6.7 kg off the mass rule | open (a part's `MassDiff` not counted, or a stale cache) | apply the rule |
 | Stock rows with `TorqueScale` ≠ 1 (a few) and whether they apply on a stock car | open | apply every fitted row |
 | `CarPartsList.xml` caps, `CareerMinEligiblePI`, `WindInstabilityScale` | open | ignore |
@@ -400,8 +415,8 @@ the lap model is decoded.
 | Unicorn rows (never listed) | 16 |
 | Listed cars by class E, D, C, B, A, S, R3, R2, R1 (base, before offers) | 4, 17, 16, 22, 31, 24, 10, 7, 6 |
 | `CarClasses` rows | 11 |
-| `UpgradeTypes` rows, part enums | 46, 45 (0 to 44) |
-| Upgrade tables with rows | 39 of 44 (`Motor`, `MotorParts`, `RestrictorPlate`, `TurboQuad` empty) |
+| `UpgradeTypes` rows, distinct part enums | 46, 43 (0 to 44 without 3 and 26) |
+| `List_Upgrade*` tables, with rows | 43, 39 (`Motor`, `MotorParts`, `EngineRestrictorPlate`, `EngineTurboQuad` empty) |
 | Non-stock part rows, all tables | 10,904 (merged 16,585) |
 | Cars with an engine swap; swap rows | 81; 114 (merged 116; 162) |
 | Non-stock drivetrain rows | 0 |
@@ -452,8 +467,8 @@ induction tables hold stock rows only for cars with that induction.
 | Check | Result |
 | --- | --- |
 | Class of each stored index by the band rule | 38 of 38 rows (reference save) and 7 of 7 (pinned seed) match `ClassID` |
-| Stock cars: stored index = `Data_Car.PerformanceIndex` | 15 of 15 (e.g. Lancer Evo X 0.61666 shows B 437, Corvette Z06 1023 0.94186 shows R1 942, Skyline 445 stock 0.62982 shows B 461) |
-| Upgraded cars differ from the database value | 23 of 23 (e.g. the Corrado 309 from D 282 to A 598, the Miata 1110 from D 216 to A 600, the Skyline 445 from B 461 to S 700 and, on v4, R2 892) |
+| Stock cars: stored index = `Data_Car.PerformanceIndex` | 15 of 15 (e.g. Lancer Evo X 0.61666, B 437 by the shown rule; car 1023 0.94186, R1 942; Skyline 445 stock 0.62982, B 461) |
+| Upgraded cars differ from the database value | 23 of 23 (by the shown rule, e.g. the Corrado 309 from D 282 to A 598, the Miata 1110 from D 216 to A 600, the Skyline 445 from B 461 to S 700); no shown value was read in game for these |
 | Listed index 0.72 | A 578.53, shown 579 |
 | Raw 0.6505 (the B ceiling) | B 500; 0.6506 is A |
 
