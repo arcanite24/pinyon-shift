@@ -140,7 +140,8 @@ engine: evaluate its own tyre model (SPEC-CAR-PHYSICS) this way at the 40
 speeds, with the AI car's own mass.
 
 **Measured tables** (`ai.tables`, a one-off dump per driver added to the
-AI trace for Q53; runs on the `FR22` and `FR16` seeds, 2026-11-20). Values
+AI trace for Q53; runs on the `FR22`, `FR16` and `EXHIBITION_FEST_003`
+seeds, 2026-11-20 and 21). Values
 in m/s² at 0, 20, 40 and 60 m/s; braking is stored negated:
 
 | Car (event) | Trace mass | Drivetrain field | A_lat | A_brk | Top speed |
@@ -154,14 +155,37 @@ in m/s² at 0, 20, 40 and 60 m/s; braking is stored negated:
 | 1323, AWD (`FR16`) | 1,489 kg | 2 | 16.40, 16.44, 16.54, 16.69 | 18.82, 19.00, 19.53, 20.38 | 79.1 m/s |
 | 1103 or 461, RWD (`FR16`) | 1,486 kg | 1 | 15.81, 15.88, 16.10, 16.43 | 17.98, 18.22, 18.92, 20.02 | 83.7 m/s |
 | 441, RWD (`FR16`) | 1,187 kg | 1 | 16.58, 16.65, 16.89, 17.22 | 18.42, 18.67, 19.43, 20.61 | 78.1 m/s |
+| 1566, the showcase Mini, FWD (`EXHIBITION_FEST_003`, all seven AI) | 606 kg | 0 | 16.22, 16.24, 16.27, 16.32 | 18.73, 19.12, 20.29, 22.23 | 56.3 m/s |
 
 The R34's tables at 20 m/s are 15.44 and 17.60 m/s² on the stock car and
 16.01 and 18.26 on the AI's (0.98 of the mass, on an `UpgradeAI` event).
 A table that stays flat over speed has hit the yaw-balance cap.
 
+**The Mini 1566** (seven identical tables, Q53 follow-up): 16.24 m/s²
+lateral and 19.12 braking at 20 m/s, both C and B scalars as above. The
+tyre sets the lateral table, not the yaw cap. Per wheel, at the static
+loads (194 kgf front, 109 kgf rear, front weight share 0.64):
+
+- the lateral curves' `FrictionScale` blend by load is 1.135 front and
+  1.155 rear (1.18 at 10.2 kgf to 0.93 at 1,019.7 kgf; both curves peak
+  at 1.0), so the light-load end dominates on so light a car;
+- the width scale is 0.8625: the 145 mm tyre is under the 150 mm end
+  and clamps;
+- `TorqueFreeLatFrictionScale` is 1.73 (compound 7).
+
+Front 0.64 × 1.135 × 0.8625 × 1.73 = 1.083 g; rear 0.36 × 1.155 ×
+0.8625 × 1.73 = 0.621 g against a cap of 0.5625 × 1.083 = 0.609 g, so
+the cap trims the rear by 2 % and the total by 0.7 %. The sum, 1.69 g =
+16.6 m/s², less the lateral transfer and cos(α_peak), is the measured
+16.22 at rest. The table rises 1.4 % to 97.5 m/s: the Mini has almost
+no downforce. A 20.7 m/s² table is 1.27 × the title's; neither the cap
+nor the `FrictionScale` pair accounts for it. Leaving out the width
+scale alone gives 19.2. On a 50 m radius at C = 0.9 the title plans
+27.0 m/s, a 20.7 table 30.5.
+
 **The drivetrain field** is 2 on every four-wheel-drive car above
 (`DrivetypeID` 3) and 1 on every rear-drive one (`DrivetypeID` 2). So it
-is `DrivetypeID` − 1 (front drive 0, probable).
+is `DrivetypeID` − 1 (front drive 0: the Mini 1566, `DrivetypeID` 1).
 
 The aero factor is f(v) = 1 up to 15 m/s, then
 1 − 0.22 × ((v − 15) / 60.1)^3.8 up to 75.1 m/s, then 0.78. So the
