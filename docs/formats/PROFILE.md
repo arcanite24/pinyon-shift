@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `FORMAT-PROFILE` |
-| Status | draft for M6: the profile directory, the `cmss` container, the secure-file envelope and key derivation, the profile body, the class-serialised tail and the 19 `PlayerDatabase` tables confirmed by decrypting both reference trees offline (2026-11-20); the 1000 Club record a guess; the livery key, the paint inside a livery, the tail's challenge, dialogue and sponsorship payloads and the `V0`..`V6` words open with interims |
+| Status | draft for M6: the profile directory, the `cmss` container, the secure-file envelope and key derivation, the profile body, the class-serialised tail and the 19 `PlayerDatabase` tables confirmed by decrypting both reference trees offline (2026-11-20); the 1000 Club record probable (SPEC-V4-CONTENT); the livery key, the paint inside a livery, the tail's challenge, dialogue and sponsorship payloads and the `V0`..`V6` words open with interims |
 | Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [saves findings](../../site/findings/saves.toml): "Save files" (profile directory files, a v4 save is one-way, car card thumbnails), "Encryption and loading" (secure file envelope and key derivation), "Profile values" (ForzaProfile body layout, class-serialised tail blocks, collectible records, 1000 Club record, v4-only profile fields, DLC ownership is not in the profile, upgrade discount, wristband fields); [SPEC-FREEROAM-COLLECTIBLES](../specs/FREEROAM_COLLECTIBLES.md) and [SPEC-EVENT-REWARDS](../specs/EVENT_REWARDS.md) for the records they own |
 | Implements it | `shift-engine` save import (not yet), for plan item M6 |
@@ -257,7 +257,9 @@ says.
 
 ### 1000 Club
 
-`CCarChallengeState` (v4) is, as far as one save shows (a guess):
+`CCarChallengeState` (v4), checked against the 1000 Club package's
+challenge files ([SPEC-V4-CONTENT](../specs/V4_CONTENT.md#the-profile-record),
+probable):
 
 | Field | Size |
 | --- | --- |
@@ -266,10 +268,14 @@ says.
 | challenge: a 32-bit key, flag A, flag B, blob length b, blob | 10 + b |
 | trailing bytes, open | 4 |
 
-Flag A is probably "completed" and flag B "confirmed" (the byte the
-server's answer sets, [TITLE_UPDATE_V4_BACKLOG.md](../TITLE_UPDATE_V4_BACKLOG.md)
-TU-7). The import counts a challenge as done when flag A is 1, and
-preserves the record whole.
+The challenges are in the order of the car's `carchallenges_<car>.xml`
+(c equals the file's count on all 9 cars). The key is an opaque hash of
+the challenge's definition (algorithm open). The blob holds the saved
+counts of the challenge's `save_progress` nodes, 8 bytes per node. Flag A
+is completed, flag B the online confirmation (TU-7 of
+[TITLE_UPDATE_V4_BACKLOG.md](../TITLE_UPDATE_V4_BACKLOG.md)). The import
+counts a challenge as done when flag A is 1, matches challenges by index,
+and preserves the record whole.
 
 ## `PlayerDatabase` tables
 
@@ -321,7 +327,7 @@ matching header under `Headers/00000002`; a package moved under
 through garage cars from DLC databases, `ContentSeen` rows and the v4
 records. The engine shows a pack as owned when its package folder and
 header are present and enabled, and reads the packs' contents through
-[FORMAT-CARS](CARS.md) and the later DLC spec (Q54 item 6).
+[FORMAT-CARS](CARS.md) and [SPEC-V4-CONTENT](../specs/V4_CONTENT.md#dlc-packages).
 
 ## What the engine must ignore or default
 
@@ -344,7 +350,7 @@ header are present and enabled, and reads the packs' contents through
 | How the engine gets the plaintext | the 96-byte table is in the player's executable; the engine has no executable loader and may not carry a guest address | import the export of `tools/re/profile-export.py` (`ForzaProfile.body`, `PlayerDatabase.sqlite`, `export.json`), made from the player's own copy; reading the table itself later needs its location passed in as data |
 | Where the row r comes from | probable: the save version | try rows 0, 2, 1 |
 | The livery key and format | the files use the same envelope; no tried key verifies | paint from `DefaultManufacturerColorIndex`, no livery |
-| 1000 Club layout | guess (one save) | count flag A; preserve the record |
+| 1000 Club key and trailing bytes | open (layout probable, SPEC-V4-CONTENT) | count flag A, match by index; preserve the record |
 | `Player0` (`CPlayerState` v13) layout | open | spawn at the festival |
 | Challenge, dialogue, sponsorship, mission, speed camera and road records | names and counts only | preserve |
 | `Career_Garage.Flags`, `CarGroup`, `SharedID`; `V0`..`V6` | open | preserve |

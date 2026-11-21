@@ -834,6 +834,25 @@ how = """Listing of the installed packages and SHA-256 of every member (`tools/r
 confidence = """confirmed"""
 source = """docs/formats/CARS.md; tools/re/car-formats.py"""
 
+[[finding]]
+group = """Downloadable content"""
+v4 = """same"""
+name = """package mounts and merge sources"""
+what = """A package's `Media/<offer>.puboffer` is a 3-byte placeholder: the offer number is its file name. Its `Media/DLCZips` holds the content archive `<offer>_pri_<p>.zip` and often a loose folder `<offer>_pri_<p>/` (UDLC's merge database, the 1000 Club's challenge files and Rally's flows, AI lines and textures are loose), both overlaying `media`; `zipmount.xml` mounts further archives or folders at stated game paths (cameras, string tables, engine, harmonic and model tuning, burbles, LOD1 banks, Rally's `ColoradoDirt` world at `Media/Tracks/ColoradoDirt/bin`); `stringtables.xml` lists the whole string tables a `StringTables_pri_<q>` archive replaces. Every official content archive uses priority 65; string archives 1,152 to 2,850; UDLC 99 and 99,729. The merge file name does not follow the offer (1300's is `55296000_merge.slt`, 1100's `13312000_merge.slt`), so a loader must look for any `media/db/patch/*_merge.slt`."""
+how = """Listing all 22 installed packages of the reference state (2026-11-20, read-only; scratch census script)."""
+confidence = """confirmed"""
+note = """That the loose folder is read is shown by UDLC, whose only merge database is loose and whose cars appear in game."""
+source = """docs/specs/V4_CONTENT.md DLC packages"""
+
+[[finding]]
+group = """Downloadable content"""
+v4 = """same"""
+name = """car-pack database contents"""
+what = """15 of the 21 official packages carry a merge database (48 to 62 tables each); the five single-car promotions and the smaller VIP package carry none. Together the 15 hold 96 `Data_Car` rows (84 distinct ids, 12 in more than one pack, 59 new to v4), 65 `ContentOffers`, 139 `ContentOffersMapping`, 71 `EventParticipants` rows over 41 disc and Rally events (DLC cars as AI opponents), 14 `Rewards_DriverLevelv3` rows in 8 packs, and no `Events` or `Races` rows; only Rally adds `Tracks` (34) and an `Environments` row. UDLC's loose merge has 113 car rows (16 replace v4 rows, 97 new) and one offer of mask 0."""
+how = """Row counts over each package's merge database and v4's `gamedb.slt` (2026-11-20)."""
+confidence = """confirmed"""
+source = """docs/specs/V4_CONTENT.md The merge"""
+
 # --- Entitlements and licences --------------------------------------------
 
 [[finding]]
@@ -968,6 +987,46 @@ confidence = """confirmed"""
 negative = true
 source = """docs/DLC_BACKLOG.md Local inventory"""
 
+[[finding]]
+group = """Rally expansion"""
+v4 = """MultiStageSeriesEvents, MultiStageSeriesRaces, RallyScoring, RallyWristbandLevels, OptionalRallyUpgrades, RallyUpgraded"""
+name = """Rally tables in v4"""
+what = """v4's database adds nine tables the disc lacks: `CarChallenges`, `CarChallengeTitles`, `ContentRestrictions` (empty), `MultiStageSeriesEvents` (7 championships in hub order), `MultiStageSeriesRaces` (28 stages by `StageIndex`), `RallyScoring` (points for places 1 to 50, one level), `RallyWristbandLevels` (2 levels with XP thresholds), `OptionalRallyUpgrades` (23 optional rear-wing and body parts of the five Rally cars) and `RallyUpgraded` (2 labels). It also adds 36 Rally events of career type 9 (28 stages, 7 championships, `RALLY_HEATS`), each one race of one lap, all restricted by class plus the Rally-upgrade flag `0x84`, and 6 `Rewards_EventUnlock` rows chaining each championship to the next in hub order; the last championship's `UnlockPointsReq` equals the second Rally level's XP. Stage events have no `EventParticipants`; championships hold the AI rows. Career type 9 runs as race mode 10 (Mission: no traffic, laps end condition, `RallyGridOrderingMode`)."""
+how = """Reading v4's `gamedb.slt` against the disc's and v4's `careerracemodes.xml` (2026-11-20)."""
+confidence = """confirmed"""
+note = """Which result unlocks the next championship (finishing or a place) is not established; the type-to-mode offset of one is probable."""
+source = """docs/specs/V4_CONTENT.md Horizon Rally"""
+
+[[finding]]
+group = """Rally expansion"""
+v4 = """rallytracktimings.xml, rallyaidifficulty.xml, SplitPoints"""
+name = """Rally stage timing data"""
+what = """Each Rally stage track has 4 `SplitPoints` fractions of route progress (0.18 to 0.85), and `rallytracktimings.xml` holds 5 best split times for 29 tracks (the 28 stages and the heats). `rallyaidifficulty.xml` gives four (Min, Max) fractions of the best time per difficulty ("higher generates faster"), per-stage overrides for all 28 stages (7 differ from the global set) and a field of 49 AI drivers (an `AIPlayers` id and a skill 0 to 1 each, one `SkillVariance`); with the player that is 50 places, as in `RallyScoring`. Stage route files have start slots, a start gantry, route waypoints, a post-race location and `RallyCall` gates, but no checkpoints or finish cannons."""
+how = """Reading the v4 files and database and five Rally route files (2026-11-20)."""
+confidence = """confirmed"""
+note = """How the fractions turn into AI times and where a stage ends are not traced (SPEC-V4-CONTENT gives interims)."""
+source = """docs/specs/V4_CONTENT.md The AI field and times"""
+
+[[finding]]
+group = """Rally expansion"""
+v4 = """Data_Car 1626-1635"""
+name = """Rally twins"""
+what = """Ten of Rally's 16 car rows (ids 1626 to 1635, not selectable, on the mask-1 offer) are event-only twins of other models: a WRX, a Mini Cooper S, a Sprinter, a 205 T16, a Delta S4, an RS4, an RS200, an Aventador, an Ultima GTR and an FXX, with their own physics rows. The WRX twin is `RALLY_HEATS`' player car and the RS4 twin drives one AI entry; no event references the other eight."""
+how = """Rally's merge database, v4's `Events.PlayerCarId` and the merged `EventParticipants` (2026-11-20)."""
+confidence = """confirmed"""
+note = """That the other eight are the Rally Rivals loan garage is probable (the string "You can borrow cars for Rivals from this garage")."""
+source = """docs/specs/V4_CONTENT.md Rally cars and their twins"""
+
+[[finding]]
+group = """Rally expansion"""
+v4 = """same"""
+name = """Rally progress in a v4 profile"""
+what = """On the v4 reference profile (one heats run and one stage) Rally progress is in `Main` (`NumRallies` 1, `NumRallyStages` 1, `NumRallyVictories` 0, `RallyXP` 0, `RallyWristbandLevel` 0), 2 `Career_EventResults` rows (a stage won, the heats at place 25) and 30 `CareerEventUnlocks` rows: all 28 stages, the first championship in hub order and the heats. No `Career_RaceResults` rows. A stage win added no Rally XP."""
+how = """Offline export of a private copy of the `user-modded` tree (`tools/re/profile-export.py`, 2026-11-20)."""
+confidence = """confirmed"""
+note = """One save; championship results were not present."""
+source = """docs/specs/V4_CONTENT.md Progression and rewards"""
+
 # --- Title update content -------------------------------------------------
 
 [[finding]]
@@ -1006,6 +1065,24 @@ what = """The 1000 Club package ships 218 loose `carchallenges/carchallenges_<ca
 how = """Package listing; the eligible-car list showed the MX-5's challenges from the local XML once the server check was answered."""
 confidence = """confirmed"""
 source = """docs/TITLE_UPDATE_V4_BACKLOG.md TU-7"""
+
+[[finding]]
+group = """Title update content"""
+v4 = """CarChallenges, CarChallengeTitles"""
+name = """1000 Club challenge files"""
+what = """The 218 `carchallenges_<car>.xml` files hold 1,145 challenges (5 on 163 cars, 6 on 55), matching v4's `CarChallenges.Total` and `CarChallengeTitles` (`LocHash` is the 16-bit string key of each challenge's title, in file order). Each challenge is a `display` element and one root (`pass_when` 472, `group` 502 of types and/then/or 316/294/86, `a_to_b` 171) built from pass, fail and HUD nodes and 25 condition kinds (skills by type and grade, skill points and chains, smashables, speed cameras, speed, timer, jump distance, gear, air, drift, collision, named locations, event, hub, style and encounter states). `a_to_b` trips and `location` tests use the 30 named locations of v4's `carchallenges/named_transforms.xml`. 217 file ids are the merged database's 217 selectable cars; id 1686 is in no database. One file spells `max_grade` as `max_grad`."""
+how = """Parsing every file and v4's tables (2026-11-20, scratch census)."""
+confidence = """confirmed"""
+source = """docs/specs/V4_CONTENT.md Challenge grammar"""
+
+[[finding]]
+group = """Title update content"""
+name = """1000 Club medals"""
+what = """The challenge files and strings carry no credit or XP reward. Completing challenges earns medals on the car (the screen shows medals available per car; v4 has six HUD medal components); the first medal needs one completed challenge. The ten package achievements (216-225) count cars with a medal: a first medal, N different cars, and N different Fords, Ferraris, Shelbys, Lamborghinis, Nissans, BMWs, British cars and cars worth at least one million credits. The feature needs the green wristband."""
+how = """v4's `carchallenges.str`, the tutorial flow and the package's `spa.bin` texts."""
+confidence = """probable"""
+note = """One medal per completed challenge is our reading."""
+source = """docs/specs/V4_CONTENT.md Rewards"""
 
 # --- Achievements ---------------------------------------------------------
 
