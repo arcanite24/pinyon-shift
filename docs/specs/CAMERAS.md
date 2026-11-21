@@ -191,9 +191,10 @@ slope term = −(n_x · d_x + n_z · d_z) / n_y,  limited to ±2 r
 ```
 
 n is the car's up axis in the world and d the eye's horizontal offset
-from the CoM (the previous frame's eye). So on a hill the eye keeps its
-height above the road behind the car, not above the car; the ±2 r limit
-never acts on a road. The term is applied while the car's up axis has
+from the CoM, both this frame's (the eye at distance r along this frame's
+heading). So on a hill the eye keeps its height above the road behind the
+car, not above the car. The ±2 r limit is read from the update (probable)
+and never acts on a road; the lap's largest term was 0.56 m. The term is applied while the car's up axis has
 n_y > 0.7 (tilted less than about 46°) and the hold time is under 0.2 s;
 the hold time is reset to 0 while three or four wheels touch and grows by
 |dt| otherwise. Without it the target is the box top alone. When the
@@ -204,8 +205,9 @@ update, probable). Measured parked on a 2.7° slope, rear uphill: the low
 chase eye is 1.56 m above the CoM looking forward and 1.10 m looking back,
 both 1.80 m above the plane. Measured on the oracle lap (slope term
 −0.56 to +0.49 m): the target the trace implies is the box top plus 1.000
-× the slope term within 6 mm rms, and replaying the spring from the car's
-pose keeps h within 3 mm rms (16 mm at worst).
+× the slope term within 0.2 mm rms (with the previous frame's eye and up
+axis, 7 mm), and replaying the spring from the car's pose keeps h within
+0.3 mm rms (2.5 mm at worst).
 
 **Look-at.** The camera looks at a point above the CoM:
 
@@ -238,7 +240,7 @@ D_y · (1 − s) · ψ' / K_y, about 0.33 s of the car's yaw rate. g is the
 fraction of the four wheels in contact (1 all down, 0 in the air), so the
 heading stops following in a jump. Measured on the oracle lap (heading
 lag up to 13°): replaying this spring from the car's pose and the trace's
-dt keeps θ within 0.3° rms (0.6° at worst); with the sign of the yaw-rate
+dt keeps θ within 0.3° to 0.44° rms (1.4° at worst); with the sign of the yaw-rate
 term the other way, as the first draft had it, the replay is 21° rms off
 and swings up to 49° wide in the corners.
 
@@ -393,7 +395,10 @@ sign. **Spring.** A sprung layer's factor x follows the curve's output f
 as x'' = K · (f − x) − C · x', with K = `SpringK` and C = `SpringDPercent`
 × 2√K, a fraction of critical damping, stepped implicitly each frame
 (x' from x' + dt · K · (f − x) over 1 + dt · C + dt² · K, then x += dt ·
-x'). Explicit Euler is unstable for the stiffest layers at 60 Hz.
+x'). The damping reading and the step are fits (probable): they replay
+the lap's FOV sum within 0.009°, while explicit Euler is unstable for the
+stiffest layers at 60 Hz and C = `SpringDPercent` alone misses the FOV by
+0.5°.
 
 #### How the layers compose
 
@@ -494,7 +499,7 @@ own clearance rule is above.
 - At speed, FOV within 1° of the oracle at the same trace speed.
 - Chase at speed, replayed from the oracle's car pose and dt
   (`chase-<run>.csv`): heading within 1° rms, chase eye height (h) within
-  1 cm rms, distance from the CoM within 1 cm, layer sums within 3 cm and
+  5 mm rms, distance from the CoM within 1 cm, layer sums within 3 cm and
   0.3°, final view direction within 0.5° rms and FOV within 0.1°.
 
 ## Tests
@@ -588,19 +593,20 @@ Chase at speed (Q51), the oracle lap of SPEC-CAR-PHYSICS (stock R34 on
 `m3-lap-r34`, the title's AI driving circuit track 158, 38.79 s) in the
 default low chase, immersive camera layers at 0, base build, run hidden
 twice with `--pinyon_shift_camera_trace=true`; `tools/re/chase.py fit`
-over the lap (route frames 2780 to 4520, 1,655 kept samples, 34.5 s,
-0 to 91 mph, car pitch −6.1° to +7.0°, a 1.4 g stop from 83 to 53 mph,
-corners with the heading 13° behind the car, two wheels off for up to
-0.08 s):
+over the lap from the start camera's blend to the finish line (1,976
+kept samples, 38.56 s from first motion against the race clock's 38.77
+s, 0 to 91 mph, car pitch −6.0° to +7.0°, a stop from 91 to 52 mph in 2.0
+s at 0.88 g mean on a 4° to 6° descent, corners with the heading up to
+13° behind the car, two wheels off for up to 0.08 s):
 
 | Check | Result (two runs) |
 | --- | --- |
-| Heading spring replayed from the car's pose and dt, yaw-rate term −s · ψ' | 0.30° / 0.44° rms, 0.59° / 1.42° worst |
-| The same with +s · ψ' (the first draft) | 21° rms, 49° worst |
-| Height target against the box top plus the slope term | coefficient 1.000, 6 / 7 mm rms |
-| Height spring replayed | 3 / 4 mm rms, 16 / 24 mm worst |
+| Heading spring replayed from the car's pose and dt, yaw-rate term −s · ψ' | 0.31° / 0.44° rms, 0.59° / 1.41° worst |
+| The same with +s · ψ' (the first draft) | 23° / 21° rms, 52° worst |
+| Height target against the box top plus the slope term | coefficient 1.000, 0.1 / 0.2 mm rms |
+| Height spring replayed | 0.3 / 0.2 mm rms, 2.5 / 1.7 mm worst |
 | Distance r0 · sin(F) / sin(F + ΔF) | within 0.2 mm (tan, full angle: 1.12 m off; tan, half angle: 0.45 m) |
-| Layer sums replayed (speed, g, pitch layers; one run) | FOV 0.009°, eye y 7 mm, eye z 25 mm, pitch 0.17°, roll 0.14° rms |
+| Layer sums replayed (speed, g, pitch layers; one run) | FOV 0.009°, eye y 7 mm, eye z 23 mm, pitch 0.16°, roll 0.14° rms |
 | `PitchAngleDegrees` positive nose up, against nose down, on frames past ±3.5° | eye y 12 / 7 mm and pitch 0.16° / 0.10° rms (nose up / nose down frames), against 26 / 18 mm and 0.32° / 0.25° |
 | Final eye from the chase eye plus the offsets | 13 mm rms, 28 mm worst |
 | Final direction from the chase direction plus the pitch sum | 0.15° rms, 0.38° worst (re-aimed at the look-at: 0.78°) |
@@ -610,7 +616,11 @@ row per sample: t and dt (from the trace's own integration, the game's
 frame time varies), the car's CoM, axes, velocity, speed and wheels in
 contact, the view's eye, forward and up axes and FOV, the chase eye,
 look-at, heading, its rate, h, h' and the slope hold time, and the layer
-sums. Replay the car's pose through the engine's camera with the row's
-dt and compare. Stretches: braking t = 13.1 to 14.8 s (83 to 53 mph on a
-5° descent), a long corner t = 15.3 to 19.5 s, a 7° crest t = 24.7 to
-26.1 s, a climb t = 28.4 to 30.1 s.
+sums. dt is the car's displacement along its velocity over the
+interval (within 0.05 % of the height spring's own step), t its sum;
+samples a game frame repeated are dropped. Replay the car's pose through
+the engine's camera with the row's dt and compare. Stretches: the stop t
+= 13.2 to 15.1 s (91 to 52 mph, the view 9° to 14° down), a long corner t
+= 15.6 to 19.8 s, a 7° crest t = 25.0 to 26.4 s (the view 0° to 3°
+down), a climb t = 28.7 to 30.4 s. The first rows (t < 2.7 s) are the
+car waiting on the grid.

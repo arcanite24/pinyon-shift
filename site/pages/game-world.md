@@ -72,7 +72,17 @@ the low chase; why is open). The cockpit eye hangs off the
 steering wheel's position, the hood eye off one point shared by every
 car, and the bumper eye sits 1.15 m above the ground, 0.61 m behind the
 collision box front. Parked frame dumps of the R34 and the CR-X match
-these rules within 2 mm apart from that height. The native engine's specification is
+these rules within 2 mm apart from that height. At speed, traced every
+frame over an oracle lap, the chase heading trails the car on a spring
+that damps its rate against two thirds of the car's yaw rate (up to 13°
+behind in the lap's corners), the eye springs toward a constant height
+above the car's tilted ground plane behind it, so the view looks down
+more on a descent than on a climb, and the camera moves in as the speed
+layer widens the lens, by sin(F) / sin(F + ΔF) of the full angle (5.19 m
+parked, 4.48 m at 91 mph). The g layers push the eye back and tilt it up
+under throttle, pull it forward and tilt it down up to 4° under braking.
+Replayed from the car's pose these rules hold the heading within 0.5° and
+the height within 1 mm rms. The native engine's specification is
 [SPEC-CAMERAS](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/specs/CAMERAS.md).
 
 {{findings:world/Collision and cameras}}

@@ -18,8 +18,9 @@ car's body pose (centre of mass, axes, velocity, speed, wheel contacts).
 
 Samples whose state repeats the previous one exactly (two trace tasks run
 in one game frame) are dropped. The game's frame time varies, so each
-sample's dt comes from the height spring's own integration (h += dt h'),
-or from the car's displacement along its velocity when h' is near zero;
+sample's dt comes from the car's displacement along its velocity (within
+0.05 % of the height spring's own step, h += dt h', on the lap), or from
+that step when the car is nearly still;
 t is the sum of dt from the first exported sample.
 
 `export` writes one CSV row per kept sample in the chase cameras (modes 0
@@ -100,11 +101,11 @@ def samples(run: Path, first: int, last: int) -> list[dict]:
     rows[0]["dt"], rows[0]["t"] = 0.0, 0.0
     for a, b in zip(rows, rows[1:]):
         dt = None
-        if abs(b["h_rate"]) > 0.05:
-            dt = (b["h"] - a["h"]) / b["h_rate"]
         vv = dot(b["vel"], b["vel"])
-        if (dt is None or not 0.004 < dt < 0.1) and vv > 1.0:
+        if vv > 1.0:
             dt = dot(sub(b["pos"], a["pos"]), b["vel"]) / vv
+        if (dt is None or not 0.004 < dt < 0.1) and abs(b["h_rate"]) > 0.05:
+            dt = (b["h"] - a["h"]) / b["h_rate"]
         if dt is None or not 0.004 < dt < 0.1:
             dt = max(1, b["frame"] - a["frame"]) / 60   # parked: nothing moves
         b["dt"], b["t"] = dt, a["t"] + dt
@@ -178,8 +179,10 @@ def cmd_fit(args) -> None:
     pts = []
     for a, b in zip(rows, rows[1:]):
         target = a["h"] + ((b["h_rate"] - a["h_rate"]) / b["dt"] + dh * a["h_rate"]) / kh
-        dx, dz = a["raw_eye"][0] - a["pos"][0], a["raw_eye"][2] - a["pos"][2]
-        n = a["up"]
+        # This frame's eye direction and car up axis (the previous frame's
+        # fit 50 times worse).
+        dx, dz = b["raw_eye"][0] - b["pos"][0], b["raw_eye"][2] - b["pos"][2]
+        n = b["up"]
         plane = -(n[0] * dx + n[2] * dz) / n[1]
         pts.append((plane, target))
     mx = statistics.mean(p for p, _ in pts)
