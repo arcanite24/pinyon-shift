@@ -119,6 +119,24 @@ In SI, a spring rate in N/m is `DefSpringRate` × mass in kg.
 | Geometry | `StaticCamber`, `StaticToe`, `Caster` (degrees), `CamberChangeRatioCompression`, `CamberChangeRatioExpansion`, `ChassisPivotX`, `TirePivotX`, `SteerRotAxisTireOffsetX` | | names only; not needed on flat ground |
 | Anti-roll bar | `List_AntiSwayPhysics.DefSwaybarStiffness` (`SwaybarDamping` not checked) | × mass (kg) → N/m. The force is the rate × the difference of the two wheels' compression, added to the more compressed wheel's load and taken from the other's | confirmed: over the oracle lap's first corner the traced bar force over the travel difference is 143.9 front and 96.0 rear (100 N/m), against 9.2352 × 15.6 = 144.1 and 6.1568 × 15.6 = 96.05 |
 
+**The Mini 1566's ride (Q55).** Nothing lifts or stiffens the
+`EXHIBITION_FEST_003` Minis: the event has `UpgradeAI` 0, and the AI
+upgrade touches only mass, torque and friction anyway. They use the
+stock row (`List_UpgradeSpringDamper` level 0, `IsStock` 1, physics rows
+1566000 front and 1566100 rear): ride height 0.1703 m both axles (min =
+max, not adjustable), `MaxCompressHeight` 0.0852 m, spring 39.808 front
+and 22.392 rear, bump 3.1408 / 1.7667, rebound 4.7112 / 2.6501, bump
+stop 200 and damping 2.0, all per kg of the car's mass. At the traced
+606 kg that is 24.1 and 13.6 kN/m per wheel against static loads of
+1.75 and 1.23 kN; the bump stop is 121 kN/m. Because every rate scales
+with the mass, a heavier or lighter car sags the same. The upgraded
+rows are lower and stiffer (level 3: 0.1277 m, springs 94.9 and 86.2),
+and the AI does not use them. The 606 kg is the stock car (the stock
+body row's `Mass` is 624.5 kg, `CMBackFront` 0.5875, `CMHeight`
+0.4691), not an upgrade. The traces have no suspension travel, so
+whether the oracle Minis touch the bump stops at the 2,700 m dip is not
+measured.
+
 The spring force is the rate × the compression from the rest point, and
 the damper force the bump or rebound rate (by the sign of the suspension
 velocity) × that velocity, clamped. Both act along the suspension at each

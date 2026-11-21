@@ -164,19 +164,21 @@ A table that stays flat over speed has hit the yaw-balance cap.
 **The Mini 1566** (seven identical tables, Q53 follow-up): 16.24 m/s²
 lateral and 19.12 braking at 20 m/s, both C and B scalars as above. The
 tyre sets the lateral table, not the yaw cap. Per wheel, at the static
-loads (194 kgf front, 109 kgf rear, front weight share 0.64):
+loads (178 kgf front, 125 kgf rear: 606 kg, `CMBackFront` 0.5875 of
+the stock body row; corrected 2026-11-21 from `WeightDistribution`
+0.64):
 
-- the lateral curves' `FrictionScale` blend by load is 1.135 front and
-  1.155 rear (1.18 at 10.2 kgf to 0.93 at 1,019.7 kgf; both curves peak
+- the lateral curves' `FrictionScale` blend by load is 1.139 front and
+  1.151 rear (1.18 at 10.2 kgf to 0.93 at 1,019.7 kgf; both curves peak
   at 1.0), so the light-load end dominates on so light a car;
 - the width scale is 0.8625: the 145 mm tyre is under the 150 mm end
   and clamps;
 - `TorqueFreeLatFrictionScale` is 1.73 (compound 7).
 
-Front 0.64 × 1.135 × 0.8625 × 1.73 = 1.083 g; rear 0.36 × 1.155 ×
-0.8625 × 1.73 = 0.621 g against a cap of 0.5625 × 1.083 = 0.609 g, so
-the cap trims the rear by 2 % and the total by 0.7 %. The sum, 1.69 g =
-16.6 m/s², less the lateral transfer and cos(α_peak), is the measured
+Front 0.5875 × 1.139 × 0.8625 × 1.73 = 0.998 g; rear 0.4125 × 1.151 ×
+0.8625 × 1.73 = 0.709 g against a cap of 0.702 × 0.998 = 0.701 g, so
+the cap trims the rear by 1 % and the total by 0.5 %. The sum, 1.70 g =
+16.7 m/s², less the lateral transfer and cos(α_peak), is the measured
 16.22 at rest. The table rises 1.4 % to 97.5 m/s: the Mini has almost
 no downforce. A 20.7 m/s² table is 1.27 × the title's; neither the cap
 nor the `FrictionScale` pair accounts for it. Leaving out the width
@@ -682,6 +684,48 @@ torque 1.03, the Charger at 1.18 and the Firebird at 1.30. So on
 `FR01` the upgrade explains the Charger's, Raptor's and Firebird's pace,
 not the Corvette's, Focus's or FR-S's.
 
+### Contacts and resets (Q55)
+
+**Resets in the oracle races: none** (measured). A reset moves the car
+off its path, so it shows as a position jump larger than the speed ×
+the step plus 3 m, or a stop from above 8 m/s in one sample (the
+physics trace at about 18 Hz). Over the race window of `FR24`, `FR01`,
+`NR02` and `EXHIBITION_FEST_003` there is no such jump on any race car:
+0 resets on all 7, 7, 1 and 7 AI. The only jumps (one on `FR24`, one
+on `NR02`) are the cars' return to free roam after the results.
+
+**AI-to-AI contact is not ghosted** (measured): in the same traces two
+race cars' centres come within 2.5 m in 2 (`FR24`), 3 (`FR01`) and 9
+(the Mini event) AI-to-AI episodes and 2 to 4 player-to-AI ones, but
+never closer than 1.5 m, so the cars push each other apart rather than
+overlap. Every such contact ended without a reset.
+
+**Contact response (from the tunables; names only, the code that reads
+them is not decoded; probable).** `PhysicsSettings.ini` `[Collision]`
+scales the turning (torque) part of a car-to-car impulse:
+
+| Setting | Value | Reading |
+| --- | --- | --- |
+| `RaceCarTorqueScaleInRace` | 0.2 | race car against race car during a race: 20 % of the contact's yaw, pitch and roll |
+| `RaceCarTorqueScaleVsTrafficInRace` | 0.05 | race car against traffic during a race |
+| `RaceCarTorqueScale`, `TrafficTorqueScale` | 0.25 | outside a race |
+| `PlayerTorqueScale` | 0.0 | the player's car |
+| `CollisionBiasAIInRace` | 1.0 | (`CollisionBiasAI` and `…Traffic` 0.5) the share of the impulse, open |
+| `CarObjObjCollTorqueScaleYaw`, `…Pitch`, `…Roll` | 0.05 | car against a movable object |
+| `HumanCarAICarCollYawTorqueScale0` | 0.75 | player against AI, yaw |
+| `CarCarResitution` | −0.1 | misspelt in the file: the title reads `CarCarRestitution`, so the default applies (`DefaultRestitution` 0.0, probable) |
+
+So contacts between race cars keep their push but lose most of their
+spin. Interim for the engine: no ghosting; scale the angular part of an
+AI-to-AI contact impulse by 0.2 (0 for the player's own car), keep the
+linear part, restitution 0. After a reset (`[HandOfGodReset]`), a car
+does not collide for `PostResetNonCollideTime` 3 s (collisions off for
+`CollisionsOffTime` 2 s, probable).
+
+**The Mini event's AI are stock** (`EXHIBITION_FEST_003` has `UpgradeAI`
+0): t = 0, and the AI cars ride on the stock suspension rows. See
+[CAR_PHYSICS](CAR_PHYSICS.md#suspension).
+
 ## Traffic between cars (interim)
 
 `AITemperaments` (10 rows, chosen by temperament) holds the passing
@@ -712,6 +756,7 @@ interim, every step.
 | Speed planning rule | decoded: tables, scalars, corner and braking passes; the capacity queries' inside, the point flags, the second estimate and the torque-only nemesis variant's size open | the rule above, the engine's tyre model for the tables |
 | Lines 2 and 3 | not on the disc | one line |
 | Overtaking and avoidance | parameters named only | the rule above |
+| AI contact response | tunable values; the code that applies them not decoded | 0.2 × the angular contact impulse between race cars, no ghosting |
 | AI car upgrades | rule decoded (Q53 follow-up), friction and torque checked on two cars; the offset's seed field; the per-event mass and power limits | per car t from the PI gap ([AI car upgrades](#ai-car-upgrades)) |
 | Slot order | not rows, not PI | rows by `ID` |
 | 1.0 and 1.25 skill values on leaders | seen, cause open | ignore |
