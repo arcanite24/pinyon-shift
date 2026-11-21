@@ -590,9 +590,12 @@ hi points:
 - if P ≤ C + 300 (`PIAdditionForFaking`): start from P. If
   hi − 5 ≤ P + 5 use hi − 5; then if that − 5 ≤ lo + 5 use lo + 5 (5 =
   `FakedPIRange`). Add an offset r: k in 0..4 is one step of a linear
-  congruential generator on a per-participant value (which field is
-  open), so it repeats for the same car; r = +k for odd k, −k for even
-  k (0, +1, −2, +3, −4); a flag byte on the participant forces r = +5.
+  congruential generator on the car's `Ordinal` (measured: the hidden
+  `FR06` and `HEADLINE_EVENT` runs give every car's offset from its
+  `Ordinal`, 14 of 14), so it repeats for the same car; r = +k for odd k, −k for even
+  k (0, +1, −2, +3, −4); a flag byte on the participant forces r = +5
+  (set on one car per event in both runs: the Camaro ZL1 on `FR06`, the
+  599XX on `HEADLINE_EVENT`; what sets it is open).
   Clamp to lo..hi;
 - if P > C + 300: the target is C + 300;
 - (a second form, without a player car: min(C + 300, hi), less k when
@@ -759,8 +762,8 @@ interim, every step.
 | Lines 2 and 3 | not on the disc | one line |
 | Overtaking and avoidance | parameters named only | the rule above |
 | AI contact response | tunable values; the code that applies them not decoded | 0.2 × the angular contact impulse between race cars, no ghosting |
-| AI car upgrades | rule decoded (Q53 follow-up), friction and torque checked on two cars; the offset's seed field; the per-event mass and power limits | per car t from the PI gap ([AI car upgrades](#ai-car-upgrades)) |
-| Slot order | not rows, not PI | rows by `ID` |
+| AI car upgrades | rule decoded (Q53 follow-up), friction and torque checked on two cars, the offset's seed is the `Ordinal`; what sets the +5 flag; the per-event mass and power limits | per car t from the PI gap ([AI car upgrades](#ai-car-upgrades)) |
+| Slot order | faked PI, descending, on 13 of 14 cars ([SPEC-EVENTS](EVENTS.md#grid)); the flagged car on `FR06` and the tie order are open | faked PI descending, ties in row order |
 | 1.0 and 1.25 skill values on leaders | seen, cause open | ignore |
 | Reset of a stuck AI | [SPEC-EVENTS](EVENTS.md#wrong-way-resets-and-leaving-the-track) | that rule |
 
@@ -908,10 +911,10 @@ on each event). Slot 0 is pole.
 | 1 | Lotus Exige 240 454 | 1.016 | down 0.15 | 143.19, 3 |
 | 2 | Camaro ZL1 1419 | 1.053 | down 0.47 | 141.60, 1 |
 | 3 | 370Z 1103 | 1.003 | down 0.03 | 143.58, 4 |
-| 4 | Diablo SV 325 (probable) | 1.041 | down 0.37 | 145.31, 6 |
+| 4 | Ford GT 348 | 1.066 | down 0.60 | 145.31, 6 |
 | 5 | TVR Sagaris 433 | 1.058 | down 0.53 | 145.59, 7 |
 | 6 | the player | 1 | — | 144.02, 5 |
-| 7 | Ford GT 348 (probable) | 1.072 | down 0.65 | 145.97, 8 |
+| 7 | Diablo SV 325 | 1.047 | down 0.42 | 145.97, 8 |
 
 `HEADLINE_EVENT` (class R1, target 906; the player in slot 7, finish
 513.33 s, 8th):
@@ -920,14 +923,19 @@ on each event). Slot 0 is pole.
 | --- | --- | --- | --- | --- |
 | 0 | Ferrari 599XX 1171 | 0.988 | up 0.12 | 496.82, 1 |
 | 1 | Ferrari FXX 1006 | 1.004 | down 0.03 | 503.24, 2 |
-| 2 | Pagani Zonda R 1175 (probable) | 1.046 | down 0.41 | 506.65, 7 |
+| 2 | Pagani Zonda R 1175 | 1.046 | down 0.41 | 506.65, 7 |
 | 3 | Radical SR8 LM 1247 | 1.037 | down 0.33 | 506.35, 5 |
-| 4 | Maserati MC12 Corsa 1539 (probable) | 1.062 | down 0.56 | 503.33, 3 |
+| 4 | Maserati MC12 Corsa 1539 | 1.062 | down 0.56 | 503.33, 3 |
 | 5 | Ferrari F40 Competizione 1023 | 1.043 | down 0.39 | 506.45, 6 |
 | 6 | Ferrari F50 GT 1020 | 1.064 | down 0.58 | 505.30, 4 |
 
-So the detuned cars are not the tail: on `FR06` the most detuned but
-one, the Camaro (t −0.47), won, and the 370Z and Exige finished ahead
+The pairs that share a weight are split by the order the cars' tables
+are built in, which follows the participant list on both events
+(measured 2026-11-21 with the faked-PI log; this moved the Ford GT to
+slot 4 on `FR06`, against the earlier probable split).
+
+So the detuned cars are not the tail: on `FR06` the third most
+detuned, the Camaro (t −0.47), won, and the 370Z and Exige finished ahead
 of the player.
 
 **Where the `FR06` field ran.** The player started 7th of 8 and

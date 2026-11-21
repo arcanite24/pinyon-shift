@@ -7535,6 +7535,25 @@ void PinyonShiftAiTraceDrive(PPCRegister& r3) {
 // columns (sub_826098B8) or the profile's dynamic Main/AISkill
 // (sub_8261FB48); and the post-race dynamic difficulty update
 // (sub_8261C3B8). Entry hooks, for the same trace.
+// Grid order (Q53): sub_8260AF78 fakes each race participant's PI from the
+// player's (sub_825F7098 / sub_825F6FE0, seeded by the entry's +8 word) and
+// stores it at entry +20; the grid is then ordered by it (PIWithPlayerLast).
+// Logs the whole 60-byte entry so the seed, the car and the order can be read.
+void PinyonShiftAiTraceFakedPi(PPCRegister& r29, PPCRegister& r30, PPCRegister& f1) {
+  if (!REXCVAR_GET(pinyon_shift_ai_trace)) return;
+  const uint32_t entry = r30.u32;
+  if (!PinyonShiftGuestRangeReadable(entry, 60)) return;
+  std::string words;
+  for (uint32_t i = 0; i < 60; i += 4) words += fmt::format("{:08X},", LoadGuestU32(entry + i));
+  pinyon_shift::diagnostics::RecordEvent(
+      "ai.faked_pi", {{"entry", fmt::format("{:08X}", entry)},
+                      {"index", fmt::format("{}", r29.u32 / 60)},
+                      {"seed", fmt::format("{}", LoadGuestU32(entry + 8))},
+                      {"faked_pi", fmt::format("{:.5f}", f1.f64)},
+                      {"old_pi", fmt::format("{:.5f}", LoadGuestF32(entry + 20))},
+                      {"words", words}});
+}
+
 void PinyonShiftAiTraceEventSkills(PPCRegister&) {
   if (REXCVAR_GET(pinyon_shift_ai_trace)) {
     pinyon_shift::diagnostics::RecordEvent("ai.assign", {{"path", "event"}});
