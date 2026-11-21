@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-CAR-PHYSICS` |
-| Status | draft: parameters resolve for all 240 cars; longitudinal and lateral tyre, suspension units and anti-roll bars, inertia, the step, straight-line ABS, the braking friction scale and the gearbox and launch timing confirmed on one car; the launch-controller rule probable; low-speed steering, drag, front brake torque and the torque chain measured fits; the oracle lap for the M3 gate measured (38.78 s, two runs within 0.04 %); collision and surface friction in other specs |
+| Status | draft: parameters resolve for all 240 cars; longitudinal and lateral tyre, suspension units and anti-roll bars, inertia, the step, straight-line ABS, the braking friction scale and the gearbox and launch timing confirmed on one car; the launch-controller rule probable; low-speed steering, drag, front brake torque and the torque chain measured fits; the oracle lap for the M3 gate measured (38.78 s, two runs within 0.04 %); the tyre force's direction (across the wheel's heading) and the lap's cornering drag confirmed, the surface drag term probable (Q40, 2026-11-21); collision and surface friction in other specs |
 | Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [objects findings](../../site/findings/objects.toml), group "Car dynamics"; [content findings](../../site/findings/content.toml), group "Game database" |
 | Implements it | `shift-engine`, physics module (not yet) |
@@ -525,6 +525,59 @@ rows named by the compound (`AffectCurve…ID`) and the `PhysicsSettings.ini`
 `WearAffectFrictionScale`, `CamberAffectFrictionScale` switches. On the
 R34's drive they stay within 1 % of 1 (the lateral scale read 0.982 to
 0.9925). For M3 an implementation may leave them out.
+
+### Force direction, surface drag and cornering drag
+
+**Direction (confirmed).** The tyre works in the wheel's own frame: two
+axes in the contact plane, the road wheel's heading (steer and Ackermann
+included) and the axis across it. The contact velocity is split on these
+two axes to give v_x and v_y for the slips, and the force applied to the
+body is F_x along the heading plus F_y along the cross axis, on the same
+two axes. The lateral force is therefore perpendicular to the wheel's
+heading, not to the contact-patch velocity, and it has a component
+against the motion:
+
+```text
+drag share of one wheel   = |F_y| · sin α      (against the contact velocity)
+cornering drag of the car ≈ Σ |F_y,i| · sin α_i / m  ≈  a_lat · (w_f · sin α_f + w_r · sin α_r)
+```
+
+w_f and w_r are the axles' shares of the lateral force (b / L and a / L
+in a steady turn). Evidence: the data flow of the wheel step (the same two
+axes decompose the velocity and build the force vector), and the oracle
+lap, where the measured cornering drag is 0.7 to 1.0 of this prediction
+(see "Check: speed in a full-throttle corner"). A force across the
+contact velocity instead would leave no cornering drag beyond the
+longitudinal slip losses, which the lap rules out.
+
+**Combined slip** is the friction circle in normalised slip of "Slips"
+and "Force". In the curves' near-linear part (s below about 0.5) μ(s) is
+about proportional to s, so F_x ≈ μ'·s_x·N whatever s_y is: at the
+oracle's cornering slips the lateral slip takes almost nothing from the
+drive force. No further induced-drag term was found.
+
+**Surface drag (probable).** After the tyre, each wheel's two force
+components each get a further term against the matching contact-velocity
+component, before the force vector is built. Its coefficients are the
+surface's `Friction/VelDepFriction` columns (the code reads the sixteen
+fields in the file's order): a longitudinal coefficient ramped from
+`LongCoeff0` to `LongCoeff` and a lateral one from `LateralCoeff0` to
+`LateralCoeff` as the speed goes from `VelPeak0` to `VelPeak`, clamped,
+times a per-wheel scale (load-like, not decoded). Which speed each ramp
+reads, and the scale, are open.
+
+| Surface | `VelPeak0`..`VelPeak` | longitudinal | lateral |
+| --- | --- | --- | --- |
+| Asphalt | 0 to 8 m/s | 0 to 0.01 | 0 to 0.03 |
+| Dirt | 0 to 35 m/s | 0 | 0 to 0.35 |
+
+If the scale is the load, on asphalt the longitudinal part is a rolling
+resistance of 0.01 × the load, which a straight already has (about 150 N
+on the R34; the drag fit's c₀ is about 240 N). It does not grow with lateral load, because the
+four loads always sum to the weight. The lateral part acts across the
+heading like F_y, so only its sin α share (under 0.002 g on asphalt)
+slows the car. The trace's F_y is rebuilt within 2 % without this term,
+so the traced force probably excludes it.
 
 ### What was checked
 
@@ -1162,6 +1215,58 @@ contact patch (0.47 m below the centre of mass). At the contact patch an
 engine moves 1.7 times too much load onto the outer wheels, which
 saturates the outer front first.
 
+**Check: speed in a full-throttle corner** (Q40, 2026-11-21). From
+`lap.jsonl`, samples at gas ≥ 0.97 for ±0.1 s, no brake, the clutch
+engaged, one gear, all four wheels down on asphalt, binned by gear, speed
+and the window's mean |a_lat|. The acceleration is the one along the
+path (velocity · acceleration / speed), with gravity along the path
+removed. Do not use `a_long` for this: it is along the body's forward
+axis, which in a corner points about 1.5 to 2° inside the velocity, so it
+reads a_lat × β higher (2.37 against 1.97 m/s² in the first row). The
+slip angles are kinematic, from the body point's velocity, the yaw rate
+and the axle arms (1.133 m front, 1.532 m rear: the 57.5 % front weight on
+the 2.665 m wheelbase) with the road wheels at 41.85° × the previous
+sample's steer. In the first corner (14.7 to 16.0 s) that gives 2.95°
+front and 2.30° rear, against the traced 2.85 to 2.95° and 2.24 to
+2.30°.
+
+| Gear, speed | \|a_lat\| | Along the path | Straight, same bin | Cornering cost | a_lat · Σ w sin α | α front | α rear | Samples |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 3rd, 130 to 140 km/h | 12 to 14 | 1.97 | 2.42 | 0.46 | 0.68 | 3.4° | 2.6° | 31 |
+| 3rd, 130 to 140 km/h | 14 to 16 | 1.79 | 2.42 | 0.63 | 0.80 | 3.6° | 2.2° | 29 |
+| 3rd, 140 to 150 km/h | 10 to 12 | 1.78 | 2.27 | 0.49 | 0.54 | 3.5° | 2.5° | 21 |
+| 3rd, 140 to 150 km/h | 12 to 14 | 1.83 | 2.27 | 0.44 | 0.62 | 3.2° | 2.5° | 22 |
+| 2nd, 80 to 90 km/h | 10 to 12 | 3.42 | 3.92 | 0.50 | 0.53 | 3.2° | 2.5° | 45 |
+| 2nd, 100 to 110 km/h | 10 to 12 | 2.84 | 3.25 | 0.41 | 0.45 | 2.5° | 2.2° | 28 |
+| 2nd, 100 to 110 km/h | 12 to 14 | 2.85 | 3.25 | 0.40 | 0.58 | 2.8° | 2.4° | 14 |
+
+All accelerations in m/s². The corner and straight samples of a bin run
+at the same rpm within 2 %, so the engine's torque is the same. So at full
+throttle the oracle loses only 0.4 to 0.6 m/s² to a 12 to 15 m/s² corner,
+0.7 to 1.0 of the drag that F_y across the wheel's heading predicts (the
+kinematic angles carry the Ackermann and sample noise, so the prediction
+is high rather than low). The corner samples come from four stretches of
+one run (15.1 to 15.6, 21.4 to 23.2, 26.4 to 27.4 and 33.0 to 34.6 s).
+Samples within 0.1 s of the throttle reaching 1 are not used.
+
+**The 600 to 650 m stretch** is not all asphalt for the oracle: its left
+wheels are on dirt from about 622 to 647 m (the AI's grip factor reads
+1.21 front and 1.23 rear there), and the road climbs.
+
+| Distance | t | Speed | d(speed)/dt | Along the path, gravity removed | Grade | \|a_lat\| | α front | α rear |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 600 to 622 m, asphalt | 21.70 to 22.27 s | 131.7 → 135.3 km/h | 1.78 | 1.94 | −0.17 | 13.7 | 3.1° | 2.2° |
+| 622 to 647 m, left wheels on dirt | 22.28 to 22.93 s | 135.4 → 138.0 km/h | 1.10 | 1.93 | −0.94 | 13.0 | 2.2° | 1.3° |
+| 647 to 662 m, asphalt | 22.95 to 23.32 s | 138.0 → 138.5 km/h | 0.37 | 1.43 | −1.07 | 14.2 | 5.1° | 3.6° |
+
+The oracle's front tyres there run at about 3° of slip, a normalised
+angle s_y of about 0.3 (the first corner's 0.31 to 0.34 at 2.9°). At
+s_y 0.5 to 0.8 a front tyre runs about 4.5 to 7°, which costs about 0.3 to
+0.8 m/s² more at 13 m/s² by the rule above. That is under half of a 2.5
+to 3 m/s² gap between a car that loses speed and the oracle on the same
+stretch, so cornering drag alone does not explain such a gap; the rest is
+open.
+
 ### Files and format
 
 The engine reads `.local/re/physics/oracle-lap/` on multivac (copy it
@@ -1238,7 +1343,7 @@ tyre's peak F/load of about 1.8 under "Scenario B".
 | AI-input mode | the flag, the AI's brake, ABS and steering paths measured on one lap; the flag's writer and the switch in the code not decoded | the code that reads the flag in the brake and steering models; a second AI-driven car |
 | Gearbox thresholds | up-shift at about 0.945 × `RedlineRPM` (third about 40 rpm later), braking down-shift at about 6,400 rpm in the lower gear; whether a lift or the brake withdraws a request, and the full-throttle down-shift, open | the gearbox state machine's engaged-state compares |
 | Engine inertia and the common 0.71 factor | free-rev J = 0.145 = 0.71 × (engine + flywheel); closed-throttle torque 0.71 × `ZeroThrottleTorqueScale`; clutch 0.72 × `ClutchMaxTorque`, all on one car | the same three fits on a car with other engine, flywheel and clutch rows |
-| Drag and rolling resistance | noisy fit, unit of the drag column open | a coasting route in neutral |
+| Drag and rolling resistance | noisy fit, unit of the drag column open; the tyre's lateral force acts across the wheel's heading, so cornering drag is a_lat × the slip angles (confirmed: data flow, and 0.4 to 0.6 m/s² measured at 12 to 15 m/s² on the lap); the surface's `VelDepFriction` drag term probable, which speed its ramps read and its per-wheel scale open | a coasting route in neutral; the term's scale from the wheel step's data flow |
 | Boost and `GameTorqueScale` | net 1.00 on one car | the same fit on a naturally aspirated car and a supercharged one |
 | Differentials | limited-slip columns named only | a cornering trace under power |
 | Steering at speed (pad), assisted steering, stability control | one pad run at 19 to 22 m/s: the lock narrows about as 1 / v² and the wheels move at 20 to 38°/s, rule open; the AI's path has neither | the steering model's code; the steer-speed route at several speeds and stick levels |
