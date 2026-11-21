@@ -150,8 +150,8 @@ name = """FBF native objects"""
 what = """A UI4 scene is a `.bgf` file with companion `.fbf` (native objects and geometry) and `.bsg` (packed nodes and pool) files. The `.fbf` member holds the scene's native objects. The reader `sub_82E6E1D8` expects big-endian version 1008 and an object count, then records of type, ID, length-prefixed name and payload: type 1 frames carry three strings and appearance data, types 2-6 have fixed sizes, and type 7 is a material with owner, texture name and matrix. A geometry count (96 bytes each), extra bytes and a GPU data block follow. The retail pause FBF is 139,862 bytes: 501 objects, 106 geometry records, 3,816 extra bytes and 71,232 GPU bytes. BGF items of kinds 1 and 4-7 reference these object IDs, which resolve across all three files and are independent of the BGF string indexes (kind-5 ID 28 names a material, not a BGF string)."""
 how = """Reader functions identified in the generated code and checked with hooks; `tools/fh1-ui-fbf.py` and strict parsers consume the retail pause members to their last byte; cross-file ID checks."""
 confidence = """confirmed"""
-note = """Confirmed for the pause scene; other scenes not checked."""
-source = """docs/UI_API_PLAN.md; tools/fh1-ui-fbf.py; docs/DLC_BACKLOG.md 2026-10-06: native pause companion contract"""
+note = """Confirmed for the pause scene, and on 2026-11-21 for 204 of the 205 scenes (FORMAT-UISCENES): versions 1006 (6), 1007 (81) and 1008 (117) differ only in the text record (1008 adds an f32 box width; 1007 and 1008 add the flag byte and its 59-byte extension); one test scene has an object kind 11."""
+source = """docs/UI_API_PLAN.md; tools/fh1-ui-fbf.py; docs/DLC_BACKLOG.md 2026-10-06: native pause companion contract; docs/formats/UI_SCENES.md; tools/re/uiscenes.py"""
 
 [[finding]]
 group = """Scene files"""
@@ -160,8 +160,19 @@ name = """BSG scene graph"""
 what = """The `.bsg` member is a big-endian scene graph read by `82F27210` through `82F279C8`. A 48-byte header (`FGBkranA` tag, then node count, pool count and node bytes at +32) precedes 96-byte nodes, each with a parent node index (parents precede children), a native object ID and its local Y position as a float at +16. A pool of 5-byte records (object ID and a kind byte) follows. The retail pause BSG has 241 nodes and 260 pool records, 24,488 bytes, and its nodes and pool together hold exactly the FBF's 501 object IDs."""
 how = """Parsing the retail pause BSG with `fh1-ui-fbf.py --bsg` and checking it against the reader hooks; the pause rows' Y positions form a regular step."""
 confidence = """probable"""
-note = """Layout confirmed for the pause scene; fields beyond parent, ID and Y are not traced. docs/UI_API_PLAN.md calls the header 32 bytes; the parser's 48 (tag block plus the 16 count bytes) is what adds up to the file length."""
+note = """Layout confirmed for the pause scene and parsed for all 205 scenes (2026-11-21); from the data, position x/y/z at +12, rotation in radians at +24, scale at +36, bounds at +60/+72 and opacity at +84 (probable, FORMAT-UISCENES); fields beyond parent, ID and Y are not traced. docs/UI_API_PLAN.md calls the header 32 bytes; the parser's 48 (tag block plus the 16 count bytes) is what adds up to the file length."""
 source = """tools/fh1-ui-fbf.py parse_bsg; docs/UI_API_PLAN.md"""
+
+[[finding]]
+group = """Scene files"""
+base = """media/UI.zip Scenes/ui4, media/ui/textures/Horizon.zip, media/ui/Textures.zip"""
+v4 = """same"""
+name = """UI scene census and static layout"""
+what = '''All 230 BGF and 205 BSG parse, and 204 of 205 FBF; in 204 scenes the BSG ids equal the FBF ids. FBF object kinds: 0 group, 1 text box (font name, pixel size, alignment word, box width in 1008), 2 camera (translation 0, 0, 600 in 259 of 267), 3 layer, 4 model (geometry index), 5 material, 6 light, 7 texture (owner material, path, 4x4 texture matrix). BGF item kinds: 1 and 7 nodes (7 = wrapper), 2 camera, 3 light, 4 text, 5 material, 6 texture, 8 contract or behaviour; 70,905 node references resolve and 525 do not. No scene holds a string-table id (`_&N` or `IDS_`): text content is bound at run time. 15,020 of 16,633 models are unit quads (bounds +-50). Texture paths `GAME:\MEDIA\UI\TEXTURES\HORIZON\...` resolve in `Horizon.zip` (10,800), other `UI4\...` paths in `Textures.zip` (2,301); 1,707 resolve nowhere. Only five small Lua behaviours ship. Coordinates: pixels of the 1280x720 canvas, origin centre, y up (probable: pause rows step -53 in y downward).'''
+how = """Static census `tools/re/uiscenes.py stats` over every scene with the existing strict parsers; the barn-find, HUD and pause scenes read by hand."""
+confidence = """probable"""
+note = """No frame comparison yet; projection, BGF property meanings and the 96-byte geometry records are open."""
+source = """docs/formats/UI_SCENES.md; tools/re/uiscenes.py"""
 
 # --------------------------------------------------------------- Pause menu
 
