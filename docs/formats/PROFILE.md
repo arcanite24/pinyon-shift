@@ -160,6 +160,39 @@ byte), u32, i32 and float (4), u64 (8), and struct (a count and nested
 fields). All values are big-endian. `tools/fh1-profile.py` reads it and
 round-trips both reference bodies byte for byte.
 
+Exact sizes (confirmed: both reference bodies round-trip byte for byte):
+
+| Part | Size | Value |
+| --- | --- | --- |
+| Top-level field count | u32 | fields that follow at depth 0 |
+| Name length | u32 | 1 to 256 |
+| Name | that many bytes | ASCII, no terminator |
+| Header word 1 | u32 | always 0x20 |
+| Header word 2 | u32 | always 0 |
+| Type | u8 | see below |
+| Struct count | u32, right after the type | its nested fields follow at once |
+
+| Type byte | Kind | Value size |
+| --- | --- | --- |
+| 0x00 | bool | 1 |
+| 0x01 | u8 | 1 |
+| 0x03 | u32 | 4 |
+| 0x04 | u64 | 8 |
+| 0x07 | i32 | 4 |
+| 0x09 | float | 4 |
+| 0x0F | struct | u32 count, then that many fields |
+
+Any other type byte is an error (reject the body). Nesting never goes
+deeper than a few levels on the reference saves. The field tree ends after
+the top-level count's last field; the record blocks start right there.
+
+The record blocks after it repeat until the 0xBB padding or the end:
+a block is u32 version and u32 record count, then per record a u32 name
+length and name, a u32 class-name length and class name, a u32 version, a
+u32 payload size and the payload. A record whose payload holds child
+records (`Colorado`) starts with a u32 child count (no version word), then
+the children in the same record layout.
+
 Top level, in order: the option structs `BristolOptions`, `Main`,
 `HeadTracking`, `ControllerOptions`, `WheelAdvancedOptions`, `Options`,
 `WheelOptions`, `BristolAdvancedOptions`, `ControllerAdvancedOptions`,
