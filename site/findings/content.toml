@@ -1186,12 +1186,12 @@ source = """docs/specs/GARAGE_UPGRADES.md What a part changes"""
 
 [[finding]]
 group = """Upgrades, colours and liveries"""
-base = """List_UpgradeEngine* TorqueScale"""
+base = """sub_82BEC0C0, sub_82BEEF98; List_UpgradeEngine* TorqueScale; List_UpgradeCarBodyChassisStiffness.CMHeightDiff"""
 v4 = """same"""
 name = """engine part torque scales"""
-what = """The `TorqueScale` columns of the engine part tables are multipliers on the torque curve: a car with only multiplier parts stored a peak torque exactly the product (1.0065) times its database value, one that also had a camshaft within 0.6 % (1.306 against 1.313). Cars with boost changes move further, so boost rows change the curve as well."""
-how = """Stored `SimPeakTorque` of garage cars against `Data_Car.SimPeakTorque` and the product of fitted rows."""
-confidence = """probable"""
+what = """The `TorqueScale` columns of the engine part tables (valves, displacement, pistons, fuel, ignition, exhaust, intake, manifold, oil cooling) combine additively: `sub_82BEC0C0` merges two records' `TorqueScale` as (a - 1) + (b - 1) + 1 (the constant 1.0 at `0x82000D28`), and the engine builder `sub_82BEEF98` calls it twice. The sum scales the fitted camshaft's torque curve. On car 1566 the increments give 1.893 (product 2.333), times the curve ratio 1.049 gives 1.987 against the game's peak torque ratio of about 1.99; a car with one multiplier part moved by exactly its scale (1.0065). Boost rows change the curve further. `CMHeightDiff` (chassis stiffness) is never named in the executable and is 1.0 on all 623 rows: unused."""
+how = """Generated code of the combine (two column reads, subtract 1, add, add 1); callers; `Data_Car.SimPeakTorque` and `List_TorqueCurve` for car 1566; stored garage torque; string search and a column census for `CMHeightDiff`."""
+confidence = """confirmed"""
 source = """docs/specs/GARAGE_UPGRADES.md What a part changes"""
 
 [[finding]]

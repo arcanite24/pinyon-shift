@@ -263,12 +263,12 @@ delta columns combine:
 | Column | Rule | Evidence |
 | --- | --- | --- |
 | Mass | mass = the fitted `CarBodyWeight` row's `Mass` + Σ `MassDiff` over every other fitted row (kg); `CurbWeight` = mass / 100 | equals the stored `CurbWeight` to 4 decimals on 4 of 5 upgraded cars and both stock cars of the pinned seed; one car is 6.7 kg lighter than the sum (open) |
-| Torque | engine torque = the camshaft row's curve × Π `TorqueScale` of the fitted engine parts (`Valves`, `Displacement`, `PistonsCompression`, `FuelSystem`, `Ignition`, `Exhaust`, `Intake`, `Manifold`, `OilCooling`); boost rows and the intercooler's `MaxScaleScale` scale the boost multipliers | probable: the stored peak torque moved by exactly the product on one car with only multiplier parts (1.0065), within 0.6 % on one with a camshaft (1.306 against 1.313) |
+| Torque | the engine parts' scales add as increments: S = 1 + Σ (`TorqueScale` − 1) over the fitted rows of `Valves`, `Displacement`, `PistonsCompression`, `FuelSystem`, `Ignition`, `Exhaust`, `Intake`, `Manifold` and `OilCooling` (stock rows included; most are 1); engine torque = S × the fitted camshaft row's curve (its `List_TorqueCurve.TorqueScale` × samples). Boost rows and the intercooler's `MaxScaleScale` scale the boost multipliers | confirmed: the game's combine of two records' `TorqueScale` is (a − 1) + (b − 1) + 1, not a product. Check on car 1566 (no boost): increments give S = 1.893 (the product would be 2.333), times the camshaft curve ratio 112.50 / 107.20 = 1.049 gives 1.987, against the game's peak torque ratio 2.1297 / 1.07 ≈ 1.99 (within the rounding of the base value); the product would give 2.45. The garage cars agree within 0.6 % |
 | Redline, curve | the fitted camshaft row's `RedlineRPM`, `TorqueCurveFullThrottleID` | the chain of SPEC-CAR-PHYSICS |
 | Inertia | flywheel, transmission and driveline `MomentInertia` | same |
 | Gearing, clutch, differential | the fitted drivetrain rows | same; the Rally transmission also cuts `GearShiftTime` (finding "Rally upgrade parts and compound 9") |
 | Weight share | `WeightDistDiff` added to the front share | probable from the names |
-| Centre of mass | `CMHeightDiff` (chassis stiffness) added to `CMHeight` | probable |
+| Centre of mass | `CMHeightDiff` is not used: the executable never names the column, and it is 1.0 on all 623 chassis-stiffness rows (stock and upgraded, merged database). Leave `CMHeight` unchanged (multiplying by it is the same) | confirmed |
 | Grip | the fitted compound's friction curves; chassis stiffness's four `…FrictionScale` columns | SPEC-CAR-PHYSICS tyre section |
 | Tyre and rim size | `FrontTireWidth`/`RearTireWidth` (mm), `FrontWheelDiameter`/`RearWheelDiameter` (in) replace the `Data_Car` sizes | probable |
 | Drag | Π `DragScale` over fitted rows, on `GameDragScale` | probable (SPEC-CAR-PHYSICS drag row) |
@@ -388,7 +388,7 @@ shows the result; nothing runs per frame.
 | The cached index and stats of an imported car | FORMAT-PROFILE says recompute; that needs the lap model | trust the stored values until the lap model exists |
 | Parts a car is delivered with (0-price rows) | seen on four cars, rule open | none for an Autoshow purchase; stock parts for the starter |
 | One upgraded car 6.7 kg off the mass rule | open (a part's `MassDiff` not counted, or a stale cache) | apply the rule |
-| Stock rows with `TorqueScale` ≠ 1 (a few) and whether they apply on a stock car | open | apply every fitted row |
+| Stock rows with `TorqueScale` ≠ 1 (a few) and whether the database's stock values already include them | open | apply every fitted row's increment |
 | `CarPartsList.xml` caps, `CareerMinEligiblePI`, `WindInstabilityScale` | open | ignore |
 | Auto Upgrade search order | tables known | the interim above |
 | Which car becomes `CareerCar` after a purchase or a car-select pick | probable: the new or picked car | set it |
