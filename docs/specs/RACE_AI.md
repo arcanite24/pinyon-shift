@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-RACE-AI` |
-| Status | first playable draft for M5: the AI line format, line source and line adherence confirmed; difficulty, skill rolls, rubber-banding and catch-up confirmed from the records and checked on one oracle circuit race; target speeds, braking and overtaking are measured fits or interim; AI car upgrades and the slot order open |
+| Status | first playable draft for M5: the AI line format, line source and line adherence confirmed; difficulty, skill rolls, rubber-banding and catch-up confirmed from the records and checked on one oracle circuit race; the speed planner (per-car capacity tables, scalars, corner and braking passes) decoded from the records (Q53, 2026-11-20), the capacity queries' inside probable and not checked against a planned-speed trace; overtaking interim; AI car upgrades and the slot order open |
 | Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [content findings](../../site/findings/content.toml), "routes and AI lines"; [systems findings](../../site/findings/systems.toml), group "AI opponents" (event AI assignment, AI config, missing id, rubber-band state, catch-up, skill re-roll, per-track override, code-only boosts, rubber-banding measured, rubber-banding in an oracle race, AI line following, dynamic difficulty) |
 | Implements it | `shift-engine` race AI module (not yet) |
@@ -82,32 +82,162 @@ the racing line, with the steer written as a fraction of
 The M3 replay of the oracle lap with this rule came within 5.5 % of the
 lap time; its loss was the line follower putting wheels on dirt.
 
-**Speed (measured fit, guess-level rule).** The line has no speed, so the
-controller plans one:
+**Speed planning (decoded, Q53).** The line carries no speed. Each AI
+driver plans one from three per-car capacity tables, its two skill
+scalars and the line's geometry, in a corner pass and a braking pass over
+the points ahead. The structure, the constants and the formulas below are
+confirmed from the records (systems findings, "AI line following and
+pace"); the inside of the capacity queries is probable; no trace of the
+planned speed exists (`ai.trace` does not log it).
 
-- **Corner speed:** v = √(a_c / κ), κ the racing line's curvature
-  (from points 4 either side). On route 143, at the samples where an AI was
-  in a curve (κ > 0.012 per m) and neither braking nor at full gas, v²κ had
-  a median of 10.2 to 12.0 m/s² per car (the eight cars), and on route 158
-  the player's car under the title's AI 13 to 15 m/s². Interim:
-  a_c = cornering × 1.7 × g, with cornering the skill's rolled value
-  (below; 0.63 to 0.70 for skill 50) and 1.7 the R34's peak lateral
-  force over load
-  ([CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean)); for skill 50
-  that is 10.5 to 11.7 m/s².
-- **Braking:** plan the speed backwards from each corner at a deceleration
-  of braking × 2.0 × g (the rolled braking value 0.69 to 0.76 gives
-  13.5 to 14.9 m/s²; the AI cars' 90th-percentile deceleration under
-  brake was 13.3 to 15.7 m/s²).
-- **Throttle:** full gas below the planned speed, lift or brake above it;
-  the AI's gas jumps between 1 and near 0 within a step
-  ([CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean)).
-- **Grip on dirt:** the AI-only grip factor of CAR_PHYSICS applies to AI
-  cars on dirt.
+*Per-car capacity tables* (built once when the driver is created). Three
+tables of 40 entries over speed, entry n at v = 2.5 n m/s (0 to
+97.5 m/s); a lookup takes entry ⌊0.4 v⌋, clamped to 0 to 39, with no
+interpolation:
 
-Which code turns the skill scalars into these targets is not decoded:
-these constants are fits to make the first race run at the oracle's pace,
-and the M5 gate tests the result, not the rule.
+| Table | What the car reports at speed v | Used by |
+| --- | --- | --- |
+| A_lat(v) | the largest steady lateral acceleration (m/s²) | corner pass |
+| A_brk(v) | the largest braking deceleration (m/s²) | braking pass |
+| A_acc(v) | the largest forward acceleration (m/s²) | not in these passes |
+
+The car computes them from its own physics. They are not stored in the
+database or the line:
+
+- the axle loads: weight from `List_UpgradeCarBodyWeight.Mass` × g
+  (9.80665), split by `CMBackFront`;
+- the downforce at each axle, the aero coefficients
+  (`Data_Car.BodyAeroForwardDownforceFront`, `…Rear` and the fitted aero
+  parts of [CAR_PHYSICS](CAR_PHYSICS.md#aerodynamics)) × v², then scaled by
+  the planner's aero factor f(v) (below). Only downforce is scaled; lift
+  is taken whole;
+- each axle's peak tyre force at that load, from the compound's friction
+  curves (`List_TireFrictionMultiCurve` and `List_TireFrictionCurve`) at
+  half the axle load per wheel, times the axle's grip scale
+  ([CAR_PHYSICS](CAR_PHYSICS.md#curves-and-where-they-live));
+- load transfer. For A_brk, a fixed point of six passes moves load to
+  the front by the deceleration × `CMHeight` / wheelbase and re-reads both
+  axles' peak force, each axle's force bounded by its load. A_lat solves
+  a similar balance with more terms (its detail is not decoded).
+
+The result is the summed peak force over the mass. Interim for the
+engine: evaluate its own tyre model (SPEC-CAR-PHYSICS) this way at the 40
+speeds. Use the peak of the lateral curve for A_lat and of the
+longitudinal curve for A_brk, with `TorqueFreeLatFrictionScale` on the
+lateral one, and the same transfer rule.
+
+The aero factor is f(v) = 1 up to 15 m/s, then
+1 − 0.22 × ((v − 15) / 60.1)^3.8 up to 75.1 m/s, then 0.78. So the
+planner counts on 78 % of the downforce at top speed.
+
+*The two scalars* the planner multiplies the tables by:
+
+- cornering C = the skill's cornering value as rubber-banding and
+  catch-up leave it ([difficulty](#difficulty-and-rubber-banding)), × 1.0;
+- braking B = the skill's braking value × k_B, with k_B = 0.96 when the
+  car's drivetrain is rear-drive (`Data_Car.DrivetypeID` 2) and 0.94
+  otherwise. The value the planner compares is the car's own drivetrain
+  field; that it equals `DrivetypeID` is probable.
+- **Boosts clamp them.** While a code-only boost is on
+  ([below](#difficulty-and-rubber-banding), the nemesis rival and the
+  race-start boost), each scalar becomes min(m × s, max(s, cap)). Here s
+  is the scalar, m the boost's skill multiplier (1.5 for the nemesis), and
+  the cap 1.25 for cornering and 1.0 for braking. So a nemesis rival with
+  rolled cornering 0.90 and braking 0.84 plans with 1.25 and 1.0. A
+  scalar already above its cap is kept. `ai.trace` reads the skill object
+  before this step, so it never shows the boosted values. Which race
+  state switches the nemesis boost on is open (the finding "code-only
+  boosts").
+
+*Corner pass* (per line point i, every 2 m):
+
+1. Take the racing line's points i − 7, i and i + 7 (14 m chords), or
+   i − 4, i, i + 4 at points the line object flags (the flag's meaning is
+   open; interim, no point flagged). Their circle gives the horizontal
+   curvature κ (1/m) and the vertical curvature κ_v (1/m, positive in a
+   dip). From points i − 1 and i + 1 take the grade s_g (rise over run
+   along the line).
+2. Take θ, the road's bank across the line at point i, from the surface
+   normal: positive when the road leans into the turn. The grade also
+   enters this angle through m_s (step 6); how exactly is open. The engine
+   can take θ from the collision mesh under the point (interim: 0 where it
+   has no normal).
+3. With μ = C × A_lat(v) / g, the corner speed solves:
+
+   v² = g (sin θ + μ cos θ) / ( |κ| (cos θ − μ sin θ) − 0.75 κ_v (sin θ + μ cos θ) )
+
+   where 0.75 is `SpeedComputerSlopeCurvatureModifier` of the race's
+   `AIRacing.xml` set (`default` 0.75, `freeroam` 1.0). A negative
+   result, or κ = κ_v = 0, means no limit (1,000 m/s). Because A_lat
+   depends on v, repeat with the new v, up to 10 times, until ⌊0.4 v⌋ stops
+   changing. With θ = 0 and κ_v = 0 this is v² = C × A_lat(v) / |κ|, the
+   form of the old fit.
+4. At a flagged point multiply by 0.95. Cap at the car's top speed (a
+   value the car reports; interim the car's top speed from the engine's
+   own physics).
+5. On an open line, the last 10 points get 0 when the line asks for a
+   stop at its end (a line flag; interim off).
+6. Also keep, per point, the along-line gravity term
+   a_g = −9.81 × m_s × s_g, with m_s = `SpeedComputerSlopeModifier` (1.0
+   in every set).
+
+*Braking pass* (each update, from the car's point j₀ forward). The pass
+takes the 210 points ahead (420 m; fewer near an open line's end;
+probable) and walks them backwards from the farthest:
+
+1. v_lim(j) = min(v_carry, the mean of the corner speeds at j − 1, j and
+   j + 1), at least 0.001 m/s. The first point walked starts from
+   v_carry = 1,000.
+2. The braking the corner leaves: a(j) = B × A_brk(v_lim) ×
+   √(1 − min(v_lim² / v_c(j)², 1)) + a_g(j), with v_c(j) the point's
+   corner speed. So a car at its corner speed has no braking left, the
+   friction circle, and a downhill grade takes from the braking.
+3. Carry to the point before (2 m back):
+   v_carry = v_lim + 2 a / v_lim from 10 m/s up, and
+   v_carry = √(v_lim² + 4 a) below 10 m/s.
+
+The target speed at the car is v_lim at j₀. The planner also takes the
+minimum with a second estimate built from the same scalars and tables,
+which is not decoded (interim: none).
+
+*Rubber-band mistakes* act through C and B. Over-braking (B = 7.5) or
+over-cornering (C = 5.5) multiplies A_brk or A_lat in these formulas, so
+the car plans braking and corner speeds it cannot reach.
+
+**Throttle and brake** (interim, unchanged): full gas below the target,
+lift or brake above it. The AI's gas jumps between 1 and near 0 within a
+step ([CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean)).
+**Grip on dirt:** the AI-only grip factor of CAR_PHYSICS applies to AI
+cars on dirt.
+
+**What the old fit becomes.** "Cornering × 1.7 g" stood for C × A_lat(v),
+and "braking × 2.0 g" for k_B × A_brk(v) on the R34 (2.0 / 0.94 = 2.13 g
+of tyre capacity). The passes above replace both. Two parts of the
+title's rule change the pace on every route, not only for other cars, and
+an engine without them is off by route:
+
+- the 14 m chords (the fit used 8 m);
+- the three-point mean, the friction circle, the bank and the vertical
+  curvature.
+
+**What the oracle shows per car.** The corners are measured per car with
+`tools/re/race.py corners RUN`: the car's own path, v²κ in curves, at part
+throttle. Within one route the AI cars differ by little, whatever their
+mass or drivetrain. Between routes the same car differs more. On `FR16`
+the R34 corners at 9.7 m/s². The three 1,500 kg cars (two rear-drive,
+one four-wheel-drive) corner at 9.4 to 10.3 and the three rear-drive cars
+of 1,200 to 1,300 kg at 8.9 to 10.0. On `FR22` the same R34 corners at
+10.7 and 10.8. So in the oracle, the FR16 cars'
+pace deficit is not their corner speed. An engine that plans 1.7 g × C
+(10.5 to 11.7 m/s²) there already corners faster than the oracle. It
+loses time elsewhere: on its braking, its acceleration or its line. On
+`NR02` the nemesis Challenger (1,882 kg) corners at 11.1 m/s², with
+rolled cornering about 0.90. If the nemesis boost was on (which state
+turns it on is open), it planned with 1.25, which implies A_lat ≈
+8.9 m/s² (0.91 g). Without the boost the same corners would imply
+12.3 m/s². An engine that plans this car at 1.7 g × 0.9 asks more than
+either value, so its 23 % deficit is not the planner's corner speed
+either.
 
 ## Routes with no AI line
 
@@ -335,7 +465,7 @@ interim, every step.
 
 | Item | State | Interim |
 | --- | --- | --- |
-| Speed planning rule | measured fit | corner and braking rule above |
+| Speed planning rule | decoded: tables, scalars, corner and braking passes; the capacity queries' inside, the point flags, the second estimate and the nemesis switch open | the rule above, the engine's tyre model for the tables |
 | Lines 2 and 3 | not on the disc | one line |
 | Overtaking and avoidance | parameters named only | the rule above |
 | AI car upgrades | masses 0.96 to 1.02 of stock | stock cars |
@@ -360,6 +490,18 @@ Synthetic:
   1, 1, 0.933, 0.6, 0.6.
 - Skill and rubber-band assignment for `FR22` at Med: skills 50 (five
   drivers), 45 and 51; rubber-band rows 6, 5 and 6.
+- Speed planner. Aero factor f(v) at 10, 15, 45.05, 60, 75.1 and 90 m/s:
+  1, 1, 0.9842, 0.9267, 0.78, 0.78. Table index at 0, 2.4, 2.5 and
+  120 m/s: 0, 0, 1, 39.
+- Corner speed with μ = 1 (C × A_lat = 9.81 m/s²) and κ = 0.02 per m:
+  22.15 m/s flat; 24.18 m/s with θ = 5°; 24.57 m/s flat with
+  κ_v = 0.005 per m (a dip).
+- Braking carry with a = −15 m/s²: 30 → 31.0 m/s; 8 → 11.136 m/s. The
+  friction circle: B × A_brk = 14 m/s², v_lim 20 and v_c 25 m/s give
+  8.4 m/s².
+- Boost clamp: cornering 0.90 × 1.5 → 1.25; braking 0.84 × 1.5 → 1.0;
+  cornering 1.30 × 1.5 → 1.30 (already above the cap); no boost leaves
+  both unchanged. k_B: 0.96 for `DrivetypeID` 2, 0.94 for 1 and 3.
 
 Disc (`tools/re/race.py line` on each file): 46 files decode; route 158:
 577 points, closed, centre 1,164.4 m, racing line 1,147.1 m, half width
@@ -456,3 +598,38 @@ were in a rubber-band mode on 85 % of their AI-trace samples (the R34
 finished last, 6.7 s behind the last AI over 22.6 km); with the player
 in front catch-up was on for 18 % (`FR33`), 26 % (the Mini event) and 6 %
 (`FR24`) of the samples.
+
+### Corner speeds per car (Q53)
+
+No trace logs the planned speed. The check for the planner is each car's
+cornering in the oracle runs, measured with `tools/re/race.py corners
+RUN`. It takes the median of v²κ over part-throttle samples in curves,
+with κ from the car's own path (the circle through the samples 6 before
+and 6 after, κ > 0.012 per m, v > 8 m/s). Cars are matched by mass
+(trace mass ≈ 0.96 to 0.98 of `CurbWeight` on `UpgradeAI` events):
+
+| Run | Car (`Data_Car.Id`, drivetrain, trace mass) | v²κ median, m/s² (samples) |
+| --- | --- | --- |
+| `FR22` | 445 R34, AWD, 1,531 kg (two cars) | 10.8 (743), 10.7 (729) |
+| `FR22` | 1554, AWD, 2,294 kg | 11.2 (855) |
+| `FR22` | 1525, AWD, 2,476 kg | 11.5 (1,107) |
+| `FR22` | 419, AWD, 1,679 kg | 10.2 (748) |
+| `FR22` | 375 and 633, AWD, 1,237 and 1,235 kg | 10.7 (575), 10.9 (782) |
+| `FR22` | the player's R34 under the title's AI | 13.4 (746) |
+| `FR16` | 445 R34, AWD, 1,531 kg | 9.7 (110) |
+| `FR16` | 1103, 461 (RWD) and 1323 (AWD), 1,486 to 1,489 kg | 9.8, 10.3, 9.4 (92 to 104) |
+| `FR16` | 441, 424, 427 (RWD), 1,187 to 1,253 kg | 10.0 (85), 8.9 (59), 9.9 (105) |
+| `FR16` | the player's R34 under the title's AI | 12.1 (59) |
+| `NR02` | 1557, RWD, 1,882 kg (nemesis rival) | 11.1 (28) |
+| `NR02` | the player's R34 under the title's AI | 14.4 (13) |
+
+(On `FR16` the three 1,486 to 1,489 kg cars cannot be told apart by
+mass.)
+
+The gate for the planner: the engine's AI cars, measured the same way on
+the replayed races, within 10 % of the row for their car. The spread
+between cars on one route is under 15 %, and between routes for the same
+car (the R34: 9.7 against 10.8) about 10 %. So a constant
+corner acceleration per skill can pass on one route and fail on another.
+The 14 m chords, the bank, the vertical curvature and the three-point
+mean set this per route.

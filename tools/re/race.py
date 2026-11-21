@@ -458,9 +458,53 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_corners(args) -> int:
+    """Each race car's cornering in a run (docs/specs/RACE_AI.md, "Tests"):
+    curvature of the car's own path from the circle through the samples
+    6 before and 6 after (each chord at least 5 m), v^2 x curvature where
+    the curvature is above 0.012 per m and the speed above 8 m/s; the
+    medians over all such samples and over those at part throttle (gas 0.1
+    to 0.95, brake under 0.05)."""
+    cars = collections.defaultdict(list)
+    for e in log_events(args.run):
+        if e.get("event") != "fh1.physics_trace" or not e.get("poses"):
+            continue
+        poses = {f.split(":")[0]: f.split(":") for f in e["poses"].split("|")}
+        for item in e["cars"].split("|"):
+            c = item.split(":")
+            pose = poses.get(c[0])
+            if pose and c[2] in ("0", "1"):
+                cars[c[1]].append((float(e["t_ms"]), float(pose[1]), float(pose[3]), float(c[3]),
+                                   float(c[6]), float(c[7]), int(c[2]), float(pose[4])))
+    out = []
+    for car, s in cars.items():
+        if len(s) < args.min_samples:
+            continue
+        s.sort()
+        every, part = [], []
+        for a, b, c in zip(s, s[6:], s[12:]):
+            ab, bc, ca = math.dist(a[1:3], b[1:3]), math.dist(b[1:3], c[1:3]), math.dist(a[1:3], c[1:3])
+            if ab < 5 or bc < 5 or ca < 1:
+                continue
+            k = 2 * abs((b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1])) / (ab * bc * ca)
+            if k > 0.012 and b[3] > 8:
+                every.append(b[3] ** 2 * k)
+                if b[5] < 0.05 and 0.1 < b[4] < 0.95:
+                    part.append(b[3] ** 2 * k)
+        med = lambda v: round(sorted(v)[len(v) // 2], 1) if v else None
+        out.append(dict(car=car, driver=s[0][6], mass_100kg=s[len(s) // 2][7], samples=len(every),
+                        median_v2k=med(every), part_throttle_samples=len(part), part_throttle_median_v2k=med(part)))
+    print(json.dumps(sorted(out, key=lambda r: (r["driver"], r["mass_100kg"])), indent=1))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("corners", help="each race car's v^2 x path curvature in corners")
+    p.add_argument("run", type=Path)
+    p.add_argument("--min-samples", type=int, default=2000)
+    p.set_defaults(func=cmd_corners)
     p = sub.add_parser("census")
     p.add_argument("--game-root", type=Path, required=True)
     p.add_argument("--lines", type=Path)
