@@ -224,9 +224,23 @@ route 186, 21 on route 61).
 | --- | --- |
 | Slots | `start_location_00` to `_07` of the route file, in grid order: 00 is pole. On route 143 slots alternate sides, 6.3 to 6.7 m apart along the facing, 3.9 m across; on 154, 6.5 m and 4.0 m. Every car settled exactly on its slot's x and z (within 1 cm), facing the slot's facing |
 | The player | `PlayerGridPosition` p from 1 to 8 puts the player on slot p − 1 (measured: p = 6 gave slot 05 on route 143, p = 7 slot 06 on routes 154, 134 and 155). On the disc p is 0 on 98 races, 6 on 4, 7 on 11, 8 on 6. **p = 0 puts the player on the last slot** (slot = number of cars − 1): measured on six oracle races (`FR33`, `FR24`, `EXHIBITION_FEST_003`, `HEADLINE_EVENT` and `STREET_PLNS_002` gave slot 07 of 8, `NR02` slot 01 of 2), as `CareerRaceModes.xml`'s grid ordering `PIWithPlayerLast` names it |
-| Opponents | the other slots, one car per `EventParticipants` row. Which AI gets which slot is **open**: on `FR22` it was neither the rows' order nor their cars' PI order. Interim: the rows in ascending `ID` fill the free slots from pole back |
+| Opponents | the other slots, one car per `EventParticipants` row. **Rule (probable, 2026-11-21):** `CareerRaceModes.xml` sets `GridOrderingType` `PIWithPlayerLast` on every career race mode but one (`Random`); the game's order types are None, PI, LobbyPoints, HeatsPoints, SeriesPoints, LastFinishingPosition, Random, PIWithPlayerLast and AIDriverRank, with `GridOrderingAscending`, `GridOrderingGroupByBucket` and `GridOrderingInterleaveTeams` options. The PI it sorts is, probably, each AI's faked PI after the upgrade ([SPEC-RACE-AI](RACE_AI.md#ai-car-upgrades)): the shared target plus a per-participant offset of 0, +1, −2, +3 or −4. So the field's PIs differ only by the offset, and the order follows that offset and the tie order. The offset's seed (a value in the participant's runtime entry) is not identified: none of `ID`, `Ordinal`, `AIPlayerID`, `ColorSequence` or the row index gives offsets that are monotone over the measured grids. The sort direction and the tie order are open, and the code that sorts was not found (the order-type names are reached only through data). **Fixed per event** (measured): two `FR22` oracle runs gave the same grid and the same AI masses. It is not the stock PI, `ID`, `Ordinal`, `AIPlayerID`, `ColorSequence`, `Priority` or `BucketId` order. Interim: the measured grids below; elsewhere the rows in ascending `ID` fill the free slots from pole back |
 | Count | `NumberOfDrivers` opponents (7 on 105 races, 1 on 7, 0 on 7), so 8 cars, 2 or 1. `StartGridPositions` (68 sets of 16) is not used by these races: its set 37 (every race's `DefaultStartGridPositionsId`) is 8 m apart and does not match the measured slots |
 | Settling | cars are dropped on their slots while the race loads and stand still, engines idling at 800 rpm in first gear, until the start |
+
+**Measured grids** (slot 0 = pole; car by trace mass over `CurbWeight`
+and the upgrade rule; the player started with the stock R34):
+
+| Event | Slots 0 to 7 |
+| --- | --- |
+| `FR01` | Raptor 1460, Jeep 1554, FR-S 1548, Firebird 1276, Charger 513, Corvette 312, the player, Focus ST 1399 |
+| `FR06` | California 1062, Exige 454, Camaro ZL1 1419, 370Z 1103, Diablo SV 325 or Ford GT 348, TVR 433, the player, the other of 325 and 348 |
+| `FR22` | Sport Quattro 633 or Evo VI 375, Jeep 1554, Range Rover 1525, R34 445, R34 445, the player, RS4 419, the other of 633 and 375 |
+| `HEADLINE_EVENT` | 599XX 1171, FXX 1006, Zonda R 1175 or MC12 1539, SR8 LM 1247, the other of 1175 and 1539, F40 Competizione 1023, F50 GT 1020, the player |
+
+Where two cars share a weight, [SPEC-RACE-AI](RACE_AI.md#oracle-grids-and-the-tail-on-fr06-q53-follow-up)
+gives the probable split. The other oracle races' grids are not resolved
+by mass (several cars of near-equal weight).
 
 ## Race flow
 
