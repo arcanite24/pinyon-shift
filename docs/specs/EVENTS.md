@@ -61,9 +61,9 @@ shape. Over the 119 races:
 
 Ribbon 0 is a closed loop (every ribbon-0 AI line is marked closed; the
 start slots stand 12 to 58 m behind the start line). Ribbon 2 is open: its
-AI line runs past both ends. The 5 circuit races and 3 multi-lap sprints
-on ribbon-2 routes are **open**: the first race uses ribbon 0 for circuits
-and ribbon 2 with one lap for sprints. Street and nemesis races (ribbon 6)
+AI line runs past both ends. A race on a ribbon-2 route is one run to the
+sprint finish whatever its `NumLaps` ([laps on an open route](#laps-on-an-open-route-ribbon-2)):
+the 5 circuits and 4 three-lap sprints there are sprints in practice. Street and nemesis races (ribbon 6)
 have no AI line and run on checkpoints ([below](#checkpoint-races-street-and-nemesis)).
 
 ## Route files
@@ -130,6 +130,38 @@ alone; the AI line differs between them, which points at a distance along
 the line (open). The race clock's link to the trace is good to ±0.05 s
 (2 to 3 m) on these runs. Interim: the last pair's plane moved 3.5 m
 forward; the oracle exports carry each race's fitted plane.
+
+### Laps on an open route (ribbon 2)
+
+Seven races put more than one lap on a ribbon-2 route, whose AI line is
+open: the circuits `FR17` and `FR25` (4 laps) and `FR24` (3; the ribbon-2
+circuits `FR29` and `FR69` have 1), and the sprints `FR01`, `FR15`, `FR21`
+and `FR66` (3 laps each). Measured on `FR24` (circuit, route 111,
+`NumLaps` 3) and `FR01` (sprint, route 155, `NumLaps` 3):
+
+- **The lap count is not used.** Each race is one run from the grid to the
+  [sprint finish](#sprint-finish), like a one-lap sprint: every car
+  crossed the start line once, the race ended for the player at 108.77 s
+  (`FR24`) and 101.82 s (`FR01`) at that finish, and the finish screen
+  read "FINISHED 1ST PLACE" on `FR24`. No car turned round, and the
+  opponents stopped after their finish (on a ribbon-0 circuit they keep
+  lapping).
+- **The HUD** shows PROGRESS as a percentage of the run (43 % at 50.1 s on
+  `FR24`, 44 % at 47.5 s on `FR01`) and no lap counter; a ribbon-0 circuit
+  shows `n/N LAPS`.
+- The race's progress value (the AI trace) is linear in the distance along
+  the AI line from the start line, reaching 1 at the finish: on `FR24`
+  progress = (s − 4 m) / 3,522 m, on `FR06` (a one-lap sprint) (s −
+  184 m) / 5,356 m, residuals 0.3 to 0.4 % (s from the start line).
+
+Rule for the engine (probable for all seven, confirmed on two): the lap
+count follows the route's shape. On a ribbon-0 route a race has
+`NumLaps` laps over the start line; on a ribbon-2 route it is one run to
+the sprint finish whatever `NumLaps` says, and the HUD shows progress
+instead of laps. Which field the game reads to make that choice was not
+decoded; `Tracks.RibbonConfiguration` separates the two cases on the
+whole disc. The one ribbon-0 sprint with laps (`FR37`, 3 laps) was not
+run; interim, it laps like a circuit.
 
 ### Checkpoint races (street and nemesis)
 
@@ -238,8 +270,9 @@ title's AI; 0.52 s on route 158 in M3).
   forwards. The grid stands behind the line, so the first crossing (2.9 to
   8.3 s after the start on route 143) begins lap 1, and the car finishes
   on its (`NumLaps` + 1)th crossing. The HUD shows `0/4 LAPS` on the grid.
-  A sprint (one lap) finishes at the sprint finish above; its start-line
-  crossing is not counted.
+  A sprint, and any race on a ribbon-2 route whatever its `NumLaps`,
+  finishes at the sprint finish above; its start-line crossing is not
+  counted, and the HUD shows progress in percent instead of laps.
 - **Place:** a car ahead in laps is ahead; within a lap, the one further
   along the route. Interim progress measure: the index of the nearest AI
   line point, with the line's length for each lap. The game keeps a
@@ -311,7 +344,8 @@ finish crossings are interpolated within a step.
 | Item | State | Interim |
 | --- | --- | --- |
 | AI slot assignment | not the rows' order or PI | rows by `ID` from pole |
-| Ribbon-2 circuits and multi-lap sprints | 8 races | out of the first race |
+| Laps on a ribbon-2 route | one run, measured on 2 of 7 races; the deciding field not decoded | one run when `RibbonConfiguration` is 2 |
+| Laps on the ribbon-0 sprint `FR37` | not run | laps like a circuit |
 | Missed checkpoint | never happened on the two runs | not counted past it; off-route reset |
 | Route the AI takes between checkpoints | on nav roads (measured) | shortest road-graph path |
 | Place rule within a lap | not decoded | nearest AI-line point |

@@ -435,7 +435,7 @@ name = """race data chain and race types"""
 what = """Each of the 119 events has one race (`NumberOfRaces` 1). `Races.TrackId` names a `Tracks` row whose `RouteId` (not its `id`) is the route file's and AI line's number; all 85 raced routes have a file. `EventParticipants` has one row per opponent; its column named `Ordinal` holds the car's `Data_Car.Id`. Race types by `CareerTypeId`: 1 festival point-to-point (27 races, ribbon 2, AI line), 2 festival circuit (42, ribbon 0 with a closed line, 5 on ribbon 2), 4 street point-to-point (30, ribbon 6, checkpoints, no line), 7 showcase single make (3), 8 showcase airborne (7, no opponents), 11 nemesis point-to-point (7, one opponent), 12 headline (1). 105 races have 7 opponents."""
 how = """Database survey (tools/re/race.py census); the eight car archives opened when the FR22 oracle race loaded are its seven participant rows' cars and the player's (file-open log, 2026-11-20)."""
 confidence = """confirmed"""
-note = """What ribbon-2 circuits and multi-lap sprints (8 races) do at the finish is not measured."""
+note = """A race on a ribbon-2 route runs once to the sprint finish whatever its `NumLaps` (record "laps on an open route")."""
 source = """docs/specs/EVENTS.md#data-chain"""
 
 [[finding]]
@@ -503,6 +503,17 @@ how = """Census of the route files (45 routes, 692 checkpoints); oracle races ST
 confidence = """probable"""
 note = """No car missed a checkpoint, so the missed-checkpoint rule is open; what the narrower widths do was not run."""
 source = """docs/specs/EVENTS.md#checkpoint-races-street-and-nemesis"""
+
+[[finding]]
+group = """Events and career"""
+base = """Races.NumLaps on Tracks.RibbonConfiguration 2"""
+v4 = """not tested"""
+name = """laps on an open route"""
+what = """Seven races give more than one lap on a ribbon-2 route (open AI line): the circuits FR17, FR24 and FR25 and the sprints FR01, FR15, FR21 and FR66. The game ignores the lap count there: FR24 (circuit, 3 laps) and FR01 (sprint, 3 laps) each ran once from the grid to the sprint finish (race over at 108.77 s and 101.82 s), every car crossed the start line once, nobody turned round, the opponents stopped after finishing, and the HUD showed PROGRESS in percent instead of laps ("FINISHED 1ST PLACE" on FR24). The race's progress value is linear in the distance along the AI line from the start line."""
+how = """Oracle races FR24 (route 111) and FR01 (route 155) with body positions every 2 frames, the race record and HUD captures (2026-11-20)."""
+confidence = """probable"""
+note = """Two of the seven races run. Which field the game reads to choose laps or one run is not decoded; `Tracks.RibbonConfiguration` separates the cases on the disc. The ribbon-0 sprint FR37 (3 laps) was not run."""
+source = """docs/specs/EVENTS.md#laps-on-an-open-route-ribbon-2"""
 
 [[finding]]
 group = """Events and career"""
