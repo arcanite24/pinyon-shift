@@ -589,11 +589,24 @@ hi points:
 
 - if P ≤ C + 300 (`PIAdditionForFaking`): start from P. If
   hi − 5 ≤ P + 5 use hi − 5; then if that − 5 ≤ lo + 5 use lo + 5 (5 =
-  `FakedPIRange`). Add an offset r: k in 0..4 is one step of a linear
-  congruential generator on the car's `Ordinal` (measured: the hidden
-  `FR06` and `HEADLINE_EVENT` runs give every car's offset from its
-  `Ordinal`, 14 of 14), so it repeats for the same car; r = +k for odd k, −k for even
-  k (0, +1, −2, +3, −4); a flag byte on the participant forces r = +5
+  `FakedPIRange`). Add an offset r, one step of a linear congruential
+  generator on the car's `Ordinal` v, so it repeats for the same car
+  (measured: the hidden `FR06` and `HEADLINE_EVENT` runs give every
+  car's offset from its `Ordinal`, 14 of 14):
+
+  x = (214013 · v + 2531011) mod 2³² (unsigned 32-bit; 214013 =
+  0x343FD, 2531011 = 0x269EC3)
+
+  u = ⌊x / 2¹⁶⌋ mod 2¹⁵ (bits 16 to 30 of x, 0 to 32767)
+
+  k = u mod 5; r = +k for odd k, −k for even k, so k = 0, 1, 2, 3, 4
+  gives r = 0, +1, −2, +3, −4.
+
+  Worked example (California, `Ordinal` 1062, `FR06`): x = 229,812,817
+  (0x0DB2AA51), u = 3506, k = 1, r = +1; the base target was 507, and
+  the logged faked PI 0.65670 shows as 508. The 599XX (1171) gives
+  x = 253,140,234, u = 3862, k = 2, r = −2, but its flag overrides it.
+  A flag byte on the participant forces r = +5
   (set on one car per event in both runs: the Camaro ZL1 on `FR06`, the
   599XX on `HEADLINE_EVENT`; what sets it is open).
   Clamp to lo..hi;
