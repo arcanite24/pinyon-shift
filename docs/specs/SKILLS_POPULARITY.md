@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-SKILLS-POPULARITY` |
-| Status | first draft (Q59): the skill list, every skill's grades and points, the chain's cancel thresholds, the multiplier's steps, the popularity ladder and its unlocks confirmed from the data; the detectors' inside, the bank timing and the saved points field a guess, the bank timing open |
+| Status | first draft (Q59): the skill list, every skill's grades and points, the chain's cancel thresholds, the multiplier's steps, the popularity ladder and its unlocks confirmed from the data; the banking rule probable; the detectors' inside and the bank timing open; the saved points field a guess |
 | Written | 2026-11-21, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)), static only (tunables, generated code, Ghidra) |
 | Records | systems findings, "Gameplay systems" (skills, popularity); saves findings, "Profile values" |
 | Implements it | the engine's skills module (947_HUD `DrivingSkill` and `PopularityBar`, [SPEC-UI-LAYOUTS](UI_LAYOUTS.md)) |
