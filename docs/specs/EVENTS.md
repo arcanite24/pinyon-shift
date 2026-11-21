@@ -1,0 +1,300 @@
+# Spec: events, race routes and the race flow for the first M5 race
+
+| | |
+| --- | --- |
+| Spec ID | `SPEC-EVENTS` |
+| Status | first playable draft for M5: the event-to-route chain, route files, grid, start/finish line, laps, countdown and finish confirmed or measured on two oracle races (one circuit, one festival sprint); checkpoint races, wrong-way and reset rules, rewards and the results screen's contents are interim |
+| Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
+| Records | [content findings](../../site/findings/content.toml), group "Events and career" (event definition, routes and AI lines, race route files, race grid and start, race countdown, race finish); [systems findings](../../site/findings/systems.toml), "race statistics and finish" |
+| Implements it | `shift-engine` events module (not yet) |
+
+## What it is
+
+A race is a row of the game database plus one route file. The player
+enters an event, the cars are put on a grid, a countdown runs, the race
+clock starts, cars race the route for a number of laps (circuit) or from
+start to finish (sprint), and each car's finish time and place are shown on
+a results screen. Opponents are the AI of [SPEC-RACE-AI](RACE_AI.md); the
+cars drive with [SPEC-CAR-PHYSICS](CAR_PHYSICS.md); which cars may enter is
+[SPEC-EVENT-RESTRICTIONS](EVENT_RESTRICTIONS.md).
+
+The first playable race needs two route types, both festival races in
+Colorado with an AI line:
+
+| Use | Event | Track row | Route | Type | Laps | Length (`Tracks.Length`) | Opponents | Player grid |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| circuit | `FR22` | 143 | 143 | festival circuit | 4 | 1,206 m | 7 | 6 |
+| sprint | `FR16` | 154 | 154 | festival point-to-point | 1 | 3,767 m | 7 | 7 |
+
+Both are class B events (`TargetClass` 5) that the oracle's stock R34 (car
+445, class B) may enter. Everything below is measured on these two, the
+counts on the whole disc.
+
+## Data chain
+
+| Step | Source | Rule |
+| --- | --- | --- |
+| event | `Events` (119 rows) | one race each: `NumberOfRaces` is 1 on every row |
+| race | `Races` (119 rows) | `EventId` → the event; `TrackId`, `NumLaps` |
+| track | `Tracks` (150 rows) | `Races.TrackId` = `Tracks.id`. The route number is **`Tracks.RouteId`, not `Tracks.id`**: they differ on 39 rows (for example ids 322 to 330 use routes 2 to 10, 660 to 666 routes 60 to 66, 115 route 11) |
+| route file | `media/tracks/colorado/Ribbon_00/TrackRoute<RouteId, 3 digits>.xml` | 243 files; all 85 routes the disc's races use exist |
+| AI line | `aiopenworld.zip`, member `colorado/Ribbon_00/route_<RouteId, 3 digits>.owt` | 46 files; format in [SPEC-RACE-AI](RACE_AI.md#the-ai-line) |
+| opponents | `EventParticipants` (742 rows, 112 events) | per row: `AIPlayerID` → `AIPlayers`, and the car: the column named `Ordinal` holds the car's `Data_Car.Id` (confirmed: the eight cars loaded for `FR22` are exactly its seven rows' cars and the player's) |
+| difficulty | `Events.AISkill*`, `AITemperament*`, `AIRubberband*` | [SPEC-RACE-AI](RACE_AI.md#difficulty-and-rubber-banding) |
+| grid | `Events.PlayerGridPosition` and the route file's start slots | below |
+| prizes | `Events.CashPrize`, `EventScoring`, `Rewards_*` | interim, below |
+| collision | the active route of [FORMAT-COLLISION](../formats/COLLISION.md#route-groups) | R = `Tracks.RouteId` (probable, not re-checked here) |
+
+**Race type.** `Events.CareerTypeId` names the type (`CareerEventTypes`
+and its English strings) and `Tracks.RibbonConfiguration` the route's
+shape. Over the 119 races:
+
+| Career type | Races | Ribbon | AI line | Checkpoints | Laps | Opponents |
+| --- | ---: | --- | --- | --- | --- | --- |
+| 1 festival point-to-point | 27 | 2 (25), 0 (1), −1 (1, the free-roam event) | yes, except the free-roam event | none on 25, on 2 | 1 (24), 3 (3) | 7 |
+| 2 festival circuit | 42 | 0 (37), 2 (5) | yes | none | 1 to 5 | 7 |
+| 4 street point-to-point | 30 | 6 | no | yes | 1 | 7 |
+| 7 showcase single make | 3 | 0, 2 | yes | none | 1, 3 | 7 |
+| 8 showcase airborne | 7 | 2 | 6 of 7 | yes | 1 | 0 |
+| 11 nemesis point-to-point | 7 | 6 | no | yes | 1 | 1 |
+| 12 headline | 1 | 0 | yes | none | 5 | 7 |
+
+Ribbon 0 is a closed loop (every ribbon-0 AI line is marked closed; the
+start slots stand 12 to 58 m behind the start line). Ribbon 2 is open: its
+AI line runs past both ends. The 5 circuit races and 3 multi-lap sprints
+on ribbon-2 routes are **open**: the first race uses ribbon 0 for circuits
+and ribbon 2 with one lap for sprints. Street races (ribbon 6) have no AI
+line and are out of scope for the first race.
+
+## Route files
+
+A route file is XML: a list of named transforms, each a position
+(`pos.x/y/z`, the game frame of [FORMAT-COLLISION](../formats/COLLISION.md#coordinate-frame-and-units))
+and a horizontal facing (`facing.x/z`, `facing.y` 0), with an optional
+`width` (912 transforms) or `tag` (57). 7,877 transforms over the 243
+files. One file (route 1) also has a `GameObjects` block. Names end in a
+two-digit index, sometimes with a letter.
+
+| Kind | Count | Files | Use for a race |
+| --- | ---: | ---: | --- |
+| `start_location_NN` | 1,803 | 243 (8 slots in 223, 1 in 19) | grid slots, in place order |
+| `start_gantry_cannon_00` | 46 | 46 | the start line, and the finish line of a circuit |
+| `end_race_cannon_trigger` | 46 | 46 | width 50: a sprint's finish (below) |
+| `end_race_cannon_left_NN`, `_right_NN` | 230 each | 46 | finish-line effects (two rows of five); presentation only |
+| `post_race_location_00` | 94 | 94 | where the player's car is put after the race (interim: not needed for the first race) |
+| `route_checkpoint_NN` | 866 | 45 raced routes hold 692 | gates with width 50 on street, airborne and two festival routes |
+| `route_checkpoint_indicator_NN[a-z]` | 996 | | checkpoint markers, presentation only |
+| `route_waypoint_NN` | 1,852 | | the route as the map and GPS draw it (5 on route 158); not the AI line |
+| `route_boundary_NN`, `mission_*`, `anim_*` | | | PR stunts, photo missions and crowd animations; not races |
+
+### Start line and lap gate
+
+The line is the vertical plane through `start_gantry_cannon_00`'s
+position, normal to the **start slots' facing** (horizontal), crossed in
+that direction. Do not take the normal from the gantry's own facing: on
+39 of the 46 files it faces the other way (towards the grid), on 7 the
+same way. Slot 00 stands 0.7 to 21.7 m behind the gantry along that
+facing (median 10.9 m). The plane has no width; a car counts when its body
+reference point crosses it within 60 m of the gantry (the analysis tool's
+test; every crossing measured was within 15 m).
+
+On route 158 the M3 lap measured the line exactly here
+([CAR_PHYSICS](CAR_PHYSICS.md#the-race), within one physics step). On
+route 143 every car's fifth crossing is its finish (4 laps, grid behind
+the line), and the order of those crossings is the order the game's finish
+screen and HUD report (below).
+
+### Sprint finish
+
+The finish is the vertical plane through the midpoint of the **last
+finish cannon pair** (`end_race_cannon_left_04` and `_right_04`), normal
+to the pair's facing, moved **3.5 m forward** along that facing, crossed
+forwards (probable: one race). Measured on route 154: the player's race
+time from the game's own race record (124.775 s) matches the car's
+crossing of that plane to 0.002 s; the unmoved plane is 0.065 s early.
+
+Not the finish:
+
+- `end_race_cannon_trigger` (width 50): every car crosses it about
+  1.09 s before its clock stops. It starts the finish effects.
+- `Tracks.Length` (3,767 m on route 154): cars drive 4,079 to 4,142 m from
+  their slots to the finish. Do not use it for distance or progress.
+
+Interim for the other sprints: the same rule on their own last cannon
+pair. The pair's facing points along the route on route 154.
+
+## Grid
+
+| | |
+| --- | --- |
+| Slots | `start_location_00` to `_07` of the route file, in grid order: 00 is pole. On route 143 slots alternate sides, 6.3 to 6.7 m apart along the facing, 3.9 m across; on 154, 6.5 m and 4.0 m. Every car settled exactly on its slot's x and z (within 1 cm), facing the slot's facing |
+| The player | `PlayerGridPosition` p from 1 to 8 puts the player on slot p − 1 (measured: p = 6 gave slot 05 on route 143, p = 7 slot 06 on route 154). On the disc p is 0 on 98 races, 6 on 4, 7 on 11, 8 on 6. **p = 0: open**; interim, the player starts last (slot = number of cars − 1), as on the 21 races that set it |
+| Opponents | the other slots, one car per `EventParticipants` row. Which AI gets which slot is **open**: on `FR22` it was neither the rows' order nor their cars' PI order. Interim: the rows in ascending `ID` fill the free slots from pole back |
+| Count | `NumberOfDrivers` opponents (7 on 105 races, 1 on 7, 0 on 7), so 8 cars, 2 or 1. `StartGridPositions` (68 sets of 16) is not used by these races: its set 37 (every race's `DefaultStartGridPositionsId`) is 8 m apart and does not match the measured slots |
+| Settling | cars are dropped on their slots while the race loads and stand still, engines idling at 800 rpm in first gear, until the start |
+
+## Race flow
+
+The states from entering the event to the results, with times measured on
+the circuit run (host clock; the game ran at about 23 frames a second in
+the hidden run, so screen changes are known to one capture interval,
+about 0.4 s):
+
+| State | What happens | Time | Evidence |
+| --- | --- | --- | --- |
+| load | the event's world, cars and grid load; cars settle on the slots | | runs |
+| event card | the event's name over a crowd shot | | captures |
+| pre-race menu | START RACE, DIFFICULTY, OPTIONS, QUIT RACE; the oracle presses START RACE | | captures |
+| flash | a black frame, then a white flash | about 0.4 s | captures |
+| countdown cutscene | `prerace_countdown` (or the track's own `prerace_countdown_<track>`, same timing), 8.0 s long: a close shot of the player's car for 3.0 s, then the chase camera with the race HUD (laps 0/N, place p/8, the standings) | 0 at the cutscene's start | the cutscene file; captures |
+| countdown | the start gantry counts down; opponents rev from 3.09 s before the start signal (all seven on the same step) | from about 3.0 s | captures; traces |
+| **start signal** | "GO!" on screen; the race clock starts at 0; the player may drive | **about 6.0 s after the cutscene starts** (± 0.4 s), 3.09 s after the chase camera | captures; traces |
+| race | laps and places update on the HUD | | captures |
+| finish | each car's clock stops as it crosses the finish; after the player finishes, the title's AI keeps driving the player's car and the opponents keep lapping a circuit | | traces |
+| finish screen | "FINISHED <place>" over the finish-line cutscene | | captures |
+| results | the results screen (`ShowPostRaceFinishPositionScreen`), then rewards | | flow file |
+
+The cutscene's own events are at 1.3 s (`StartCountdown`) and 2.75 s
+(`Countdown`, which lets the flow move on and start the race state). For
+the engine: start the 8.0 s countdown when the player confirms; show the
+chase camera and HUD at 3.0 s; show 3, 2, 1 at 3.0, 4.0 and 5.0 s
+(interim: the exact digits were not caught between captures); the start
+signal at 6.0 s.
+
+**At the start signal:** the opponents' clutches drop at once (they move
+0.29 s after it, from their pre-revved engines, all on the same step); the
+player's car launches from idle (0.82 s to move on route 143 under the
+title's AI; 0.52 s on route 158 in M3).
+
+## Laps, places and the clock
+
+- **Race clock:** one clock for the race, from the start signal. A car's
+  race time is the clock when it crosses the finish
+  ([systems finding "race statistics and finish"](../../site/findings/systems.toml)).
+- **Laps:** a circuit lap counts each time the car crosses the start line
+  forwards. The grid stands behind the line, so the first crossing (2.9 to
+  8.3 s after the start on route 143) begins lap 1, and the car finishes
+  on its (`NumLaps` + 1)th crossing. The HUD shows `0/4 LAPS` on the grid.
+  A sprint (one lap) finishes at the sprint finish above; its start-line
+  crossing is not counted.
+- **Place:** a car ahead in laps is ahead; within a lap, the one further
+  along the route. Interim progress measure: the index of the nearest AI
+  line point, with the line's length for each lap. The game keeps a
+  per-car progress value and place (read by the AI trace) but its rule was
+  not decoded.
+- **Finish order:** by race time. On route 143 the HUD's final place for
+  the player (3rd) equals its rank among the eight finish crossings.
+
+## Finish and results
+
+Measured on the circuit (`FR22`, route 143, 4 laps; t from the start
+signal):
+
+| Place | Car (driver) | Grid slot | Race time | Laps 1 to 4 (crossing to crossing) |
+| --- | --- | --- | --- | --- |
+| 1 | AI | 0 | 157.22 s | 37.45, 39.34, 39.16, 39.91 |
+| 2 | AI (skill 45) | 2 | 157.61 s | 36.94, 39.26, 39.18, 40.11 |
+| 3 | player (title's AI) | 5 | 160.93 s | 38.94, 39.83, 38.63, 39.43 |
+| 4 | AI | 1 | 161.29 s | 38.17, 40.83, 40.17, 40.43 |
+| 5 | AI | 4 | 162.32 s | 39.49, 40.64, 39.92, 39.38 |
+| 6 | AI | 3 | 163.55 s | 37.71, 42.46, 39.42, 41.42 |
+| 7 | AI | 6 | 163.90 s | 39.20, 40.95, 39.94, 40.27 |
+| 8 | AI | 7 | 164.79 s | 38.94, 41.54, 38.56, 40.53 |
+
+The first column of laps runs from the first crossing to the second, so
+it is a flying lap; the race time adds the run from the grid to the first
+crossing (4.5 to 8.3 s). The finish screen read "FINISHED 3RD PLACE".
+
+**Results data** for each car: place, race time, best lap (circuits), the
+driver's name and car. Interim for anything else the screen shows.
+
+**Rewards (interim):** credits for place k as `EventScoring` row k (1,000
+down to 0 over places 1 to 8; one scoring set) times `Events.CashPrize` /
+1,000, and no XP. The rule is not decoded; `RaceWinnings` in the tunables
+(1,500 credits a mile, caps) and `Events.CreditsMultiplier` may take part.
+Rewards are not part of the first race's gate.
+
+## Wrong way, resets and leaving the track
+
+Not measured. The tunables file holds the automatic reset ("hand of God")
+rules; their names give this interim rule, which applies to every car (the
+AI included):
+
+| Condition | Threshold | Then |
+| --- | --- | --- |
+| facing the wrong way: cos(angle between the car's heading and the route) below 0.342 (70°) while faster than 40 mph | 3 s | reset |
+| no progress: slower than 5 mph | 3 s | reset |
+| off the route by more than 5 m | 6 s | reset |
+| off the route by more than 15 m | 3 s | reset |
+
+A reset fades out over 2 s, puts the car back on the AI line at the last
+point it passed, at 0.5 × the line's target speed there
+(`OptimalSpeedScale`), fades in over 1 s, and the car does not collide
+with other cars for 3 s (`PostResetNonCollideTime`; `CollisionsOffTime`
+is 2). No surface sets the "trigger surface" flag on the disc. A
+`NoHandOfGodReset` developer option exists. The player's wrong-way
+warning and manual rewind are not specified; rewind is out of the first
+race.
+
+## Rates and timing
+
+The race clock advances by the simulation's dt. Measured on route 154: the
+game's running race record, bounded against the host clock, starts at the
+same host instant to 1 ms and runs at the host's rate over the whole race,
+so the oracle's clock, frame rate aside, is the simulation clock. Lap and
+finish crossings are interpolated within a step.
+
+## Unknowns
+
+| Item | State | Interim |
+| --- | --- | --- |
+| `PlayerGridPosition` 0 | not measured | last slot |
+| AI slot assignment | not the rows' order or PI | rows by `ID` from pole |
+| Ribbon-2 circuits and multi-lap sprints | 8 races | out of the first race |
+| Street races (checkpoints, no AI line) | 37 races | out of the first race |
+| Place rule within a lap | not decoded | nearest AI-line point |
+| Countdown digits | between captures | 1 s steps from 3.0 s |
+| Resets and wrong way | names only | the table above |
+| Rewards, XP, results contents | not decoded | as above |
+| Collision route R during an event | probable (data) | `Tracks.RouteId` |
+
+## Tolerances
+
+- Grid: each car within 0.05 m of its slot and 1° of its facing.
+- Start: the start signal 6.0 s ± 0.4 s after the countdown cutscene
+  starts.
+- Lap and finish times: within one simulation step of the crossing of the
+  plane.
+
+## Tests
+
+Counts over the disc (`tools/re/race.py census --game-root .local/game/base --lines <aiopenworld colorado/Ribbon_00>`):
+
+- 243 route files, 7,877 transforms; 46 AI lines (25 closed, 21 open,
+  every trailer valid); 119 events, 119 races, 150 tracks.
+- The race-type table above (types, ribbons, lines, checkpoints, laps,
+  opponents, player grid values).
+- The route chain resolves for all 119 races through `Tracks.RouteId`.
+
+Synthetic:
+
+- The line test: a car moving from 1 m behind to 1 m ahead of the plane
+  along the slot facing crosses once; moving along the gantry's own facing
+  on route 143 it does not cross forwards.
+- `PlayerGridPosition` 6 on route 143 puts the player on slot 05.
+
+Oracle (`tools/re/race.py run`, below and in [SPEC-RACE-AI](RACE_AI.md#tests)):
+
+- The finish table above: the engine's own race on route 143 must give
+  each car a crossing count of 5 by the finish, and the player's race time
+  is compared at the M5 gate.
+- The countdown: start signal 6.0 s after the cutscene starts.
+
+Oracle runs (multivac, one game at a time, hidden, private seed copies):
+
+- `tools/create-oracle-lap-seed.py --seed .local/render-seeds/acc9-stock --output .local/render-seeds/m5-fr22 --source-event FR22 --grid --track 143 --laps 4`
+  (and `m5-fr16` with `FR16`, track 154, 1 lap), then
+  `tools/run-fh1-render-test.py config/render-tests/fh1-oracle-race.fh1test --state-root <seed> --hidden --no-performance-gate`
+  with `--game-argument=` for `--pinyon_shift_physics_trace=2`,
+  `--pinyon_shift_ai_trace=true` and `--fh1_render_test_log_file_opens=true`;
+  then `tools/re/race.py run <run> --game-root .local/game/base --route 143 --laps 4`.

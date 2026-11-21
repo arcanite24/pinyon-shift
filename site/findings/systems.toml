@@ -553,6 +553,36 @@ confidence = """confirmed"""
 note = """The meaning of the time ratio is probable."""
 source = """docs/FEATURE_BACKLOG.md FB-12.6; src/pinyon_shift_runtime_hooks.cpp PinyonShiftAiSpawnConfig"""
 
+[[finding]]
+group = """AI opponents"""
+base = """FR22 oracle race (route 143)"""
+name = """rubber-banding in an oracle race"""
+what = """On the FR22 oracle race (Med, stock) the event path gave skills 50, 45 and 51 (AIPlayers SkillModifier) and, from the event's rubber-band id 0, the skill rows' ids 6 and 5. The two AI that led spent 97 and 98 % of their samples in a rubber-band mode, mostly torque cut; the deepest cut, 0.933 at a 200.5 m gap, equals the row-6 ramp (140 to 500 m, factor 0.4). AI behind the player rubber-banded on 0 to 49 % of samples and caught up on at most 4 %. Rolled braking and cornering stayed in the skill rows' ranges (skill 50: 0.686-0.763 and 0.63-0.70); the leaders also showed 1.000 and 1.250 on some samples."""
+how = """`pinyon_shift_ai_trace` at 2 Hz in the race window, with the physics trace for the window (tools/re/race.py, 2026-11-20)."""
+confidence = """confirmed"""
+note = """Why the leaders show the catch-up targets 1.0 and 1.25 without catch-up on is open."""
+source = """docs/specs/RACE_AI.md#difficulty-and-rubber-banding"""
+
+[[finding]]
+group = """AI opponents"""
+base = """aiopenworld.zip route_NNN.owt, AITemperaments, AIAutoUpgrades"""
+name = """AI line following and pace"""
+what = """AI cars drive the racing line (centre + offset x lateral of the route's OWTM line): alone, within a median of 0.28 m (90 % within 0.84 m); in the pack 0.40-0.85 m median and up to 3.8 m at the 90th percentile, never more than 1.6 % of samples beyond the road's half width. In curves at part throttle their v^2 x line curvature had medians of 10.2-12.0 m/s^2 per car (skill 50), against 13-15 m/s^2 for the title's AI at the player's wheel on route 158; their 90th-percentile braking deceleration was 13.3-15.7 m/s^2. AI cars on an `UpgradeAI` event weighed 0.96-1.02 of their `CurbWeight`."""
+how = """Body positions every 2 frames against the decoded line (FR22, eight cars, four laps; the M3 lap on route 158), 2026-11-20."""
+confidence = """probable"""
+note = """How the skill scalars become target speeds, the passing rules (`AITemperaments`) and the AI tuning (`AIAutoUpgrades`) are not decoded; the speeds are fits."""
+source = """docs/specs/RACE_AI.md#following-the-line"""
+
+[[finding]]
+group = """AI opponents"""
+base = """GameTunableSettings.ini [HandOfGodReset], surfacetypes.xml IsHandOfGodTriggerSurface, NoHandOfGodReset"""
+name = """automatic reset tunables"""
+what = """The automatic reset reads facing (above 40 mph, cos below 0.342, 3 s), progress (below 5 mph, 3 s) and off-track (5 m for 6 s, 15 m for 3 s) limits, a 0.5 speed scale, 2 s fade out, 1 s fade in and 3 s without car collisions afterwards. No surface sets `IsHandOfGodTriggerSurface`. The only reader of the section name is the tunables parser."""
+how = """Reading the tunables and surface file; string xrefs."""
+confidence = """guess"""
+note = """The meanings are from the key names; no reset was observed."""
+source = """docs/specs/EVENTS.md#wrong-way-resets-and-leaving-the-track"""
+
 # --------------------------------------------------------- Data and tuning files
 
 [[finding]]

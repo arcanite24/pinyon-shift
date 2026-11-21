@@ -1,0 +1,273 @@
+# Spec: race AI for the first M5 race
+
+| | |
+| --- | --- |
+| Spec ID | `SPEC-RACE-AI` |
+| Status | first playable draft for M5: the AI line format, line source and line adherence confirmed; difficulty, skill rolls, rubber-banding and catch-up confirmed from the records and checked on one oracle circuit race; target speeds, braking and overtaking are measured fits or interim; AI car upgrades and the slot order open |
+| Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
+| Records | [content findings](../../site/findings/content.toml), "routes and AI lines"; [systems findings](../../site/findings/systems.toml), group "AI opponents" (event AI assignment, AI config, missing id, rubber-band state, catch-up, skill re-roll, per-track override, code-only boosts, rubber-banding measured, rubber-banding in an oracle race, AI line following, dynamic difficulty) |
+| Implements it | `shift-engine` race AI module (not yet) |
+
+## What it is
+
+Each opponent is a car driven by a controller that follows the route's AI
+line, at a speed set by its skill, and that rubber-bands towards the
+player. The controller writes the same three controls a pad does (gas,
+brake, steer), in the AI-input mode of [CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean):
+linear brake map, steer as a fraction of the full lock, gas not ramped,
+automatic gears. This spec covers the line, the speed and steering rule,
+difficulty, rubber-banding, the grid's cars and an interim for traffic
+between cars. The event, grid and flow are [SPEC-EVENTS](EVENTS.md).
+
+The design is the engine's own: a per-car controller reading a line and a
+skill record each step. Only the behaviour below is binding.
+
+## The AI line
+
+**Source.** `aiopenworld.zip`, members `colorado/Ribbon_00/route_NNN.owt`,
+NNN the race's `Tracks.RouteId` ([SPEC-EVENTS](EVENTS.md#data-chain)). 46
+files: 25 for closed routes (all ribbon-0 circuits on the disc), 21 for
+open ones (festival sprints, some showcase routes). Street and nemesis
+routes have none.
+
+**Layout** (all big-endian; confirmed on all 46 files: each file's size
+is exactly header + points + trailer):
+
+| Part | Size | Content |
+| --- | --- | --- |
+| header | 32 bytes | the magic `OWTM`; a version, 1; two zero words; the point count n; a closed flag (1 loop, 0 open); two zero words |
+| points | n × 48 bytes | per point: the centre (x, y, z, then 0), a lateral vector (x, y, z, then 0), an offset, then three zero floats |
+| trailer | 16 bytes | the magic and version again, then 8 zero bytes |
+
+The plan's earlier note ("a 48-byte header") counted the trailer's
+16 bytes into the header; the points start at byte 32.
+
+**Meaning** (confirmed on route 158 against the M3 oracle lap, and on
+route 143 against eight AI cars):
+
+- The centre points are 1.9 to 2.1 m apart along the road (median 2.02 m
+  on route 158), in driving order. A closed line's last point is 2 m
+  before its first.
+- The lateral vector is horizontal-ish, perpendicular to the centre line
+  (cosine with the tangent under 0.05), and its length is the road's half
+  width: 2.5 to 8.0 m over the disc, 6.0 m on route 158. It points to the
+  side at heading − 90° (yaw measured from +z towards +x).
+- The offset is in units of the half width, −0.91 to 1.0 over the disc.
+- **The racing line is centre + offset × lateral vector.** The M3 lap's
+  car stays on it: its lateral position, in the same units, differs from
+  the offset by a median of 0.027 (16 cm) over the lap.
+- An open line runs past both ends of the race: on routes 109 to 211 the
+  grid is 30 to 580 points after the first point and the finish trigger
+  80 to 3,600 points before the last.
+- The line carries no speed, no width other than the vector's, and no
+  per-point flags.
+
+**Line choice.** `AILineChoices` gives each skill row the odds of lines
+1 to 3 (for example skill 3: line 2 at 0.1; skill 21: line 2 always). The
+disc has one line per route; what lines 2 and 3 are is **open**. Interim:
+every AI follows the one line.
+
+## Following the line
+
+Measured on route 143 (`FR22`, eight cars, four laps): with no car near,
+the leading AI kept within a median of 0.28 m of the racing line (90 % of
+samples within 0.84 m); in the pack the medians were 0.40 to 0.85 m and
+the 90th percentiles 2.9 to 3.8 m (cars moving off the line to pass or
+avoid). No AI left the road's half width (|lateral| > 1) for more than
+1.6 % of samples.
+
+**Steering (interim, as the M3 engine already does):** pure pursuit on
+the racing line, with the steer written as a fraction of
+`SteerMaxAngle` ([CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean)).
+The M3 replay of the oracle lap with this rule came within 5.5 % of the
+lap time; its loss was the line follower putting wheels on dirt.
+
+**Speed (measured fit, guess-level rule).** The line has no speed, so the
+controller plans one:
+
+- **Corner speed:** v = √(a_c / κ), κ the racing line's curvature
+  (from points 4 either side). On route 143, at the samples where an AI was
+  in a curve (κ > 0.012 per m) and neither braking nor at full gas, v²κ had
+  a median of 10.2 to 12.0 m/s² per car (the eight cars), and on route 158
+  the player's car under the title's AI 13 to 15 m/s². Interim:
+  a_c = cornering × 1.7 × g, with cornering the skill's rolled value
+  (below; 0.63 to 0.70 for skill 50) and 1.7 the R34's peak lateral
+  force over load
+  ([CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean)); for skill 50
+  that is 10.5 to 11.7 m/s².
+- **Braking:** plan the speed backwards from each corner at a deceleration
+  of braking × 2.0 × g (the rolled braking value 0.69 to 0.76 gives
+  13.5 to 14.9 m/s²; the AI cars' 90th-percentile deceleration under
+  brake was 13.3 to 15.7 m/s²).
+- **Throttle:** full gas below the planned speed, lift or brake above it;
+  the AI's gas jumps between 1 and near 0 within a step
+  ([CAR_PHYSICS](CAR_PHYSICS.md#what-the-ais-controls-mean)).
+- **Grip on dirt:** the AI-only grip factor of CAR_PHYSICS applies to AI
+  cars on dirt.
+
+Which code turns the skill scalars into these targets is not decoded:
+these constants are fits to make the first race run at the oracle's pace,
+and the M5 gate tests the result, not the rule.
+
+## Difficulty and rubber-banding
+
+Confirmed from the records (systems findings "AI opponents") unless
+marked; checked on the `FR22` oracle race.
+
+**Skill, temperament and rubber-band row** at the race's start:
+
+1. Take the event's `AISkill<d>`, `AITemperament<d>` and `AIRubberband<d>`,
+   d the difficulty (Easy, Med, Hard, Pro; the player's setting; the
+   oracle ran Med).
+2. Add each driver's `AIPlayers.SkillModifier` and `AggroModifier`; clamp
+   skill to 1 to 80 and temperament to 1 to 10. On `FR22` (Med skill 50)
+   this gave skills 50, 45 (the driver with modifier −5) and 51 (+1).
+3. The rubber-band id: the event's, plus the driver's `RubberBandModifier`
+   only when the id is 1 to 10. An id below 1 (0 on 81 events) takes the
+   skill row's `Rubberbands_id` (`FR22`: skill 50 → row 6, skill 45 →
+   row 5). An id with no row gets built-in values: rubber band from 100 m
+   ahead, no torque cut, no catch-up.
+4. The `AISkills` row gives braking and cornering minima and maxima, the
+   distance behind for maximum performance (10 to 25 m), torque scales and
+   the far-behind boost (off on every stock row).
+
+**Skill roll.** Braking and cornering are drawn uniformly between the
+row's minimum and maximum at the start and again whenever a threshold is
+crossed; an AI more than `DistBehindForMaxPerformance` behind the player
+takes the maxima (a step, not a ramp). On `FR22` the traced values stayed
+inside the rows' ranges (skill 50: braking 0.686 to 0.763, cornering 0.63
+to 0.70), and two leaders also showed 1.000 and 1.250 for some samples
+(see catch-up; open why the leaders).
+
+**Gap.** The controller's gap to the player in metres along the route,
+positive when the AI is ahead.
+
+**Rubber-band mode** (only while the AI is ahead of the player or level,
+at least `StartRubberbandingDistance` ahead, and its row has mode
+choices):
+
+- past `StartTorqueCutDistance`: torque cut, the engine torque ×
+  (1 − r × `TorqueCutFactor`), r rising linearly from 0 at
+  `StartTorqueCutDistance` to 1 at `MaxTorqueCutDistance`;
+- otherwise a mode drawn from `AIRubberbandModeChoices` by relative
+  frequency: none, under-braking or under-cornering (by its `Amount`),
+  over-braking or over-cornering, or a lag;
+- `MaxRubberbandingEffectDistance` has no effect (probable).
+
+Checked on `FR22`: the two leaders were in a rubber-band mode on 97 and
+98 % of their samples (2 a second), the third on 71 %, and the cars
+behind the player on 0 to 49 %; the deepest torque cut was 0.933 at a gap
+of 200.5 m, which is 1 − (200.5 − 140)/(500 − 140) × 0.4 = 0.933 for row 6
+(140 m, 500 m, 0.4). Under the oracle's settings no car caught up beyond
+4 % of its samples.
+
+**Catch-up** (while no mode is on and the player leads): on above
+`StartCatchUpDistance` + `CatchUpGapPerPosition` × places behind, off
+below `StopCatchUpDistance` + the same; while on, `CatchUpFactor` pulls
+braking towards 1.0 and cornering towards 1.25. No torque.
+
+**Code-only boosts (probable):** a race-start torque boost by grid place
+(0.4 on pole down to 0.1 last, held for 300 m, gone over the next 700 m)
+and a nemesis rival boost. The first race includes the start boost.
+
+**After the race:** the profile's skill moves by `AISkillAdjustments` for
+the player's time ratio (dynamic difficulty). Not needed for the first
+race.
+
+**Per-track overrides** (`TrackSpecificAI`) name tracks that do not exist:
+ignore.
+
+**Option for the engine:** a "no rubber-banding" setting (the Pinyon
+Shift option) sets every rubber-band, torque-cut and catch-up distance
+out of reach, the factors neutral, and the far-behind maxima off.
+
+## The opponents' cars
+
+- One car per `EventParticipants` row: `Ordinal` is the car's
+  `Data_Car.Id` (confirmed on `FR22`). `ColorSequence`, `LiveryLevel`
+  and `TuningLevel` choose its paint and tune (not needed for the first
+  race: stock paint).
+- **Upgrades (open).** Events with `UpgradeAI` 1 (110 of 119 races) seem
+  to tune the AI cars (`AIAutoUpgrades` in the tunables: minimum mass
+  scale 0.9, torque up to 1.4, tyre friction up to 1.2, 10 iterations, a
+  faked PI range of 5 and +300). On `FR22` the AI cars' masses were 0.96
+  to 0.98 of their `CurbWeight` (the two R34s 1,531 kg against 1,560) and
+  one 1.02. Interim: stock cars at stock mass.
+- **Slots:** [SPEC-EVENTS](EVENTS.md#grid) (open; interim by row order).
+
+## Traffic between cars (interim)
+
+`AITemperaments` (10 rows, chosen by temperament) holds the passing
+parameters: aggression 1.0 down to 0, trailing distance 5 to 9 m, pass
+probabilities, car clearance 0.1 to 0.55 m and track-edge clearance 0.2 to
+0.65 m. How they are used is not decoded. Interim, enough for a first race:
+
+- each AI keeps its racing line while the car ahead is more than the
+  trailing distance ahead;
+- closer than that and faster, it moves off the line to the side with more
+  room by up to half the road's half width plus the car clearance, and
+  returns once past (the pack's measured spread off the line, up to 3.8 m,
+  bounds this);
+- it never steers further out than the half width minus the track-edge
+  clearance;
+- contact is left to the physics.
+
+## Rates and timing
+
+The controller runs every simulation step. The rubber-band state, the
+gap and the skill re-roll are traced at 2 Hz and may update less often;
+interim, every step.
+
+## Unknowns
+
+| Item | State | Interim |
+| --- | --- | --- |
+| Speed planning rule | measured fit | corner and braking rule above |
+| Lines 2 and 3 | not on the disc | one line |
+| Overtaking and avoidance | parameters named only | the rule above |
+| AI car upgrades | masses 0.96 to 1.02 of stock | stock cars |
+| Slot order | not rows, not PI | rows by `ID` |
+| 1.0 and 1.25 skill values on leaders | seen, cause open | ignore |
+| Reset of a stuck AI | [SPEC-EVENTS](EVENTS.md#wrong-way-resets-and-leaving-the-track) | that rule |
+
+## Tolerances
+
+The M5 gate (plan): **AI mean distance within 3 % and finishing-order
+statistics** against the oracle. One stock oracle race gives the numbers
+below; a repeat run of the same race gives its spread (see Tests): an
+engine miss inside that spread is not a bug.
+
+## Tests
+
+Synthetic:
+
+- Decoding a file with the layout above: n points, the closed flag, the
+  trailer; the racing line = centre + offset × lateral.
+- Rubber-band torque for row 6 at gaps of 100, 140, 200.5, 500 and 800 m:
+  1, 1, 0.933, 0.6, 0.6.
+- Skill and rubber-band assignment for `FR22` at Med: skills 50 (five
+  drivers), 45 and 51; rubber-band rows 6, 5 and 6.
+
+Disc (`tools/re/race.py line` on each file): 46 files decode; route 158:
+577 points, closed, centre 1,164.4 m, racing line 1,147.1 m, half width
+5.98 to 6.02 m, offsets −0.838 to 0.817.
+
+Oracle race `FR22` (route 143, four laps, Med, stock rubber-banding, the
+player's car under the title's AI from slot 05; `tools/re/race.py run
+.local/runs/m5-fr22-a --game-root .local/game/base --route 143 --laps 4`):
+
+| Measure | Oracle |
+| --- | --- |
+| AI race times (7 cars) | 157.22, 157.61, 161.29, 162.32, 163.55, 163.90, 164.79 s |
+| AI mean race time | 161.53 s |
+| AI mean distance from the grid to the finish | 4,637 m (4,607 to 4,670) |
+| AI mean speed over the race | 28.6 to 30.0 m/s per car |
+| Player's place and time | 3rd, 160.93 s |
+| Winner's margin over the last car | 7.57 s |
+| Grid slot of the winner, of the last | 0, 7 |
+
+The engine's gate: replay the player's car from the oracle (its path by
+time) so the rubber-banding sees the same gaps, then compare the AI mean
+race time (within 3 %: 156.7 to 166.4 s), the AI mean distance over the
+race, and the order statistics (the player's place within one, the
+winner from the front three slots).

@@ -92,7 +92,7 @@ It turns the one-paragraph sketch there into a programme of work.
 | Events, career, restrictions, DLC | struct layouts | [content](../site/findings/content.toml). The restriction encoding is decoded |
 | Saves | struct layouts; partly native | `tools/fh1-profile.py` round-trips the profile field tree. Encryption is handled only by a runtime hook, with no offline crypto |
 | Car dynamics | data flow; some offsets | The `ICarDynamics` vtable, wheel blocks, ABS/TCS and the step's two paths are recorded. 117 of the 131 physics functions are unnamed. The tyre model is located but not understood |
-| AI opponents | data flow | Assignment, rubber-banding and difficulty are recorded. The driving logic (47 RacingAI/MLP classes) is unexplored |
+| AI opponents | specified for M5 | [SPEC-RACE-AI](specs/RACE_AI.md): the racing line format, rubber-banding measured on an oracle race, line adherence and pace fits. The driving logic (47 RacingAI/MLP classes) is not decoded; steering and overtaking are interim |
 | World streaming, collision | collision decoded; streaming named only | The static collision tiles, their lattice and the per-triangle surface index are confirmed against the physics oracle ([COLLISION.md](formats/COLLISION.md)); streaming is still one "guess" |
 | Audio | data flow; parts native | FMOD Ex internals, FSB4 and radio are known. The engine loops (car to bank, crossfade, pitch, curves) are specified in [SPEC-ENGINE-SOUND](specs/ENGINE_SOUND.md); its DSP stages and the event-project car sounds are not |
 | Flow scripts | data flow | StateGroup XML is data. Its 439 behaviour names are C++ classes, so their meaning is code |
@@ -116,7 +116,8 @@ It turns the one-paragraph sketch there into a programme of work.
 | `.sh`, `.gr2`, `.skinbin`, `.xpr` | **none** | |
 | PVS (`.pvs`, `.pvsz`, `PVSZLookup`, `FilenameMap`) | **named only** | |
 | `colorado.nav` road graph | complete: nodes, ways, both reference lists, tags and strings, every byte accounted for (M4, 2026-11-20) | `tools/re/traffic.py nav`, [TRAFFIC.md](specs/TRAFFIC.md) |
-| `.owr`/`.oww`, `OWTM` racing lines, `PhysicsDefinitions.bin`, `.col`, `.crowd`, `.soundscape` | **none** (`OWTM`: a 48-byte header and 48-byte points, race routes only) | |
+| `OWTM` racing lines | complete: 32-byte header, 48-byte points (centre, lateral half-width vector, line offset), 16-byte trailer; 46 files (M5, 2026-11-20) | `tools/re/race.py line`, [RACE_AI.md](specs/RACE_AI.md#the-ai-line) |
+| `.owr`/`.oww`, `PhysicsDefinitions.bin`, `.col`, `.crowd`, `.soundscape` | **none** | |
 | `.fxobj` effects | container: microcode and 34 vertex declarations | techniques, render states and parameter bindings are not decoded |
 | `.fev` FMOD events | **none** | |
 | `.wmv` movies | stored | today they are decoded by the XMedia facade module |
