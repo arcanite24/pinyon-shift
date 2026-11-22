@@ -630,11 +630,11 @@ source = """docs/specs/CAR_PHYSICS.md"""
 
 [[finding]]
 group = """Car dynamics"""
-base = """sub_82D39AE0, sub_82CB6660"""
+base = """sub_82D39AE0, sub_82D27008, sub_82BEBA10, sub_82CB6660"""
 v4 = """sub_82D39AE0 -> sub_82DFBC20"""
 name = """AWDDifferentialAndInertiaSolve"""
-what = """Computes Front, Rear, and Center LSD locking torques using `clamp(T_drive / T_def_in, 0, 1)` interpolation between Decel and Accel lock scaled by `clamp(dw / dw_clamp, -1, 1)`, applies `RearToqueSplit` (`+5248`) and TCS cut (`+5772`), and solves the coupled 4x4 driveline inertia matrix via `sub_82CB6660`."""
-how = """Binary trace and generated code reading of `sub_82D39AE0` and `sub_82CB6660`."""
+what = """`sub_82BEBA10` reads `List_UpgradeDrivetrainDifferential` raw; `sub_82D27008` converts all `LimitedSlipRelVelClamp` columns from rpm to rad/s (`* pi / 30`, e.g. `50 rpm -> 5.236 rad/s`) and scales torque columns by `0.01` into `100 N·m` internal units (no `FinalDriveRatio` multiplier on `CenterLimitedSlipTorqueAccel`). `sub_82D39AE0` computes Front, Rear, and Center LSD locking torques using `clamp(T_drive / T_def_in, 0, 1)` interpolation between Decel and Accel lock scaled by `clamp(dw / dw_clamp, -1, 1)` (with `dw_center = 0.5*(omega_FL+omega_FR)*(R_f/R_r) - 0.5*(omega_RL+omega_RR)`), applies `±T_lock_center` per wheel (`2 * T_lock_center` axle-to-axle), `RearToqueSplit` (`+5252`), and TCS cut (`+5772`), and solves the coupled 4x4 driveline inertia matrix via `sub_82CB6660`."""
+how = """Binary trace and generated code reading of `sub_82D39AE0`, `sub_82D27008`, `sub_82BEBA10`, and `sub_82CB6660`."""
 confidence = """confirmed"""
 source = """docs/specs/CAR_PHYSICS.md"""
 
