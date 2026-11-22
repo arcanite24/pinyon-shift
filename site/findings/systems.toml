@@ -449,7 +449,17 @@ name = """rewind has unlimited uses"""
 what = """FH1's rewind is an assist with unlimited uses; its `RewindCoolDown` tunable only paces the first-career hint."""
 how = """Reading the tunables."""
 confidence = """probable"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.5"""
+source = """docs/NATIVE_PORT_BACKLOG.md NP-8.5; docs/specs/REWIND.md"""
+
+[[finding]]
+group = """Gameplay systems"""
+base = """vtable 0x8202E72C, sub_82614E58, sub_8261EBE8, sub_826201D0, sub_82614F30, sub_82615090, sub_826153B8, sub_82618118, sub_8261A960, sub_826151B8, sub_82614F90, sub_82613158, sub_826DB710"""
+name = """rewind ring buffer and keyframe rules (`CMulliganComponent`)"""
+what = """`CMulliganComponent` owns an 8-slot keyframe ring buffer (each slot paired with a 143,360-byte `CReplayStream` keyframe buffer allocated on setup, overwriting oldest FIFO once full). `GameTunableSettings.ini` supplies the intervals: 10 s after race start before the first periodic keyframe (`TimeAfterRaceStartForFirstKeyframe`), 2.5 s between captures (`TimeBetweenMulliganKeyframes`), and a 1.0 s minimum-step threshold (`TimeDiffToIgnoreTheFirstKeyframe`) that makes `sub_82614F30` step 2 keyframes back instead of 1 when the latest capture is less than 1.0 s old and more than 2 slots exist. `sub_82618118` skips capture when a local human car is flagged unrewindable (`vehicle + 14603` or `sub_824AA8A8`). Stepping back sets `CReplayManager` playback speed to -1.0x until reaching the target keyframe timestamp; resuming (`sub_826DB710` / `sub_8261A960`) restores the keyframe snapshot, resets vehicles, updates skills, and reschedules the next capture +2.5 s ahead."""
+how = """Generated code reading of `CMulliganComponent` methods and `GameTunableSettings.ini` tunable offsets (+416, +420, +424)."""
+confidence = """confirmed"""
+note = """`sub_82613158` drives the first-career `"PRESS Y TO REWIND"` hint cooldown (`RewindCoolDown` 30 s, `RewindMessageTimout` 5 s, `TimesToShowRewind` 10). Exact serialized byte layout inside the 143,360-byte keyframe blocks and whether `vehicle + 14603` tracks mid-crash vs airborne resets are open."""
+source = """docs/specs/REWIND.md"""
 
 
 # ---------------------------------------------------------------- AI opponents
@@ -854,8 +864,18 @@ name = """reward breakdown lines"""
 what = """Builds the results reward breakdown from heading strings in this order: Finished bonus, Bounty, Mileage, Session size, Skills, Nemesis, Difficulty, Wristband, then a total; values come from the results UI object."""
 how = """Generated code; heading strings; the oracle finish screen (m5-fr22-a) shows `FINISHED 3RD PLACE` with Continue, Restart, Race Results and View Replay."""
 confidence = """probable"""
-note = """Where the difficulty and assist bonus percentages come from (CAssistDiffBonusDataSrc classes, one per assist) is open."""
-source = """docs/specs/EVENT_REWARDS.md"""
+note = """Rewind's difficulty bonus (`CAssistDiffBonusDataSrc<ERewind>`, `+20%` OFF / `+0%` ON) is resolved under `"rewind assist difficulty bonus (ERewind)"`; the remaining assist bonus sources (`CAssistDiffBonusDataSrc` subclasses for ABS, TCS, STM, Steering, Shifting, Suggested Line) are open."""
+source = """docs/specs/EVENT_REWARDS.md; docs/specs/REWIND.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """vtable 0x8203B430 (`CAssistDiffBonusDataSrc<ERewind>`), sub_826769E0, sub_8249BD80, sub_82678660"""
+name = """rewind assist difficulty bonus (`ERewind`)"""
+what = """`sub_82678660` sums the difficulty bonus multiplier across the assist data sources; `sub_8249BD80` returns `0.20f` (+20 %) when Rewind is OFF (`1`, `IDS_Rewind_Off`) and `0.0f` (+0 %) when Rewind is ON (`0`, `IDS_Rewind_On`, the Career Assists default in `ForzaProfile.sch`). The Rewind bonus check is skipped when `session + 2372 == 3`."""
+how = """Generated code reading of `CAssistDiffBonusDataSrc<ERewind>` constructor `sub_826769E0`, bonus lookup `sub_8249BD80`, string ID selector `sub_824B1818`, and `ForzaProfile.sch` defaults."""
+confidence = """confirmed"""
+note = """Resolves the Rewind portion of the open `CAssistDiffBonusDataSrc` note in `"reward breakdown lines"`. Which mode sets `session + 2372 == 3` is open."""
+source = """docs/specs/REWIND.md; docs/specs/EVENT_REWARDS.md"""
 
 [[finding]]
 group = """Gameplay systems"""

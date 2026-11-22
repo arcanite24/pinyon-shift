@@ -547,3 +547,24 @@ how = """Reading the profiles; captures of the minimap and pause map on the refe
 confidence = """confirmed"""
 note = """Heading-up and the tilt are from one frame (probable); the minimap's zoom is not measured."""
 source = """docs/specs/FREEROAM_COLLECTIBLES.md The minimal map"""
+
+[[finding]]
+group = """HUD and map"""
+base = """vtables 0x8204A75C / 0x8204A754 (`CMulliganMenu`), sub_826FA698, sub_826FA8C0, sub_826E08B0, sub_826E8870, scene `921_I_REWIND`"""
+name = """rewind menu controller (`CMulliganMenu` / `921_I_REWIND`)"""
+what = """`CMulliganMenu` drives UI4 scene `921_I_REWIND` (`REWINDING`, `LOOP_REWIND`, `STOP_REWIND`, `HELP_BUTTON_BAR`), starting reverse playback at -1.0x via `CMulliganComponent`, stepping further back on repeat Rewind presses, and holding a 1.0 s settle timer on resume (`sub_826EFD80`, listed under `"UI4 screen openers by slot"`) before closing and reopening slot 85 (`947_HUD`). `ForzaProfile.sch` exposes `Options/Rewind` (HUD `"REWIND MESSAGE"` prompt toggle) and per-device `RewindOnBack` (remaps rewind trigger to `BACK`)."""
+how = """Generated code reading of `CMulliganMenu`, `uiscenes.py stats --scene 921_I_REWIND`, `ForzaProfile.sch`, and `HelpButtons.str`/`InGame.str`."""
+confidence = """confirmed"""
+note = """UI button-enum indices passed into `sub_82C835D8` (`sub_826E8870`) map menu actions to Xbox face buttons; Cancel (`B`) and View Replay (`X`) handler paths are probable from scene strings and `fh1-rewind-sync`."""
+source = """docs/specs/REWIND.md"""
+
+[[finding]]
+group = """Input and system UI"""
+base = """sub_82487650, sub_8249E4D8, media/ControllerRumble.xml"""
+v4 = """media.zip controllerrumble.xml"""
+name = """controller rumble gating, state commit and v4 scaling"""
+what = """`sub_82487650` commits final left/right motor values, shake intensity, and persistent rumble state at `+0..+24`. `sub_8249E4D8(car)` gates gamepad rumble against active driver/profile vibration state (`car + 11664` via `sub_8249E4B8`) and pause/non-gameplay menu state before dispatch to `sub_8310CBC8`. Comparing base `ControllerRumble.xml` against v4 `controllerrumble.xml`: `<Wheel>` (`16` channels) has `0` changes (unscaled); inside `<Controller>`, `35` of `45` changed attributes scale by `1 / 0.6` (`~1.6667x`) while `9` attributes across `4` curves use revised values (`2.08x–6.67x` vs base: `SurfaceBumpiness.LeftMotor` `y1`/`x2`/`y2`, `TireTractionFront.LeftMotor` `y1`/`y2`, `TireTractionFront.RightMotor` `y1`/`y2`, `TireTractionRear.LeftMotor` `y1`/`y2`), preserving two retail v4 XML quirks (`CarToWorldCollisionTime.{Left,Right}Motor.y0 = 0.250000` unscaled and `TireTractionRear.RightMotor` typo `y1="0.0.083335"`)."""
+how = """Generated code reading of `sub_82487650` and `sub_8249E4D8`, plus base-vs-v4 `ControllerRumble.xml` diff."""
+confidence = """confirmed"""
+note = """Exact global `RumbleSetting`/`RumbleScale` scalar offsets and final channel summation order inside `sub_8248AB08` are open."""
+source = """docs/specs/CAMERAS.md"""

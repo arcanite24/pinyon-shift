@@ -3,9 +3,9 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-EVENT-REWARDS` |
-| Status | first draft for M5: career credits, wristband points, the profile's result records and stat counters confirmed from the records; the results screen's banner and buttons seen on one oracle race; the bonus breakdown's values, the difficulty and assist bonus, driver-level XP outside the career and popularity open with interim rules |
-| Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
-| Records | [systems findings](../../site/findings/systems.toml), group "Race rewards" (career prize split, prize rounding, wristband points, race and event result records, profile stats on a finished race, prize cars, results screen and breakdown) |
+| Status | first draft for M5: career credits, wristband points, the profile's result records and stat counters confirmed from the records; Rewind assist difficulty bonus (`+20%` OFF / `+0%` ON, excluded in session mode `3`) confirmed; the results screen's banner and buttons seen on one oracle race; the bonus breakdown's values, remaining assist difficulty bonuses, driver-level XP outside the career and popularity open with interim rules |
+| Written | 2026-11-22, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
+| Records | [systems findings](../../site/findings/systems.toml), group "Race rewards" (career prize split, prize rounding, wristband points, race and event result records, profile stats on a finished race, prize cars, results screen and breakdown, rewind assist difficulty bonus) |
 | Implements it | `shift-engine` events module (not yet) |
 
 ## What it is
@@ -58,6 +58,19 @@ on every row), and `RaceWinnings` in `GameTunableSettings.ini` (credits
 per mile and a per-race cap, probable: the free-play and online path).
 `EventBonuses` gives every event the same single bonus record; what pays
 it is open.
+
+**Difficulty and assist bonus (confirmed for Rewind).** The difficulty
+bonus sums per-assist percentage sources across the player's active
+assists:
+
+- **Rewind (`Main/Rewind`):** awards **`+20%`** (`0.20`) when Rewind is
+  **OFF** (`1`) and **`+0%`** (`0.00`) when Rewind is **ON** (`0`, the
+  Career default); using Rewind during a race incurs no additional
+  per-use penalty ([SPEC-REWIND](REWIND.md#7-difficulty-bonus--rewards)).
+  This Rewind bonus check is skipped in a specific non-standard session
+  mode (session mode flag `3`).
+- **Remaining assists** (ABS, TCS, STM, steering, shifting, driving
+  line): their per-assist bonus percentages remain open (interim `0%`).
 
 ## Wristband points
 
@@ -138,7 +151,7 @@ awards on Continue and not on Restart or Replay.
 
 | Item | State | Engine meanwhile |
 | --- | --- | --- |
-| Difficulty and assist bonus (a per-assist percentage, multiplier at least 1) | read per assist, values not decoded | no bonus: multiplier 1 |
+| Difficulty and assist bonus (a per-assist percentage, multiplier at least 1) | Rewind bonus confirmed (`+20%` when Rewind OFF, `+0%` when Rewind ON, skipped in session mode `3`; [SPEC-REWIND](REWIND.md#7-difficulty-bonus--rewards)); remaining assist percentages (ABS, TCS, STM, steering, shifting, driving line) open | apply `+20%` (`+0.20`) when Rewind is OFF (`0%` when ON, skipped in session mode `3`); `0%` interim for the other assists |
 | Bounty, Mileage, Session size, Skills, Nemesis lines | headings only; Nemesis reads `CareerWristbandLevels.NemesisBonus` (probable) | show 0 |
 | Free-play and online XP: (base + bonus) × three multipliers, rounded | probable structure, values open | not awarded |
 | Driver level (`PlayerLevelDef`, 1,000 levels; level-up cars in `Rewards_DriverLevelv3`) and how it relates to wristband points | open | not awarded |

@@ -262,6 +262,15 @@ negative = true
 source = """GitHub issue #1071 P5; src/guest_native/fmod_reverb.cpp"""
 
 [[finding]]
+group = """Mixer and output"""
+base = """vtable 0x821375E0 (`CReplayRewindAudio`), sub_82B99980, sub_82B99BE8, sub_82617590"""
+name = """rewind audio ducking, DSP filter and tape cue"""
+what = """Entering rewind engages the `Gameplay/Rewind` mixer snapshot in `AudioMixerSnapshots.xml` (0.2 s fade in, 0.1 s return: ducks `FocusCar` and `OppCar` to 0.175 and `GameMusic` to 0.25; mutes `Transmission`, `SuperCharger`, `Turbo`, `EngineDamage`, `Backfire`, `Suspension`, `CarWind`, `Tire`, `Collision`, ambient and menu music to 0.0; keeps `GameUI`, `VO`, `SatNav` and `DJModifier` at 1.0) and `<RewindDSPConfig>` in `GlobalDSPConfig.xml` (active bandpass: Gain 0.30, Bandwidth 3.36, Center 3772 Hz). `ui4audio.xml` binds `"Skip"` to `UIInGame/UI/Mulligan` cue `"TapeStart"`, `CReplayRewindAudio` (`sub_82B99BE8`) updates continuous `"Mulligan"` event parameters, and `sub_82617590` notifies player car audio components on rewind entry/exit."""
+how = """Audio XML definitions (`AudioMixerSnapshots.xml`, `GlobalDSPConfig.xml`, `ui4audio.xml`, `UIInGame.fev`) and generated code reading of `CReplayRewindAudio` and `sub_82617590`."""
+confidence = """confirmed"""
+source = """docs/specs/REWIND.md"""
+
+[[finding]]
 group = """Speech and ambience banks"""
 v4 = """same"""
 name = """Rally co-driver speech banks"""
