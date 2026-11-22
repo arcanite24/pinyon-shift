@@ -658,3 +658,30 @@ what = """The tiled main pass replays its command stream once per screen band wi
 how = """Aligning the walked draws with the replay's draw log (`--fh1_debug_log_draws`) by primitive, count, surface, depth control and scissor; `walk_draws(predicate=True)` aligns all 3,730. RI-0.4, 2026-11-19."""
 confidence = """confirmed"""
 source = """tools/re/world-geometry.py walk_draws"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """media/tracks/colorado/PhysicsDefinitions.bin; sub_82D3DEF0, sub_82D3BEA8, sub_82D3E3D0, sub_82D3E180, sub_82D3DD58, sub_82D3D0E0, sub_82D3D8B8, sub_82D3DA48, sub_82D3D730"""
+name = """PhysicsDefinitions.bin prop rigid-body and shape format"""
+what = """Big-endian binary prop-physics library: u32 `NumDefinitions` (`84` in Colorado, `0` in UI tracks), followed by recursive `CPhysicsDefinition` / `CCollObjPhysicsDefinition` records (`Version = 13`, `DefinitionType` `0` prop / `1` vehicle, `Mass` in 100 kg, 3x3 `InertiaTensor` and `InverseInertiaTensor`, `HalfExtents`, `BoundingRadius`, `GraphicsOffset`, `NumChildren`, `AabbCentreOffset`, `VisibleDistance`, `SurfaceTypeIndex`, `BreakSpeedMph`, `UniqueIndex`, `ObjectNameHash`, `ObjectTypeIndex` matching `SmashableObjectTypes.xml`, `NumCollisionShapes` of `0` sphere / `1` OBB with 4x4 transform / `2` 568-byte convex hull with vertices, vertex-adjacency, edges and face loops, and `NumChildren` recursive debris children — `370` children across `64` parents, `827` spheres, `394` OBBs, `7` hulls), followed by `MaxGlobalIndex` (`189`), `u16 GlobalToListIndex[189]`, and per-global `ChildRenderModelIndices` (`max(1, NumChildren)` i32s each)."""
+how = """Generated-code reading of `CPhysicsDefinitionList` / `CCollObjPhysicsDefinition` serializers and full-file byte-exact parse of `media/tracks/colorado/PhysicsDefinitions.bin` (128,707 of 128,707 bytes consumed)."""
+confidence = """confirmed"""
+source = """docs/formats/PHYSICS_DEFINITIONS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82D28BA0, sub_82D34C58, sub_82D28A10, sub_829A5928, sub_82D0A958"""
+name = """smashable break speed rule and 384-slot dynamic prop pool"""
+what = """`sub_82D28BA0` converts `BreakSpeedMph` to m/s by `0.44704` (`sub_82D34C58` -> `CCollObj +2892`). `sub_82D28A10` breaks an intact prop on contact with a vehicle (`body_type == 1`) when `|v_car|^2 > break_speed_mps^2` and `break_speed_mps` is below the unbreakable cap (`BreakSpeedMph = 9999.0` marks 5 unbreakable defs including all 3 `RaceActivation` arches; discount sign `Flyer` `UniqueIndex = 346` has `BreakSpeedMph = 0.0`, `Mass = 0.20` = 20 kg, 4 spheres, 12 debris children). `CWorldCollObjMan` (`sub_829A5928`) caps active dynamic world collidable bodies at `384` (evicting oldest when full). `sub_82D0A958` loads `Ribbon_00/SmashableEffects.xml` (15 prop-stem to `effects.zip` particle pairs)."""
+how = """Generated-code reading of `sub_82D28BA0`, `sub_82D28A10`, `sub_829A5928` and `sub_82D0A958`, cross-checked against Colorado `PhysicsDefinitions.bin` and `SmashableEffects.xml`."""
+confidence = """confirmed"""
+source = """docs/formats/PHYSICS_DEFINITIONS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """1782.fiz, 193.fiz, Colorado/barnfinds.xml DoorInfo (sub_828BFD00)"""
+name = """flyer_053 and Bugatti barn .fiz coverage and barn-door collision swap"""
+what = """`flyer_053` `(6497.95, 91.70, -227.24)` is NOT a `.fiz` collision hole: tile `1782.fiz` (cell `(129, 59)`, grid cell `(1, 1)`) has triangle `0` (`Asphault2` surface `5`, category `0x0E`, route mask `0x8000`, upward normal, `y = 91.70 m`) directly beneath it, though its vertices span >110 m (centroid >9 m away). East of the Bugatti barn `(1448.0, -5363.0)` in tile `193.fiz` is a genuine `.fiz` strip boundary with zero triangles past `x ≈ 1438.5 m` (the barn at `(1418.53, -5366.79)` is covered at `y = 198.77 m`). `CActivityBarnFind::Load` (`sub_828BFD00`) reads `<DoorInfo open_id closed_id open_coll_id closed_coll_id>` for all 9 barns (`36` `GameObjs.xml` objects) so discovery swaps both render and collision objects."""
+how = """Direct tile extraction and triangle-intersection tests on `1782.fiz` and `193.fiz`; generated-code reading of `sub_828BFD00` and `barnfinds.xml` / `GameObjs.xml`."""
+confidence = """confirmed"""
+source = """docs/formats/PHYSICS_DEFINITIONS.md"""

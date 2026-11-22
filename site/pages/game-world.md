@@ -21,7 +21,8 @@ media/tracks/colorado/
   SmashableObjectTypes.xml   object types the car may smash: Fence, Flyer, Mailbox, RaceActivation
   PVSZoneSpeeds.dat          per-zone data for the visibility system
   ColorGradingLookup.dds, ColorGradingLookup_Night.dds
-  PhysicsDefinitions.bin, colorado.nav, colorado.owr, colorado.oww
+  PhysicsDefinitions.bin     binary rigid-body, break-speed and shape definitions for track props
+  colorado.nav, colorado.owr, colorado.oww
   colorado_ambience.xml, colorado_reverb.xml, colorado_soundbank_lookup.xml
   Ribbon_00/
     FilenameMap_00.dat       member names in bin.zip
