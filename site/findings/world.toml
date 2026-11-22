@@ -685,3 +685,22 @@ what = """`flyer_053` `(6497.95, 91.70, -227.24)` is NOT a `.fiz` collision hole
 how = """Direct tile extraction and triangle-intersection tests on `1782.fiz` and `193.fiz`; generated-code reading of `sub_828BFD00` and `barnfinds.xml` / `GameObjs.xml`."""
 confidence = """confirmed"""
 source = """docs/formats/PHYSICS_DEFINITIONS.md"""
+
+[[finding]]
+group = """Placements and routes"""
+base = """media/effects.zip, Ribbon_00/ParticleEmitters.xml, Ribbon_00/PostProcessingZones_Safe.xml, media/dynamicpost.zip, media/animatedobjects.zip, media/Spectators.zip, sub_825A8A70, sub_825AA7C0"""
+name = """particles, skidmarks, animated world and post-processing zones"""
+what = """`media/effects.zip` holds `333` files (`261` Version 12-14 `<Effect>` XMLs: `183` `AMB_*`, `17` `BI_*`, `10` `S2S_*`, `4` `CarDebris*`, and `29` core vehicle/world effects including `Smoke`, `Dirt1`, `Dust1`, `GravelBits`, `Grass1`, `Sparks1`, `Backfire`, plus `72` `.xds` textures). `Ribbon_00/ParticleEmitters.xml` places `2,367` entries (`132` `SimpleEmitter`, `930` `TriggerZone`, `1,305` `TriggerableEmitter`) across `48` effects. `surfaceTypes.xml` `<SkidData>` drives `CSkidMarks` (`sub_825A8A70`/`sub_825AA7C0`, pool capacities `4,000`/`9,000`/`16,000`): `49` surfaces use `TextureIndex = 0` (asphalt rubber, `MinIntensity = 0.0`), `9` use `TextureIndex = 1` (dirt/grass/gravel ruts, `MinIntensity = 0.4`), and `31` set `ShouldSpark = true`. `media/animatedobjects.zip` holds `651` files (`290` `.pgeo`, `361` `.xds`) and `media/Spectators.zip` `119` files (`56` `.anim.bin`, `40` `.skinbin`, `21` `.xds`, `1` `.dds`, `1` `spectators.xml`). `Ribbon_00/PostProcessingZones_Safe.xml` defines `16` zones (`152` 2D XZ triangles, `LerpTime` `15..30 s`) referencing `media/dynamicpost.zip` (`22` 16x16x16 `.dds` 3D LUTs and Colorado Bloom/ColorSettings/Fog/Vignette templates). Retail `TrackSettings.xml` has an uninitialized `WindDirection z = -431602080.0` (`0xCDCDCDCD`)."""
+how = """Archive inventory, XML parsing across all Colorado VFX/post archives, and generated-code inspection of `CSkidMarks` (`sub_825A8A70`, `sub_825AA7C0`)."""
+confidence = """confirmed"""
+source = """docs/specs/VFX_AND_PARTICLES.md"""
+
+[[finding]]
+group = """Placements and routes"""
+base = """default.base.bin string scan"""
+name = """no standalone GodRay, LensFlare or LensDirt subsystem classes"""
+what = """The retail executable contains no `GodRay`, `LensFlare`, or `LensDirt` class or parameter strings; sun scattering and glare come from `Fog_Templates.xml` (`SunScatterColor`, `SunScatterPower`), 4-mip `Bloom_Templates.xml`, and sky sun rendering."""
+how = """Case-insensitive string scan of `default.base.bin` and inspection of `TrackSettings.xml` and `dynamicpost.zip`."""
+confidence = """confirmed"""
+negative = true
+source = """docs/specs/VFX_AND_PARTICLES.md"""
