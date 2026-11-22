@@ -53,7 +53,7 @@ Car LOD distances live in the render scenarios ([Rendering](game-rendering.md#re
 
 ## Collision and cameras
 
-The car drives on a collision mesh of its own, not on the render models: 3,201 `.fiz` tiles of 100 m in Colorado's `bin.zip`, indexed by `Ribbon_00/Colorado_track_00.col`, about two million triangles each tagged with a surface type from `physics.zip`'s `surfaceTypes.xml`. Guard rails, barriers and invisible walls are triangles in the same tiles, mostly vertical planes about 50 m tall so a car cannot jump them, and a guard-rail wall can run on where no rail is drawn; signs, fences and other breakable props are not. Event road closures are in the same tiles too: each tile lists the track routes it has closures for, each triangle says which of those routes it belongs to, and the game keeps one route active (route 0 in free roam), so a closure collides only during its event. The format is in [COLLISION.md](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/formats/COLLISION.md).
+The car drives on a collision mesh of its own, not on the render models: 3,201 `.fiz` tiles of 100 m in Colorado's `bin.zip`, indexed by `Ribbon_00/Colorado_track_00.col`, about two million triangles each tagged with a surface type from `physics.zip`'s `surfaceTypes.xml`. Surface `Bumpiness` (`NoiseType 0..9` including `SinWave` with zeroed gradients when clamped to `[ClampMin, ClampMax]` and `2.0 * Rumble`), `Springiness` soft-ground contact, `IsPenaltySurface`, and `IsHandOfGodTriggerSurface` plus global world floor/water Y thresholds drive wheel-surface contact and resets. Guard rails, barriers and invisible walls are triangles in the same tiles, mostly vertical planes about 50 m tall so a car cannot jump them, and a guard-rail wall can run on where no rail is drawn; signs, fences and other breakable props are not. Event road closures are in the same tiles too: each tile lists the track routes it has closures for, each triangle says which of those routes it belongs to, and the game keeps one route active (route 0 in free roam), so a closure collides only during its event; both raycasts and shape casts test both the route mask and a query category mask (`0x8` and `0x2` observed directly). The format is in [COLLISION.md](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/formats/COLLISION.md).
 
 The chase camera starts from a `CameraSettings.ini` tuning block, then applies
 per-car placement overrides. Live placement must adjust the instance's
@@ -63,7 +63,7 @@ original INI-backed block does not update the cached placement. The
 those loaded values so resetting preserves another mod's tuning too.
 
 The right shoulder steps through five driving cameras: low chase, high
-chase, cockpit, hood and bumper, then back to the low chase. The chase
+chase, cockpit (gated by a 3-state cockpit availability flag), hood and bumper, then back to the low chase. The chase
 cameras orbit the car's centre of mass at a distance set by its collision
 box (not its drawn size) and start at a fixed height above the ground,
 1.80 m or 2.08 m, because the minimum and maximum of the height band
@@ -71,7 +71,7 @@ are equal (a car with a non-zero chase override for that camera, such as the
 R34's low chase, skips the band and sits at its own box top plus a
 fixed lift and its height override, 6 cm higher for the R34). The cockpit eye hangs off the
 steering wheel's position, the hood eye off one point shared by every
-car, and the bumper eye sits 1.15 m above the ground, 0.61 m behind the
+car (halving `CamNearClip` when the hood pitch flag is non-zero), and the bumper eye sits 1.15 m above the ground, 0.61 m behind the
 collision box front. Parked frame dumps of the R34 and the CR-X match
 these rules within 2 mm apart from that height. At speed, traced every
 frame over an oracle lap, the chase heading trails the car on a spring
@@ -80,10 +80,10 @@ behind in the lap's corners), the eye springs toward a constant height
 above the car's tilted ground plane behind it, so the view looks down
 more on a descent than on a climb, and the camera moves in as the speed
 layer widens the lens, by sin(F) / sin(F + ΔF) of the full angle (5.19 m
-parked, 4.48 m at 91 mph). The g layers push the eye back and tilt it up
+parked, 4.48 m at 91 mph). When `Options/CameraEffects` is disabled, `CameraPhysicsSansEffects.xml` replaces `CameraPhysics.xml` across the 24 camera-mode slots (each holding a dynamically sized list of 272-byte `<Layer>` records — `74`/`69`/`51`/`47`/`46` total and `41`/`36`/`49`/`45`/`44` enabled in base `CameraPhysics.xml`, `25`/`25`/`27`/`26`/`26` enabled in `CameraPhysicsSansEffects.xml`, `80`/`75`/`51`/`47`/`46` total in v4 — with `InputType 0..34`, `NoiseType 0..4`, `CurveType 0..4`, `OutputType 0..14`), which also receive `WorldCollision` and `CarCollision` pulses; `IsCameraCollidable` uses oriented bounding box (OBB) collision (`UseBoxCameraCollision` is unused), and chase ground clearance keeps the eye at least `0.30 m` above terrain. The g layers push the eye back and tilt it up
 under throttle, pull it forward and tilt it down up to 4° under braking.
 Replayed from the car's pose these rules hold the heading within 0.5° and
-the height within 1 mm rms. The native engine's specification is
+the height within 1 mm rms. The native engine's specification (including dual-motor gamepad rumble via `ControllerRumble.xml`, where v4 `controllerrumble.xml` keeps `<Wheel>` unscaled, scales `35` of `45` changed `<Controller>` attributes by `1 / 0.6`, and revises `4` traction/bumpiness curves) is
 [SPEC-CAMERAS](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/specs/CAMERAS.md).
 
 {{findings:world/Collision and cameras}}

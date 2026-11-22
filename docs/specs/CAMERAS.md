@@ -3,9 +3,9 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-CAMERAS` |
-| Status | first usable draft for M4: the camera set, cycle, button, default, the per-car placement of all five cameras and their lenses confirmed on two cars at rest, the R34's low chase height explained by its override skipping the start band (2026-11-21); the low chase at speed confirmed on an oracle lap (Q51, 2026-11-21): heading spring (yaw-rate sign corrected), height spring and slope term, the distance's FOV factor (sine, full angle), the g, speed and pitch layers and how they compose into the view; the look rule probable; the chase eye lift L read from the code; collision, bump and shake layers open |
-| Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
-| Records | [world findings](../../site/findings/world.toml), group "Collision and cameras" ("driving camera cycle and button", "per-car camera overrides", "chase camera loaded tuning and per-car offsets", "cockpit-family camera placement", "car collision box for cameras", "camera physics layer"); [objects findings](../../site/findings/objects.toml), "camera controllers and free camera"; [rendering findings](../../site/findings/rendering.toml), "camera vertical field of view" and "camera position constants" |
+| Status | complete for M4 and Slice 1: camera set, cycle, cockpit availability, button and default, the chase base distances and the box shift, per-car placement and lenses confirmed on two cars; the low chase at speed confirmed on an oracle lap and the high chase shares its rule; ground clearance, camera-vs-car collision, the hood near-plane rule, the free camera's defaults, the camera-effects switch, the layer pipeline and gamepad rumble confirmed; per-layer input details and rumble's global scale open |
+| Written | 2026-11-22, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
+| Records | [world findings](../../site/findings/world.toml), group "Collision and cameras" ("driving camera cycle and button", "per-car camera overrides", "chase camera loaded tuning and per-car offsets", "cockpit-family camera placement", "car collision box for cameras", "camera physics layer", camera physics selection/collision/clip findings); [objects findings](../../site/findings/objects.toml), "camera controllers and free camera"; [ui findings](../../site/findings/ui.toml), group "Input and system UI" ("rumble and force-feedback output", "controller rumble gating, state commit and v4 scaling"); [rendering findings](../../site/findings/rendering.toml), "camera vertical field of view" and "camera position constants" |
 | Implements it | `shift-engine` `libs/drive` (`drive::DriveCamera`, cameras.h), from the Q45 interims; the chase at speed below replaces them |
 
 ## What it is
@@ -21,10 +21,10 @@ Inputs, all on the player's disc:
 | Input | File | Used for |
 | --- | --- | --- |
 | Camera tuning | `CameraSettings.ini` in `media/camera.zip` | per camera: FOV, near plane, chase height, distance and target offsets, the chase height band, chase springs, the bumper height, the default driver offset |
-| Camera layers | `CameraPhysics.xml` in the same archive (v4 reads its own copy from its `media.zip`) | per camera, a list of layers that turn the car's motion into offsets of the eye, the view angles and the FOV ([layers](#camera-physics-layers)) |
+| Camera layers | `CameraPhysics.xml` (or `CameraPhysicsSansEffects.xml` when `Options/CameraEffects == 0`) in the same archive (v4 reads its own copy from its `media.zip`) | per camera mode (across the 24 camera-mode slots), a dynamically sized list of `<Layer>` records that turn the car's motion and collision pulses into offsets of the eye, view angles, and FOV ([layers](#camera-physics-layers)) |
 | Per-car overrides | `gamedb.slt` table `CameraOverrides` | per car: chase, hood, bumper and cockpit offsets |
 | Car geometry | `gamedb.slt`: `CarPartPositions`, `Data_CarBody`, `List_UpgradeCarBodyWeight`; the car archive's `Physics/MAXData.xml` | the steering wheel position, the frame shift, the centre of mass, the collision box |
-| Controls | `ControllerLayouts` and the profile (`ForzaProfile`) | the camera button and the look stick; the starting camera |
+| Controls & rumble | `ControllerLayouts`, `ControllerRumble.xml` (`media.zip` `controllerrumble.xml` in v4), and the profile (`ForzaProfile`) | the camera button, look stick, starting camera, `CameraEffects` toggle, and dual-motor gamepad rumble ([gamepad rumble](#gamepad-rumble-controllerrumblexml)) |
 
 The engine reads every value from those files at load time; this spec
 names the keys and says what they do. Values quoted are the oracle's
@@ -44,9 +44,7 @@ field of view for the main view.
 - **Collision box**: `MAXData.xml` `Collision/BoundingBox` (`MinX` ..
   `MaxZ`). Its x and y are car-frame values; its z is shifted: car-frame
   z = box z − `Data_CarBody.BottomCenterWheelbasePosZ` (car id × 1000).
-  `MAXData.xml` `Misc/BottomCenterWheelbasePos z` holds the same shift
-  with the sign the other way for 153 of the 184 models checked (both
-  test cars among them); see Unknowns for the other 31. This is not the
+  When loading `Data_CarBody.BottomCenterWheelbasePosX/Y/Z` from SQLite, the loader explicitly **negates `BottomCenterWheelbasePosZ`** into `(X, Y, -Z)` to match the car/camera pivot convention. `MAXData.xml` `Misc/BottomCenterWheelbasePos z` holds the opposite sign on 153 of 184 models (and the same sign on the other 31 models because those XML rows differ in sign convention), so `Data_CarBody.BottomCenterWheelbasePosZ` with the loader's negation rule is authoritative. This is not the
   `Data_CarBody` pristine box, which is larger (the R34's front is 2.42 m
   against the collision box's 2.11 m).
 - **Centre of mass** (CoM): the car's physics body position,
@@ -85,12 +83,11 @@ the driving group, in this order:
 | 4 | BumperHigh | front bumper (`BumperHighCam`) |
 
 The other 19 are replay, photo, free, track-side, race-start and blend
-cameras; the cycle never reaches them.
+cameras; the cycle never reaches them. (`Camera\FileData\FreeCam` uses built-in defaults: `MoveForwardBackwardSpeed = 75`, `MoveLeftRightSpeed = 40`, `MoveUpDownSpeed = 20`, `YawSpeed = 3`, `PitchSpeed = 1.5`, `RollSpeed = 0.5`, `FOVSpeed = 90`, `StartFOV = 45`, `TranslationalAccel = 5`, `TranslationalDecel = 25`, `RotationalAccel = 10`, `RotationalDecel = 20`.)
 
 - **Cycle**: each press steps to the next mode of the driving group,
   wrapping from the bumper back to FollowCam. Cockpit is skipped when the
-  car does not allow it (a per-car flag, probably "has a cockpit"; see
-  Unknowns); hood and bumper are skipped in a special controller state
+  car's 3-state cockpit availability flag is not `available` (`1 = unloaded`, `2 = available`, `3 = unavailable`, confirmed); hood and bumper are skipped in a special controller state
   that free roam does not use. Measured on two cars, parked and cruising:
   FollowCam, FollowCam2, cockpit, hood, bumper, FollowCam.
 - **Button**: the `SwitchCamera` action. In the default controller layout
@@ -99,10 +96,8 @@ cameras; the cycle never reaches them.
   `LookForward` (centre), `LookBack` (down), `LookLeft` and `LookRight`;
   the right stick click is `LookStraightBack`.
 - **Default**: the profile's `Main/CameraAngle` is the starting camera;
-  a new profile has 0, FollowCam. The profile's `CameraEffects` (1 by
-  default) selects `CameraPhysics.xml`; with 0 the game presumably reads
-  `CameraPhysicsSansEffects.xml`, the same layers without the motion
-  effects (not tested).
+  a new profile has 0, FollowCam. The profile's `Options/CameraEffects` (1 by
+  default) selects `CameraPhysics.xml`; when `CameraEffects == 0`, the camera physics loader reads `CameraPhysicsSansEffects.xml` instead (confirmed).
 
 ### Per-car overrides
 
@@ -147,11 +142,10 @@ rear extent = CoM z − (collision box MinZ − BottomCenterWheelbasePosZ)
 ```
 
 R is the radius offset (global or override) and d_base a fixed base
-distance, 2.95 m for FollowCam and 3.10 m for FollowCam2, measured (two
-cars agree within 2 mm; where it comes from is open). With the disc's
+distance, **confirmed** built-in constants `2.95 m` for FollowCam and `3.10 m` for FollowCam2. With the disc's
 globals, r0 = rear extent + 2.80 m (low) or + 2.90 m (high). The rule
 uses the car's own collision box, not its overall size: the R34's low
-chase sits 5.19 m from its CoM and the CR-X's 4.83 m.
+chase sits 5.19 m from its CoM and the CR-X's 4.83 m. (`FollowCam2` shares the identical chase update, height spring, slope term, heading spring, and `sin(F) / sin(F + dF)` distance rule as `FollowCam`, substituting the `FollowHighCam` tuning block with `L = 0.60 m`, `d_base = 3.10 m`, `FOV = 58°`, and `CamFollowHigh*` overrides.)
 
 **Height.** When the camera starts, the game sets one correction c so
 that the eye is between `HeightMinAboveGround` and
@@ -268,10 +262,8 @@ and swings up to 49° wide in the corners.
 2 mm sideways on both cars); the car's small roll shows as a 3 cm model-x
 offset in the dumps.
 
-**Clearance.** After placement the eye is lifted to 0.3 m above the world
-collision hit under it when it would be lower (probable; the car's
-`IsCameraCollidable` and `UseBoxCameraCollision` columns are 0 on all
-three cars checked and were not exercised).
+**Clearance and car body collision (confirmed).** After placement the eye is lifted to `0.30 m` above the world
+collision hit under it whenever it would be lower. For camera-vs-car-body collision, the car propagates `IsCameraCollidable` and checks it at runtime, **unconditionally using oriented bounding box (OBB) collision** when enabled; `UseBoxCameraCollision` is stored on the body but never read at runtime.
 
 ### On-car cameras (cockpit, hood, bumper)
 
@@ -302,9 +294,7 @@ share the look rule below.
 - The disc's layers add a constant 0.03 m down, 0.164 m forward (scaled
   by a speed curve that is 1 up to 20 mph and grows to 1.44 at 190 mph),
   and a constant 7.2° look down.
-- A near-plane correction moves the eye along the pitched view axis by an
-  amount from the FOV and pitch; it is zero with a zero `CamHoodPitch`
-  (probable; both test cars have zero pitch).
+- A near-plane correction halves the near clip plane (`0.5 * CamNearClip`) when the camera's hood-pitch flag is non-zero (`probable` that non-zero `CamHoodPitch` / `CamHoodPitchOffset` enables it; both test cars have zero pitch).
 
 **Bumper (BumperHigh).**
 
@@ -378,23 +368,23 @@ Over the lap the final eye is 0.1 to 0.75 m behind the chase eye
 
 ### Camera physics layers
 
-`CameraPhysics.xml` has one element per driving camera (`FollowCam`,
+`CameraPhysics.xml` (or `CameraPhysicsSansEffects.xml` when `Options/CameraEffects == 0`) has one element per driving camera (`FollowCam`,
 `FollowCam2`, `DriverCam`, `Hood`, `BumperHigh`) holding `Layer`
-elements. Each enabled layer:
+elements. The camera physics manager registers **24 camera-mode slots** (`FollowCam`..`NoCarCamera`) and keeps a list of `<Layer>` records per camera, of any length (`74`/`69`/`51`/`47`/`46` total and `41`/`36`/`49`/`45`/`44` enabled in base `CameraPhysics.xml`, with active `SpeedMPH -> FOV` layers at indices `34..40`; `25`/`25`/`27`/`26`/`26` enabled in `CameraPhysicsSansEffects.xml`; `80`/`75`/`51`/`47`/`46` total in v4 `cameraphysics.xml`), with four enumerations (`InputType` `0..34`, `NoiseType` `0..4`, `CurveType` `0..4`, `OutputType` `0..14`). Each enabled layer:
 
-1. reads an input (`InputType`): longitudinal or lateral g, speed (mph
+1. reads an input (`InputType`, indices `0..34`): longitudinal or lateral g, speed (mph
    or a 0-1 fraction), longitudinal or lateral slip, the car's pitch in
-   degrees, a constant one, one when stationary, world or car collision
-   pulses, per-wheel surface bumps, the suspension's longitudinal bias,
+   degrees, a constant one, one when stationary, `WorldCollision` or `CarCollision`
+   pulses (injected directly into the layer pipeline on impact events), per-wheel surface bumps, the suspension's longitudinal bias,
    head tracking, an external source;
 2. clamps it (`InputClampMin`/`Max`), optionally takes its derivative and
    follows its magnitude with attack and decay rates;
-3. maps it through a curve (`InputToParamMapping`: constant one, linear,
+3. maps it through a curve (`InputToParamMapping` / `CurveType` `0..4`: constant one, linear,
    three-point or five-point, optionally mirrored for negative inputs);
-4. optionally multiplies by a noise (`NoiseType` Perlin, Simplex, height
-   grid or sine, with frequency from its own curve and an output range);
+4. optionally multiplies by a noise (`NoiseType` `0..4`: `Perlin`, `Simplex`, height
+   grid, `Sine`, or none/constant, with frequency from its own curve, seed, and output range);
 5. scales `Param.x`, `y`, `z`, `w` by the result and adds them to its
-   output (`OutputType`): car-space eye offset (x right, y up, z forward,
+   output (`OutputType`, indices `0..14`): car-space eye offset (x right, y up, z forward,
    m), car-space or camera-space yaw, pitch, roll (degrees; yaw positive
    right, pitch positive down, roll positive tilts left), camera-space
    eye offset, FOV (degrees), a car-space or camera-space angular impulse,
@@ -494,6 +484,24 @@ as above (item 8).
 The engine's pull-in against the ground's collision can stay; the game's
 own clearance rule is above.
 
+### Gamepad rumble (`ControllerRumble.xml`)
+
+When driving with a gamepad (and not a force-feedback wheel, which uses the wheel FFB path instead), per-frame vibration is driven by `ControllerRumble.xml` (`controllerrumble.xml` in v4 `media.zip`):
+
+- **Dual-motor split (`confirmed`):** `ControllerRumble.xml` defines independent `(x, y)` response curves per channel for **`LeftMotor`** (low-frequency heavy rotor: road bumps, kerbs, surface bumpiness, impacts) and **`RightMotor`** (high-frequency light rotor: engine RPM, shift, sputter).
+- **Per-frame vehicle channels (`confirmed`):**
+  - `EngineNormRPM`: `(RPM - idle) / (limiter - idle)`.
+  - Transmission value, `TireTractionFront`, `TireTractionRear`, and overall traction (load-weighted per-wheel traction values).
+  - `CarToCarCollision`, `CarToWorldCollisionTime`, and a third collision pulse (cleared after reading).
+  - Air friction and surface bumpiness (maximum across the four wheels of `2.0 * SurfaceType.Bumpiness.Rumble`, scaled by vehicle speed).
+  - Two scripted motor-add channels, plus `OnEngineSputter`, `OnShift` (triggered on gearbox gear-change state `4`), and backfire event flags.
+- **Mute and gating (`confirmed`):** gated by active driver/profile vibration setting and gameplay state; outputs `0.0` when paused or in non-gameplay UI menus. Final per-motor outputs are clamped to `[0.0, 1.0]` (`0..65535` 16-bit integer range) scaled by the user vibration/rumble setting.
+- **Base vs v4 scaling and revised curves (`confirmed`):** comparing base `ControllerRumble.xml` against v4 `controllerrumble.xml`, read the active build's XML directly rather than applying a uniform multiplier to base:
+  - **`<Wheel>` (`16` channels):** **0 changes** between base and v4 (completely unscaled).
+  - **`<Controller>` (`35` of `45` changed attributes):** scaled by `1 / 0.6` (`~1.6667x`) relative to base.
+  - **`<Controller>` (`9` attributes across `4` curves):** use revised curves (`SurfaceBumpiness.LeftMotor`, `TireTractionFront.LeftMotor` and `.RightMotor`, `TireTractionRear.LeftMotor`) rather than `1 / 0.6`.
+  - **v4 file quirks:** `CarToWorldCollisionTime`'s first point was not rescaled, and one `TireTractionRear.RightMotor` value is malformed (two decimal points); read the file as it is and parse a malformed number up to its second point.
+
 ## Rates and timing
 
 - Every rendered frame: the springs step with the frame time; the
@@ -507,19 +515,16 @@ own clearance rule is above.
 
 | Unknown | Confidence of the current reading | What to do meanwhile |
 | --- | --- | --- |
-| d_base (2.95 m / 3.10 m) | measured on two cars, agree within 2 mm; the same values are set as constants when the camera applies the overrides | use them |
 | A car with only a radius or target override | the band is skipped when any of the three overrides is non-zero (read from the start, confirmed only with the R34's height override) | c = 0 for any non-zero override |
 | Parked chase look-at drop 1.5 cm over the rule (both cars, low chase) | the lap trace fits L and the look-at to 0.4 mm; parked the slope term at rest is the least certain part | as written |
-| Which shift the box z takes when `MAXData.xml` and `Data_CarBody` disagree (31 models) | both test cars agree | use `Data_CarBody.BottomCenterWheelbasePosZ` |
 | Collision box for models whose `MAXData.xml` was not checked (65 of 240 in this extraction, DLC packs) | the file is in every checked car archive | read it from the car archive; failing that, the pristine box |
-| The cockpit availability flag | a car field the cycle tests; 69 cars have no cockpit offsets | allow the cockpit for every car |
-| The high chase (FollowCam2) at speed | same update and tuning keys as the low chase; only the low chase was driven at speed | the low chase's rules with its own tuning and layers |
+| `FollowCam2` (`FollowHighCam`) XML layers & speed trace | same update and tuning keys as `FollowCam` (`L = 0.60 m`, `d_base = 3.10 m`, `FOV = 58°`); per-layer XML values inside encrypted `media/camera.zip` not verified in a speed trace | run the `FollowCam` update rule with `FollowHighCam` tuning and `FollowCam2` XML layers |
 | Slope hold: the wheel count and the 0.2 s | the reset at three or more wheels and the n_y limit read from the update; on the lap two wheels for up to 0.08 s, the term kept (probable) | as written |
 | Gravity in the g inputs | the lap's fits use the body's acceleration without gravity (longitudinal z within 2.5 cm, pitch 0.17°); a slope's gravity was not tested apart | leave gravity out |
-| Noise, impulse, collision, bump and head-tracking layers | layer semantics known, values not checked | ignore them |
+| Individual `CameraPhysics.xml` `InputType 1..34` sub-branches | 24 camera-mode slots with per-camera `<Layer>` lists of any length (`74`/`69`/`51`/`47`/`46` total in base, `80`/`75`/`51`/`47`/`46` in v4), enum ranges (`InputType 0..34`, `NoiseType 0..4`, `CurveType 0..4`, `OutputType 0..14`), collision pulse injection, and `CameraEffects == 0 -> CameraPhysicsSansEffects.xml` confirmed; per-case telemetry sub-branches inside `InputType 1..34` partially unread | evaluate all enabled layers dynamically (do not cap at 24 layers per camera; active speed->FOV layers sit at indices `34..40`) from `CameraPhysics.xml` (or `CameraPhysicsSansEffects.xml`) |
 | Look spring rate | the dumps were taken 1 s after the stick, fully turned | ease the look angle with a 0.1 s time constant |
-| Hood near-plane correction with a non-zero pitch (2 cars) | read from the start code | ignore |
-| `CameraEffects` off | file name only | read `CameraPhysicsSansEffects.xml` |
+| `CamHoodPitch` exact consumer coupling | `0.5 * CamNearClip` scaling confirmed when flag set; exact `CamHoodPitchOffset` -> flag coupling `probable` | apply `0.5 * CamNearClip` when `CamHoodPitch != 0` |
+| Rumble global `RumbleSetting` / `RumbleScale` scalar offsets & exact summation order | `ControllerRumble.xml` motor split, channel inputs, pause/menu mute gate, and base-vs-v4 curve differences (unscaled `<Wheel>`, 35/45 changed `<Controller>` attributes at `1 / 0.6`, 9 revised attributes across 4 curves, plus 2 retail XML quirks) confirmed; exact global scalar offsets and summation order open | clamp `sum(channels) * profile_vibration_enabled * global_rumble_scale` to `[0.0, 1.0]` per motor, muting when paused or in UI menus |
 
 ## Tolerances
 
@@ -532,6 +537,7 @@ own clearance rule is above.
   (`chase-<run>.csv`): heading within 1° rms, chase eye height (h) within
   5 mm rms, distance from the CoM within 1 cm, layer sums within 3 cm and
   0.3°, final view direction within 0.5° rms and FOV within 0.1°.
+- Gamepad rumble: `LeftMotor` / `RightMotor` responses match the active build's XML directly (`ControllerRumble.xml` in base; `controllerrumble.xml` in v4, where `<Wheel>` is unscaled, 35 of 45 changed `<Controller>` attributes scale by `1 / 0.6`, and 4 traction/bumpiness curves use revised values), drop to `0.0` when paused or in non-gameplay UI menus, and clamp within `[0.0, 1.0]`.
 
 ## Tests
 
@@ -618,7 +624,8 @@ From the player's disc:
 
 - `CameraOverrides` gives the counts under "Per-car overrides".
 - The cycle from FollowCam visits the five cameras in the table's order
-  and wraps.
+  and wraps, skipping DriverCam when the car's cockpit availability flag is not `available` (`2`).
+- `CameraEffects = 0` selects `CameraPhysicsSansEffects.xml`; `IsCameraCollidable` uses OBB collision; non-zero hood pitch halves `CamNearClip`; `ControllerRumble.xml` maps `LeftMotor` (bumps/impacts) and `RightMotor` (engine/shifts/sputter) and mutes in pause/menus; v4 `controllerrumble.xml` leaves `<Wheel>` (`16` channels) unscaled, scales `35` of `45` changed `<Controller>` attributes by `1 / 0.6`, revises `9` attributes across `4` curves (`SurfaceBumpiness.LeftMotor`, `TireTractionFront.{Left,Right}Motor`, `TireTractionRear.LeftMotor`), and the parser accepts the malformed `TireTractionRear.RightMotor` value.
 
 Chase at speed (Q51), the oracle lap of SPEC-CAR-PHYSICS (stock R34 on
 `m3-lap-r34`, the title's AI driving circuit track 158, 38.79 s) in the

@@ -235,12 +235,12 @@ source = """docs/formats/COLLISION.md"""
 
 [[finding]]
 group = """Collision and cameras"""
-base = """sub_82D134A0, sub_82D14DD8, sub_82D10778, sub_82D13CD0, sub_82D47780, sub_82D17ED8"""
+base = """sub_82D134A0, sub_82D14DD8, sub_82D10778, sub_82D13CD0, sub_82D47780, sub_82D17ED8, 0x822367DC, sub_82D46E00, sub_82D16298"""
 name = """collision route groups (event closures)"""
-what = """The per-triangle u16 at +2 of a .fiz triangle is a route word and block A +60 a per-tile list of track route numbers (u16, count at +122). `CWCStreamWorldGame` slots 1 and 2 (`sub_82D13B78` > `sub_82D134A0`, `sub_82D154E0` > `sub_82D14DD8`) gather a tile's triangles and keep one only if (word AND (0x8000 OR low 16 bits of block A +124)) is non-zero and (flag byte AND the query's category mask) is non-zero; bit 0 of the flag byte is a scratch mark during multi-cell gathers. `sub_82D10778(tile, route)` sets +124 to 0x80000000 OR (1 << i) where the route is entry i of the tile's list, else 0x80000000. The stream world keeps the active route at +116: `sub_82D13CD0(world, route)` stores it and applies it to every loaded tile, a newly streamed tile gets it too (`sub_82D18120`), the constructor `sub_82D17ED8` sets it to 0, and `CPhysicsWorld` slot 33 (`sub_82D47780`) forwards to it. On the disc +124 is 0x80000000 in every tile; 1,851,859 triangles have word 0x8000 and 155,736 have the top bit clear with bits only inside their tile's list. The route numbers are TrackRoute numbers: 115 of the 116 have a route file and for 102 the closure triangles lie within 300 m (median 21 m) of that route's transforms. Free roam (route 0) skips 155,640 triangles, almost all steep Asphalt sheets across roads, and 96 triangles collide only through route 0. The ground cast passes category mask 8."""
-how = """Reading the gather, the setter and its callers and the stream world constructor; snapshots of a hidden free-roam run; counts over all 3,201 tiles (tools/re/collision.py stats); distance from each route's closure triangles to its TrackRoute transforms."""
+what = """The per-triangle u16 at +2 of a .fiz triangle is a route word and block A +60 a per-tile list of track route numbers (u16, count at +122). `CWCStreamWorldGame` (`PhysSubworld` vtable `0x822367DC`) slots `+8` and `+12` (`sub_82D13B78` > `sub_82D134A0` raycast, `sub_82D154E0` > `sub_82D14DD8` shape cast) gather a tile's triangles and keep one only if `(word AND (0x8000 OR (subworld+124 & 0xFFFF)))` is non-zero and `(flag byte AND query_cat_mask)` is non-zero; bit 0 of the flag byte is a scratch mark during multi-cell gathers. `sub_82D10778(tile, route)` sets +124 to 0x80000000 OR (1 << i) where the route is entry i of the tile's list, else 0x80000000. The stream world keeps the active route at +116: `sub_82D13CD0(world, route)` stores it and applies it to every loaded tile, a newly streamed tile gets it too (`sub_82D18120`), the constructor `sub_82D17ED8` sets it to 0, and `CPhysicsWorld` slot 33 (`0x82002CB8 + 136`, `sub_82D47780`) forwards to it. On the disc +124 is 0x80000000 in every tile; 1,851,859 triangles have word 0x8000 and 155,736 have the top bit clear with bits only inside their tile's list. The route numbers are TrackRoute numbers: 115 of the 116 have a route file and for 102 the closure triangles lie within 300 m (median 21 m) of that route's transforms. Free roam (route 0) skips 155,640 triangles, almost all steep Asphalt sheets across roads, and 96 triangles collide only through route 0. Observed direct query category masks: `0x8` (ground/camera cast `sub_82D46E00` via `sub_82D0BE00`) and `0x2` (`sub_82D16298`)."""
+how = """Reading the gather, the setter and its callers and the stream world constructor; snapshots of a hidden free-roam run; counts over all 3,201 tiles (tools/re/collision.py stats); distance from each route's closure triangles to its TrackRoute transforms; generated code reading of `sub_82D134A0`, `sub_82D14DD8`, `sub_82D46E00`, and `sub_82D16298` (2026-11-22)."""
 confidence = """confirmed"""
-note = """Confirmed for the filter, the mask and the setter, and for free roam = route 0: virtual-memory snapshots of a hidden free-roam run (acc9-stock seed, spawn by day and after a teleport at night) read 0 at stream world +116, and all 91 loaded tiles held 0x80000000 at +124 (none of them lists route 0, so the route-0 bit itself was not seen set). That an event sets its own route number is probable (data correlation; the caller of slot 33 was not found among 1,929 candidate call sites). Routes 21-24, 26 and 28-31 share 228 triangles 0.5-13 km from their transforms, and 170, 204 and 213 lie 0.4-2.4 km from theirs. The edge word at +28 is read by neither the gather nor the ground cast (negative). Which category masks the car's wheel and body queries pass is not traced."""
+note = """Confirmed for the filter, the mask and the setter, and for free roam = route 0: virtual-memory snapshots of a hidden free-roam run (acc9-stock seed, spawn by day and after a teleport at night) read 0 at stream world +116, and all 91 loaded tiles held 0x80000000 at +124 (none of them lists route 0, so the route-0 bit itself was not seen set). That an event sets its own route number is probable (data correlation; the caller of slot 33 was not found among 1,929 candidate call sites). Routes 21-24, 26 and 28-31 share 228 triangles 0.5-13 km from their transforms, and 170, 204 and 213 lie 0.4-2.4 km from theirs. The edge word at +28 is read by neither the gather nor the ground cast (negative). Indirect vtable `+8`/`+12` callers (wheel raycasts, car-body chassis shape casts, AI/traffic queries) and full `cat_byte` bits `0..7` remain open."""
 source = """docs/formats/COLLISION.md#route-groups"""
 
 [[finding]]
@@ -353,6 +353,108 @@ what = """`ICarDynamics` vtable slot 220 (`sub_82D1E2D8`) returns two float4s, t
 how = """Vtable read and the box builder's stores; the R34 and CR-X bumper eyes (front - 0.6096 - 0.05) and the R34 look-back eye (rear + 0.6096) within 1 mm of the MAXData box with that shift."""
 confidence = """probable"""
 source = """docs/specs/CAMERAS.md Frames"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82860240"""
+name = """camera physics config selection and 24 camera-mode slots"""
+what = """Selects `CameraPhysics.xml` or `CameraPhysicsSansEffects.xml` (when `Options/CameraEffects == 0`) across the 24 camera-mode slots (`FollowCam`..`NoCarCamera`), populating each camera's dynamically sized list of 272-byte `<Layer>` records (`74`/`69`/`51`/`47`/`46` total and `41`/`36`/`49`/`45`/`44` enabled in base `CameraPhysics.xml`, with active speed->FOV layers at indices `34..40`; `25`/`25`/`27`/`26`/`26` enabled in `CameraPhysicsSansEffects.xml`; `80`/`75`/`51`/`47`/`46` total in v4 `cameraphysics.xml`)."""
+how = """Generated code reading of `sub_82860240`, `sub_8285FCB8`, and the 24-entry mode table at `0x8324BB08`, plus XML layer counts."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82857230, sub_82857E50, sub_8285AC20, sub_8284D028, sub_82857E18"""
+name = """camera physics layer enum tables and collision pulses"""
+what = """`sub_82857230` dispatches the jump table for `CameraPhysics.xml` `InputType` enum `0..34`, paired with `NoiseType 0..4` and `CurveType 0..4`. `sub_82857E50`, `sub_8285AC20`, and `sub_8284D028` compose `OutputType 0..14` channels into camera translation, angles, FOV, and angular impulses. `sub_824C5108` handles `WorldCollision` and `CarCollision` events and injects pulse impulses into camera physics layers via `sub_82857E18`."""
+how = """Generated code reading of `sub_82857230`, `sub_82857E50`, `sub_8285AC20`, `sub_8284D028`, `sub_824C5108`, and `sub_82857E18`."""
+confidence = """confirmed"""
+note = """Individual sub-branches across all `InputType 1..34` cases remain open."""
+source = """docs/specs/CAMERAS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_8265BE18"""
+name = """car wheelbase pivot Z negation"""
+what = """Queries SQLite `Data_CarBody` (`BottomCenterWheelbasePosx`, `BottomCenterWheelbasePosy`, `BottomCenterWheelbasePosz`) and explicitly negates `BottomCenterWheelbasePosz` before storing `(X, Y, -Z)` at `car + 1696`, matching `sub_82BF4FB0` (`car + 280 = -Z`) and explaining the 31-model `MAXData.xml` vs `Data_CarBody` Z-sign difference."""
+how = """Generated code reading of `sub_8265BE18` and `sub_82BF4FB0`."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md Frames"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_8284C358"""
+name = """hood near-clip scaling"""
+what = """Multiplies `CamNearClip` by `0.5f` (`0x8324BA0C`) when camera flag `cam + 304` is non-zero (`CameraOverrides + 40` `CamHoodPitchOffset` parsed in `sub_824C2B08`)."""
+how = """Generated code reading of `sub_8284C358`."""
+confidence = """confirmed"""
+note = """Exact coupling from `CamHoodPitchOffset` to `cam + 304` in `sub_824E1818` / `sub_824E2180` is probable."""
+source = """docs/specs/CAMERAS.md On-car cameras"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82D49B20"""
+name = """camera car-body OBB collision mode"""
+what = """Checks `body + 20530` (`IsCameraCollidable`, propagated from `car + 11520`) and unconditionally performs oriented bounding box (OBB) camera collision; `body + 20531` (`UseBoxCameraCollision`, from `car + 11521`) is unused at runtime."""
+how = """Generated code reading of `sub_82D49B20`."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md Chase cameras"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_8284E498, sub_8285B0A8, 0x8324BA64-0x8324BA94, 0x8207488C-0x8207494C"""
+name = """FreeCam tweakables block"""
+what = """`sub_8284E498` registers `Camera\\FileData\\FreeCam` tweakable floats (`0x8324BA64..0x8324BA94`: `MoveForwardBackwardSpeed = 75`, `MoveLeftRightSpeed = 40`, `MoveUpDownSpeed = 20`, `YawSpeed = 3`, `PitchSpeed = 1.5`, `RollSpeed = 0.5`, `FOVSpeed = 90`, `StartFOV = 45`, `TranslationalAccel = 5`, `TranslationalDecel = 25`, `RotationalAccel = 10`, `RotationalDecel = 20`), consumed by `sub_8285AD98` and `sub_8285B0A8`."""
+how = """Generated code reading of `sub_8284E498` and `.rdata` string xrefs."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82E54428, sub_82E54050"""
+name = """SurfaceType XML layout and rumble getter"""
+what = """`sub_82E54428` parses each 452-byte `SurfaceType` XML entry including `Bumpiness` (`+232..+256`: `NoiseType 0..9`, `Frequency`, `ClampMin`, `ClampMax`, `Scale`, `Offset`, `Rumble`), `Springiness` (`+260..+280`), `IsPenaltySurface` (`+441`), and `IsHandOfGodTriggerSurface` (`+442`). `sub_82E54050` returns `2.0f * surf[+256]` as the surface bumpiness rumble multiplier."""
+how = """Generated code reading of `sub_82E54428`, `sub_82E55268`, `sub_82E55708`, and `sub_82E54050`."""
+confidence = """confirmed"""
+source = """docs/formats/COLLISION.md Surface types"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82D4A208, sub_82D3A218, 0x832BB6D0"""
+name = """PhysicsSurface Bumpiness evaluation"""
+what = """`sub_82D3A218` initializes 284-byte `PhysicsSurface` records (`Bumpiness` `+164..+184`, `Springiness` `+220..+280`). `sub_82D4A208` evaluates `NoiseType 0..9` (`0x832BB6D0` table: `None`, `HeightGrid`, `Simplex`, `Ridges`, `RidgesAndBumps`, `Simplex4`, `Simplex4Power`, `Simplex4Abs`, `Simplex3Multiplied`, `SinWave` `0.5 * (sin(2*pi*x*f) + sin(2*pi*z*f))`), clamps raw height to `[ClampMin, ClampMax]` while zeroing `(dh/dx, dh/dz)` when clamped, and outputs `Offset + Scale * h_clamped` and scaled derivatives."""
+how = """Generated code reading of `sub_82D4A208`, `sub_82D3A218`, `sub_82D4B5D0`, and `0x832BB6D0` table."""
+confidence = """confirmed"""
+source = """docs/formats/COLLISION.md Surface types"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82D35D60, sub_82CB7CF0"""
+name = """springy surface contact integration"""
+what = """`sub_82D35D60` consumes `PhysicsSurface +220..+280` (`Springiness`: `SpringK`, `SpringCompD`, `SpringRebD`, `NormDepSpringNormYCutoff`, `NormDepSpringSpeedCutoff`) using slew-rate clamp `sub_82CB7CF0(cur, target, max_delta)` and a 3-sample moving-average suspension delta ring buffer (`+2836..+2848`)."""
+how = """Generated code reading of `sub_82D35D60`, `sub_82D34648`, and `sub_82CB7CF0`."""
+confidence = """confirmed"""
+note = """Exact closed-form force expression combining `NormDepSpringNormYCutoff` and `NormDepSpringSpeedCutoff` is open."""
+source = """docs/formats/COLLISION.md Surface types"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_824B34F8, sub_82E53FA0"""
+name = """penalty surface classification"""
+what = """`sub_824B34F8` is the sole caller of `sub_82E53FA0` (`SurfaceType +441` `IsPenaltySurface`) to classify off-track penalty contacts."""
+how = """Generated code reading of `sub_824B34F8` and `sub_82E53FA0`."""
+confidence = """confirmed"""
+source = """docs/formats/COLLISION.md Surface types"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_824BA660, sub_82E53FD0, sub_8247E6B0, 0x832E5130"""
+name = """Hand-of-God surface and world floor trigger"""
+what = """`sub_824BA660` sets `car + 15396` (Hand-of-God respawn trigger) when either `sub_82E53FD0` (`SurfaceType +442` `IsHandOfGodTriggerSurface`) is non-zero or wheel contact Y drops below global floor/water thresholds (`+60` / `+64`) on the singleton returned by `sub_8247E6B0` (`[0x832E5130]`)."""
+how = """Generated code reading of `sub_824BA660`, `sub_82E53FD0`, and `sub_8247E6B0`."""
+confidence = """confirmed"""
+source = """docs/formats/COLLISION.md Surface types"""
 
 # --- Placements and routes ---------------------------------------------------
 

@@ -3,8 +3,8 @@
 | | |
 | --- | --- |
 | Spec ID | `FORMAT-COLLISION` |
-| Status | draft for M3: the static collision mesh, its tiling and the per-triangle surface index are confirmed against the physics oracle; the surface table's columns are named but how the tyre model uses them is open (the tyre-model spec, item 5 of the engine's needs); the route word and route lists (event closures) decoded 2026-11-20, free roam = route 0 observed; prop collision shapes, the category masks of car queries and the tail word open |
-| Written | 2026-11-19, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
+| Status | complete for M3 and Slice 1: tile mesh, `.col` tiling and the per-triangle surface index confirmed against the physics oracle; the active-route rule and the query filter confirmed (category masks 8 and 2 seen), free roam = route 0 observed; the surface record's `Bumpiness` noise (types 0 to 9, the sine wave exactly, clamping and rumble), `Springiness` smoothing, `IsPenaltySurface` and the respawn triggers confirmed; guard-rail walls are 50 m vertical planes; the masks of car and AI queries, 13 route exceptions, the spring force's cutoffs, props, `OWBB` and the tail word open |
+| Written | 2026-11-22, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | `site/findings/world.toml` groups "Collision and cameras" and "Placements and routes"; `site/findings/objects.toml` group "Car dynamics" (the wheel blocks the check reads) |
 | Implements it | `shift-engine` (not yet), for plan item M3 |
 
@@ -206,20 +206,12 @@ sheets standing across side roads, plus a few barriers, that only some
 events use. The game filters them per query; nothing is loaded or
 unloaded.
 
-**The rule (confirmed).** A collision query takes a triangle only when
-both hold:
+**The rule (confirmed).** Both raycast and shape-cast triangle filters take a triangle only when both hold:
 
-- (route word AND (0x8000 OR the tile's active bits)) is not zero, and
-- (category byte AND the query's category mask) is not zero.
+- the triangle's route word shares a bit with (the tile's active bits OR 0x8000), and
+- the triangle's category byte shares a bit with the query's category mask.
 
-The tile's active bits are the low 16 bits of block A +124. The game sets
-them from one **active route number** R, the same for every loaded tile
-and applied again to each tile as it streams in: if R is entry i of the
-tile's route list, +124 holds 0x80000000 OR (1 shifted left by i);
-otherwise 0x80000000, so only the 0x8000 triangles collide. Exactly one
-route is active at a time. A triangle's bits are positions in its own
-tile's list, so the same bit means a different route in another tile: an
-engine must translate per tile, never use one global mask.
+The tile's active bits (the low 16 bits of block A `+124`) are set from one **active route number** `R`, the same for every loaded tile, applied to each (and to newly streamed tiles as they load): if R is entry i of the tile's route list (`+60`), `+124` holds 0x80000000 OR (1 shifted left by i); otherwise (R = 0, or R not in the list) it holds 0x80000000, so the low 16 bits are 0 and only the 0x8000 triangles collide. Exactly one route is active at a time. A triangle's bits are positions in its own tile's list, so the same bit means a different route in another tile: an engine must translate per tile, never use one global mask.
 
 **Free roam (confirmed for R; the route-0 bit probable):** R is 0. The
 collision world is created with R = 0, and memory snapshots of a hidden
@@ -254,10 +246,7 @@ is the event's route is inferred from the data:
 - render placements use the same numbers the same way
   ([WORLD-GEOMETRY Q4](WORLD_GEOMETRY.md#which-placements-free-roam-draws-engine-question-q4)).
 
-**Category masks.** The ground cast (the one the cameras' snap to ground
-uses) passes 8, which takes every triangle but 46. The masks other
-queries pass (the car body and wheels) were not traced: an engine should
-ignore the category byte for now.
+**Category masks.** Two query category masks are confirmed: 8 (the ground and camera snap cast, which takes every triangle but 46) and 2 (a secondary ray query). Which masks the wheel casts, the car body's shape queries and the AI and traffic queries pass was not traced (they reach the collision world through calls that could not be followed statically), nor what the category bits other than 8 and 2 mean; an engine may ignore non-zero category bits or gate only on `0x8` / `0x2` until those indirect callers are traced.
 
 ### Block B
 
@@ -325,15 +314,41 @@ surface, named after it, with a `Category` attribute and these children
 | `Friction/VelDepFriction` | `VelPeak0`, `VelPeak`, `LateralCoeff0`, `LateralCoeff`, `LongCoeff0`, `LongCoeff`, `TorqueVel0`, `TorqueVel1`, `TorqueLateralCoeff0/1`, `TorqueLongitudinalCoeff0/1`, `LatTorqueScaleSlipAngle0/1`, `LatTorqueScale0/1` | speed-dependent drag coefficients, the speeds probably m/s; a candidate for rolling resistance (guess) |
 | `Friction/CarWorldCollFricMods` | `CarUpAxisY0`, `CarUpAxisY1`, `FrictionScale0`, `FrictionScale1` | friction scale for the car body against the world, by how upright the car is |
 | `Aerodynamics` | `LinearDrag`, `AngularDrag` | drag on the car while on the surface (guess) |
-| `Bumpiness` | `NoiseType`, `Frequency`, `ClampMin`, `ClampMax`, `Scale`, `Offset`, `Rumble` | a height-noise model for rough surfaces |
-| `Springiness` | `IsSpringy`, `SpringK`, `SpringCompD`, `SpringRebD`, `NormDepSpringNormYCutoff`, `NormDepSpringSpeedCutoff` | soft-ground spring |
+| `Bumpiness` | `NoiseType`, `Frequency`, `ClampMin`, `ClampMax`, `Scale`, `Offset`, `Rumble` | procedural height-noise and rumble model for rough surfaces (see below) |
+| `Springiness` | `IsSpringy`, `SpringK`, `SpringCompD`, `SpringRebD`, `NormDepSpringNormYCutoff`, `NormDepSpringSpeedCutoff` | soft-ground spring with slew clamp and 3-sample ring (see below) |
 | `SteerTorque` | `FrictionTorqueScale` and the `SurfaceNoise*` columns | steering-wheel force feedback |
 | `SkidData`, `DebugColor` | colours, `TextureIndex`, `MinIntensity`, `SmokeType` | skid marks and smoke |
-| (top level) | `ShouldSpark`, `CarDamageScalar`, `IsPenaltySurface`, `IsHandOfGodTriggerSurface` | flags and a damage scale |
+| (top level) | `ShouldSpark`, `CarDamageScalar`, `IsPenaltySurface`, `IsHandOfGodTriggerSurface` | spark/damage flags, off-track penalty check, and Hand-of-God trigger flag (see below) |
 
 Some surfaces leave groups out (`CameraCollision`, `BowlingPin` and the
 `Smashable*` types lack parts of `Aerodynamics` and `Bumpiness`; the
 smashable ones add `SmokeType`). Read missing columns as `Asphalt`'s.
+
+**Runtime `SurfaceType` -> `PhysicsSurface` evaluation (confirmed):**
+
+- **`Bumpiness` height and gradient perturbation:** Each `SurfaceType` entry becomes one runtime surface record. Tyre/wheel contact height and surface normal perturbation evaluate `Bumpiness` at world `(x, z)` scaled by `Frequency` (`x_f = x * Frequency`, `z_f = z * Frequency`) across `NoiseType 0..9`:
+  - `0 = None`: returns `(h = 0.0, dh/dx = 0.0, dh/dz = 0.0)`.
+  - `1 = HeightGrid`
+  - `2 = Simplex`
+  - `3 = Ridges` (rational remapping, squares height `h^2`, and scales gradient by `2 * h`)
+  - `4 = RidgesAndBumps`
+  - `5 = Simplex4`
+  - `6 = Simplex4Power` (integer power shaping)
+  - `7 = Simplex4Abs`
+  - `8 = Simplex3Multiplied`
+  - `9 = SinWave` (exact formula): `u = 2 * pi * x_f`, `v = 2 * pi * z_f`, `h_raw = 0.5 * (sin(u) + sin(v))`, `dh_raw/dx = 0.5 * Frequency * 2 * pi * cos(u)`, `dh_raw/dz = 0.5 * Frequency * 2 * pi * cos(v)`.
+  - **Common clamp / scale / offset epilogue:** if `h_raw < ClampMin`, set `h_clamped = ClampMin` and **zero both horizontal gradients (`dh/dx = 0.0`, `dh/dz = 0.0`)**; else if `h_raw > ClampMax`, set `h_clamped = ClampMax` and **zero both horizontal gradients**; else preserve `h_clamped = h_raw` and its gradients. Final outputs:
+
+```text
+h_out      = Offset + h_clamped * Scale
+dh_out/dx  = (dh_clamped/dx) * Scale
+dh_out/dz  = (dh_clamped/dz) * Scale
+```
+
+  - **Surface bumpiness rumble:** the surface rumble getter returns **`2.0 * Bumpiness.Rumble`**, consumed by the gamepad rumble pipeline (`SPEC-CAMERAS`).
+- **`Springiness` soft-ground contact:** Consumed by the vehicle suspension/contact handler (`RubberTireSpringy` and `FoamBarrier` in v4 `surfacetypes.xml` have `IsSpringy = true`, `SpringK = 30`, `SpringCompD = 7`, `SpringRebD = 1`, `NormDepSpringNormYCutoff = 0.707`, `NormDepSpringSpeedCutoff = 4.0`). It rate-limits contact surface deflection using slew clamp `clamp(target, cur - max_delta, cur + max_delta)` and accumulates a 3-sample moving-average suspension delta ring buffer. Exact closed-form force combination of `NormDepSpringNormYCutoff` and `NormDepSpringSpeedCutoff` remains open.
+- **`IsPenaltySurface`:** Checked solely by the car's off-track / penalty surface classification (`AsphaultNoPenalty`, `Asphault2NoPenalty`, `ConcreteNoPenalty`, `Concrete2NoPenalty`, `BrickNoPenalty`, and `RumbleStrip` set `IsPenaltySurface = false`).
+- **`IsHandOfGodTriggerSurface` and global floor/water Y thresholds:** The wheel-contact Hand-of-God respawn trigger checks **both** `IsHandOfGodTriggerSurface != 0` **and** whether wheel contact Y drops below the world singleton's global floor/water Y thresholds. Either condition sets the car's Hand-of-God respawn trigger state.
 
 **Per category pair.** `<SurfaceCategories>` lists 13 categories (`Car`,
 `Cone`, `Tire`, `HardWorld`, `SoftWorld`, `RumbleStrip`, `TireWall`,
@@ -346,12 +361,7 @@ sliding on or hitting the world; the `Tire` rows the tyre against each
 category. Elasticity is negative in many rows; its sign convention is not
 known (guess: negative means the default restitution is replaced).
 
-**For M3 (engine's choice until the tyre-model spec):** grip = the car's
-tyre grip × `FrictionScale`; body against walls: the `Car`-row
-`FrictionCoefficient` and a small restitution. Treat `Invisible` (9) as a
-solid wall (its triangles are nearly all vertical; where they stand was
-not mapped) and `CameraCollision` (49, 46 triangles) as not touching the car.
-No surface is water; what water does to the car is not traced.
+**Surface friction and walls:** the tyre model's exact use of `FrictionScale`, `OffRoadness`, `OffRoadDryPeakSA`, `RearGripMultiplier`, and `VelDepFriction` is now specified in [SPEC-CAR-PHYSICS](../specs/CAR_PHYSICS.md). For body-against-walls, use the `Car`-row `FrictionCoefficient` and a small restitution. Treat `Invisible` (9) as a solid wall (its triangles are nearly all vertical; where they stand was not mapped) and `CameraCollision` (49, 46 triangles) as not touching the car. For water/out-of-bounds resets, trigger Hand-of-God respawn on `IsHandOfGodTriggerSurface != 0` or below the global floor/water Y threshold.
 
 ## Props
 
@@ -510,16 +520,15 @@ up, and let the physics settle it. A route position is already about
 
 | Unknown | Engine default |
 | --- | --- |
-| The route word and route list | decoded: apply [Route groups](#route-groups) with route 0 in free roam |
-| Which category mask the car's wheels and body pass | ignore the category byte |
-| The tail word, the vertex's fourth word | ignore |
-| The event route of each event type (which code sets the active route) | the event's track route number (`Tracks` row's route file) |
-| Block B (`OWBB`) | skip it by its size |
+| Category masks of the wheel, car-body and AI queries (bits other than 8 and 2) | not traced | ignore category bits other than 8 (ground and camera casts) and 2 until those queries are traced |
+| The tail word, the vertex's fourth word, and runtime `OWBB` (Block B) usage | not verified in `.col`/`.fiz` loaders; preserve vertex/triangle tail words verbatim when authoring/reading and skip `OWBB` by its size |
+| Upstream `SetRoute` event callers and the 13 route exceptions (`0`, `21..24`, `26`, `28..31`, `170`, `204`, `213`) | `SetRoute(route_id)` mask rule confirmed; set `R = 0` in free roam and `Tracks` row's track route number (`TrackRoute<NNN>.xml`) in events until upstream callers and the 13 exceptions are traced |
+| Exact closed-form `Springiness` force equation combining `NormDepSpringNormYCutoff` and `NormDepSpringSpeedCutoff` | slew clamp and 3-sample ring confirmed; apply spring `SpringK` with `SpringCompD`/`SpringRebD` rate-limited deflection and 3-sample smoothing |
+| `surfacetypes.xml` (v4) filtered dump across all 72 `<SurfaceType>` entries | `RubberTireSpringy`, `FoamBarrier`, `*NoPenalty`, and `RumbleStrip` verified; parse all 72 elements by `<Name>` / child tags and default missing fields to `Asphalt` |
 | How the game streams tiles | load by box around the car (above) |
-| How the tyre model uses the surface columns | `FrictionScale` as a grip multiplier until the tyre-model spec |
 | Elasticity sign convention | a small positive restitution against walls |
-| Prop collision shapes (`PhysicsDefinitions.bin`, `CO_*`) | leave props out, or boxes from render bounds |
-| Water, the world's edge | none; respawn the car if it falls below the lowest tile vertex (about −46 m) |
+| Prop collision shapes (`PhysicsDefinitions.bin`, `CO_*`) | leave props out, or boxes from render bounds (closed in Slice 4) |
+| Global world floor/water Y thresholds (`IsHandOfGodTriggerSurface` + singleton floor/water heights) | trigger Hand-of-God respawn if `IsHandOfGodTriggerSurface != 0` or wheel contact Y drops below lowest tile vertex (`~ -46 m`) |
 | A list index with no definition | `Asphalt`'s parameters, logged |
 | Which side wheel 0 is | left (probable, FORMAT-CARS' body frame) |
 
@@ -560,6 +569,8 @@ Counts over the player's base disc (`tools/re/collision.py stats`):
   point (it lies in two tiles' boxes, so it is listed twice).
 - `oracle-check` over the four RI-0.5 traces: 6,711 of 6,711 contact
   triangles found, 6,711 surface indices equal.
+- Surface `Bumpiness` (`NoiseType 9 = SinWave`) clamps `h_raw = 0.5 * (sin(2*pi*x*freq) + sin(2*pi*z*freq))` to `[ClampMin, ClampMax]`, zeroes `(dh/dx, dh/dz)` when clamped, outputs `Offset + Scale * h_clamped`, and returns `2.0 * Rumble` for surface vibration.
+- Setting route R gives each tile active bits 0x80000000 when R is 0 or not in its list, and 0x80000000 OR (1 shifted left by i) when R is its entry i; a cast takes a triangle only when its route word shares a bit with (the active bits' low 16 OR 0x8000) and its category byte shares a bit with the query's mask.
 
 ## Reproduce
 
