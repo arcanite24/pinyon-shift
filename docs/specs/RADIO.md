@@ -3,10 +3,10 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-RADIO` |
-| Status | draft: files, name resolution, decoding, counts and the cycle order confirmed; the background rule, shuffle, ident and DJ sequencing, levels and the popup measured on two oracle runs (probable); the start station, the picker's exact rule, ducking, the new-track popup and the 3D location stations open |
-| Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
-| Records | [audio findings](../../site/findings/audio.toml), groups "Radio banks and playlists", "Radio presentation" and "Radio playback"; group "Mixer and output" ("mixer snapshots multiply") |
-| Implements it | `shift-engine`, audio module (not yet) |
+| Status | complete for Slice 2: files, name resolution, `EN` VO fallback, decoding, counts, cycle order, `ForzaProfile` persistence keys/defaults, and exact music/ident/DJ level and ducking math confirmed; background rule, shuffle, ident and DJ sequencing, and popup measured on two oracle runs (probable); start-station override in fresh seeds, picker weights, new-track popup and 3D location stations open |
+| Written | 2026-11-20 (updated 2026-11-21), specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
+| Records | [audio findings](../../site/findings/audio.toml), groups "Radio banks and playlists", "Radio presentation", "Radio playback", "Audio engine" ("mixer snapshots multiply") and "Mixer and output" |
+| Implements it | `shift-engine`, `libs/audio` |
 
 ## What it is
 
@@ -87,9 +87,10 @@ file entry's `SoundBankIndex`. With that rule every name resolves (counts
 below). Matching by the truncated bank name fails for 133 to 147 names
 per player station.
 
-**Languages.** The disc has VO banks for EN, BR, FR and MX, but info files
-for 15 languages. Interim rule: use the player's language when its bank
-exists, else EN.
+**Languages (confirmed).** The disc has VO banks for `EN`, `BR`, `FR` and
+`MX`, and info files for 15 languages. Confirmed from the radio loader:
+when the player's locale lacks a VO bank, the game falls back directly to
+`RadioSoundbankInfo_VO_EN.xml` and `Radio_VO_EN.fsb`.
 
 **Decoding.** Each MPEG sample is a run of Layer III frames. Short samples
 can carry padding between frames, which must be dropped before FFmpeg's mp3
@@ -269,51 +270,73 @@ about 1 s of the press; the fade itself was not resolved.
 
 ## Mixing (item 3)
 
-### Levels
+### Levels (confirmed)
 
-The radio's level is a product of:
+Confirmed from the radio system's volume updater: all three radio stems
+share a common bus gain (`base_gain`), and each stem multiplies it by its
+own `RadioSystem.xml` `<System>` level and modifiers:
 
 ```text
-radio gain = musicLevel x masterLevel x RADIO VOLUME option
-             x GameMusic level of each active snapshot group
+base_gain     = masterLevel
+                x Main/RadioVolume
+                x station_fade
+                x level_fade
+                x snapshot_gain(GameMusic)
+                x station.volume
+
+music_gain    = base_gain x musicLevel    x duck_state
+ident_gain    = base_gain x identLevel
+dialogue_gain = base_gain x dialogueLevel x snapshot_gain(DJModifier)
 ```
 
 | Factor | Where |
 | --- | --- |
-| Music level and master level | `System musicLevel`, `masterLevel`; idents and DJ lines use `identLevel` and `dialogueLevel` instead of `musicLevel` (probable) |
-| Free-roam level | `GameMusic` in the `FreeRoam` snapshot (Gameplay group); the player's engine is `FocusCar` in the same snapshot |
-| Place | `GameMusic` in the Location group (`Festival` is lower than the others) |
-| Speed | `GameMusic` in `TopSpeed` and `LowSpeed` (Speed group; slightly louder at top speed) |
-| Speech | `SatNavPlaying` (SatNav group) and `VOPlaying` (VO group) lower the music |
-| Game states | `Paused`, `Loading`, `UIExterior`, `RaceEncounter` and `Barnfind` (Gameplay group) lower the music |
+| System stem levels | `RadioSystem.xml` `System` attributes `masterLevel`, `musicLevel`, `identLevel`, `dialogueLevel` (confirmed) |
+| Profile radio volume | `ForzaProfile` key `Main/RadioVolume` (`float`, `0..1`, default `1.0`); `Main/SFXVolume` (`float`, `0..1`, default `1.0`) scales SFX independently against radio |
+| Station & transition fades | `station_fade` (crossfade on station change) and `level_fade` (fade-up / fade-down on events); `station.volume` from the station element |
+| Music ducking | `duck_state` slews toward `System duckValue` over `duckFadeDownTime` while a DJ line plays and returns to `1.0` over `duckFadeUpTime`; applies to **music only** (not idents or DJ lines) |
+| Snapshot categories | `GameMusic` product across all 9 snapshot groups ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)); DJ dialogue additionally multiplies `DJModifier` |
+| Master DSP | Radio output joins the 5.1 master bus and passes through the master RMS compressor (LFE bypassed, normal or TV set via `Main/PlaybackSystem`) and soft saturator ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)) |
 
-Snapshot groups multiply (findings "mixer snapshots multiply"), and each
-snapshot fades to its level over its `fadetime`. The `AudioEngineConfig.xml`
-`gameMusic` level measured no effect in free roam (findings) and
-should be ignored.
+Snapshot groups multiply and clamp to `[0, 1]` ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)),
+and each snapshot fades to its level over its `fadetime`. The
+`AudioEngineConfig.xml` `gameMusic` level measured no effect in free roam
+(findings) and should be ignored.
 
-**Measured.** Parked at idle in free roam, the radio played stereo on the
-front left and right channels only (centre, LFE and surrounds carried the
-engine and the world), at 0.08 to 0.10 RMS per front channel against 0.008
-for the idling engine alone. **The radio sits about 20 dB above an idling
-engine.** The level under throttle was not captured.
+**Measured.** Parked at idle in free roam at default profile volumes
+(`Main/RadioVolume = 1.0`, `Main/SFXVolume = 1.0`), the radio played
+stereo on the front left and right channels only (centre, LFE and
+surrounds carried the engine and the world), at 0.08 to 0.10 RMS per
+front channel against 0.008 for the idling engine alone. **The radio sits
+about 20 dB above an idling engine.** The level under throttle was not
+captured.
 
 ### Ducking
 
 | When (snapshot) | What drops |
 | --- | --- |
-| A DJ line plays (`RadioDJSpeaking`) | the player's engine (`FocusCar`) and sat-nav; not the music |
+| A DJ line plays (`RadioDJSpeaking`) | the player's engine (`FocusCar`) and sat-nav; music ducks via `duckValue` above rather than the snapshot |
 | A festival update (`RadioFestivalUpdate`) | the engine, and the music a little |
-| Sat-nav speaks (`SatNavPlaying`) | the music, and the engine less |
+| Sat-nav speaks (`SatNavPlaying`) | the music, and the engine less (ignored while `RadioDJSpeaking` or `RadioFestivalUpdate` is active) |
 | Story speech (`VOPlaying`) | the music and the engine |
 | Pause, loading | the music |
 
 Each snapshot fades to its `destvolume` over its `fadetime` and back over
-its `returnfadetime`. `System duckValue`, `duckFadeDownTime` and
-`duckFadeUpTime` hold a separate music duck. Interim rule: duck the music
-to `duckValue` under a DJ line with those fades. The captures under the two
-DJ lines did not settle it, because the line and the new track's intro
-overlap.
+its `returnfadetime`.
+
+### Profile persistence (`ForzaProfile`, confirmed)
+
+The game saves and restores the player's radio and master audio options in
+`ForzaProfile` under the following keys and defaults:
+
+| Profile key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Main/RadioStation` | `int` | `0` | Selected station index (`0` = Bass Arena, `1` = Pulse, `2` = Rocks, `3` = Off) |
+| `Main/RadioDJ` | `bool` (`int`) | `1` (on) | Enables or disables DJ regular dialogue breaks |
+| `Main/RadioVolume` | `float` | `1.0` | Radio master volume slider (`0.0..1.0`) |
+| `Main/SFXVolume` | `float` | `1.0` | Non-music SFX master volume slider (`0.0..1.0`) |
+| `Main/PlaybackSystem` | `int` | `0` | Master compressor profile (`AudioEngineConfig.xml` normal vs TV set, [SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)) |
+| `Main/SatNav` | `bool` (`int`) | `1` (on) | Enables or disables Sat-Nav voice prompts |
 
 ## HUD (item 4)
 
@@ -365,7 +388,9 @@ Per station: the current clip (track, ident or DJ line), the next track,
 the position in each playing clip, the recently played lists for
 `noRepeat`. For the radio: the selected station (or off), the popup and its
 timer, and the duck level. Positions advance only while a station is
-selected. Nothing is saved but the selected station (profile option).
+selected. Saved in `ForzaProfile`: `Main/RadioStation`, `Main/RadioDJ`,
+`Main/RadioVolume`, `Main/SFXVolume`, `Main/PlaybackSystem` and
+`Main/SatNav`.
 
 ## Rates and timing
 
@@ -379,17 +404,14 @@ section); an engine should time the popup in seconds, using the console's
 
 | Unknown | Confidence of the rule given | Do meanwhile |
 | --- | --- | --- |
-| The start station in free roam (off once, Rocks once from one seed; run A ended on Rocks, no carried state found) | open | the profile's option, else Bass Arena |
+| The start station in free roam (off once, Rocks once from one seed; run A ended on Rocks, no carried state found) | open | load `Main/RadioStation` from `ForzaProfile` (default `0` = Bass Arena) |
 | The popup's console duration (4.2 s from a 1/30 s step at 30 frames a second) and whether its delay is counted the same way | probable | 4 s, 1 s delay |
 | Which Rocks track followed `R3_BackOfYourNeck` in run A (`R3_AwayFromHere` or `R3_Animal`) | probable (`AwayFromHere`) | no change to the rules |
-| The radio's level under throttle | not measured | set by ear against the idling-engine ratio |
+| The radio's level under throttle | not measured | use the confirmed level chain feeding the master compressor/saturator |
 | The 5 s excess on one Bass Arena return (next track under a DJ line) | open | the background rule as given |
 | The picker: weights, `noRepeat` window, whether DJ lines follow every track | probable | uniform shuffle with the `noRepeat` window; a DJ line after each ident if it fits before `EventStart` |
-| Music ducking under DJ lines (`duckValue`) | probable | duck to `duckValue` with its fade times |
 | The station-change fade | probable | `stationChangeFadeTimeUser` out and in |
 | The new-track popup | probable | `HUDNewTrackDisplayDelayFreeRoam` after a track starts |
-| Whether `identLevel` scales idents | probable | apply it |
-| A language without its own VO bank | open | EN |
 | Special, immediate and festival DJ lines; interviews; vox pops (`RadioDJVoxPops.xml`) | out of scope for M4 | omit |
 | The 3D location stations, the rally radio mode of v4 | out of scope for M4 | omit |
 

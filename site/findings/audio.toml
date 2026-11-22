@@ -78,13 +78,13 @@ source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and lefto
 
 [[finding]]
 group = """Audio engine"""
-base = """AudioMixerSnapshots.xml snapshot groups"""
-v4 = """same"""
+base = """AudioMixerSnapshots.xml, 0x82138530-0x821386B0, sub_82BB5570, sub_82BA71B8, sub_82BAE140, sub_82BB8770, sub_82BA7068"""
+v4 = """adds 22nd category `RallyCoDriver` in `media.zip`"""
 name = """mixer snapshots multiply"""
-what = """Each snapshot (FreeRoam, Race, Paused, InTunnel, MainTown and others) names a `group`, and its children set each category's `destvolume`. Snapshots of different groups (Gameplay, Location, Speed, Radio, VO and others) are active together and their levels multiply: halving the engine's level in every snapshot made it near silent, while halving it only in the 17 Gameplay snapshots measured 0.042 RMS against 0.057 (engine alone; 0.025 at a quarter). The host's F6 audio mixer scales the Gameplay group only."""
-how = """Generated file overlay; native PCM capture (`audiocapture`) in free roam with every other category at 0."""
-confidence = """probable"""
-source = """docs/REVERSE_ENGINEERING.md@fc1751fe2a38 Developer options and leftover systems"""
+what = """`AudioMixerSnapshots.xml` defines 39 snapshots across 9 groups (`Location`, `Speed`, `Gameplay`, `Impact`, `SpeedZones`, `VO`, `Reverb`, `Radio`, `SatNav`; enum table `0x82138530`-`0x821386B0`) and 21 categories (22 in v4 with `RallyCoDriver`). `CAudioDynamics` (`sub_82BB5570`, `sub_82BA71B8`, `sub_82BAE140`, `sub_82BB8770`) keeps a 9 × 21 gain matrix initialized to 1.0 (startup applies `LowSpeed`, `FreeRoam`, `VONotPlaying`, `AverageSpeedExit`, `NotInTunnel`, `RadioNormal`, `SatNavNotPlaying`), ramps each active cell linearly in real time over `fadetime` (falling back to the outgoing snapshot's `returnfadetime` when `fadetime == 0`), holds for `returntime` before returning to 1.0 over `returnfadetime`, and clamps the product across all 9 groups to [0, 1]. Priority overrides in `sub_82BAE140`: `VOPlaying` substitutes `VOPlayingOnUIExterior` during `UIExterior`/`Paused`, `SatNavPlaying` is ignored during `RadioDJSpeaking`/`RadioFestivalUpdate`, `Barnfind`/`VOPlayingInstant` block ordinary VO switches, and transient `Gameplay` states (`Paused`, `PausedMultiplayer`, `Loading`, `Rewind`) preserve the return-to snapshot. `DynamicsData` (`sub_82BA7068`) fires `Crash` on a single-update speed drop > 10 mph from > 50 mph (latched until speed > 5 mph), switches `TopSpeed`/`LowSpeed` at 0.70 × car top speed (default 140 mph), and drives a 200 Hz music high-pass filter."""
+how = """Generated file overlay and native PCM capture (`audiocapture`) in free roam; reading `AudioMixerSnapshots.xml` (base and v4) and the generated code of `CAudioDynamics`."""
+confidence = """confirmed"""
+source = """docs/specs/AUDIO_EVENTS.md; docs/REVERSE_ENGINEERING.md@fc1751fe2a38 Developer options and leftover systems"""
 
 [[finding]]
 group = """Audio engine"""
@@ -271,6 +271,100 @@ confidence = """confirmed"""
 source = """docs/specs/REWIND.md"""
 
 [[finding]]
+group = """Mixer and output"""
+base = """AudioEngineConfig.xml, sub_82BACD98, sub_82BA54A0, sub_82BAD390, sub_82BAC148"""
+v4 = """v4 `media.zip` overrides `gameBackfire` (0.5 -> 1.0) and `backfireReverbWetSendOverride` (-60 -> -7000)"""
+name = """master RMS compressor and soft saturator"""
+what = """Two custom FMOD DSP units run in series on the 5.1 master bus at 48 kHz in 256-sample blocks. `CustomCompressorEffect` (`sub_82BACD98`, read callback `sub_82BA54A0`) bypasses LFE (channel 3), ramps gain linearly across each block while accumulating `(level * x)^2` into a 12-block RMS ring (~64 ms), computes `(threshold + (rms - threshold) * ratio) / rms` above threshold, and smooths the gain with `attack` and `release` time constants; `Main/PlaybackSystem` chooses between the normal (`compressor*`, ratio 0.25) and TV (`compressor*TV`, ratio 0.15) sets in `AudioEngineConfig.xml`. `CustomSaturatorEffect` (`sub_82BAD390`, read callback `sub_82BAC148`) runs next: with `t = 1 - saturatorSaturation` (0.10) and `a = |x| * level`, it passes `a <= t` linearly and soft-clips `a > t` to `a / (1 + a - t)` times `sign(x) * gain`."""
+how = """Generated code of the two DSP constructors and read callbacks; reading `AudioEngineConfig.xml` on base disc and v4."""
+confidence = """confirmed"""
+source = """docs/specs/AUDIO_EVENTS.md"""
+
+[[finding]]
+group = """Mixer and output"""
+base = """GlobalDSPConfig.xml, CockpitDSPConfig.xml, sub_82BA9100, sub_82BA9CF0"""
+v4 = """same"""
+name = """car-bus GlobalDSPConfig EQ and unused CockpitDSPConfig.xml"""
+what = """Standalone `media/audio/CockpitDSPConfig.xml` is never opened or named in `default.xex`. Instead `sub_82BA9100` reads `media/audio/GlobalDSPConfig.xml` (`CockpitDSPConfig` 4 bands with `Bypass..Bypass3` all 1 on disc, `RewindDSPConfig` active, and `ThreeTwoOneDSPConfig` active between `FilterStartTime=6.5` and `FilterEndTime=9.5`), and `sub_82BA9CF0` slews one FMOD `ParamEQ` on `AllCarsEmissionGroup` at 44,000 Hz/s (`Center`), 10 octaves/s (`Bandwidth`), and 6.0 /s (`Gain`)."""
+how = """String search over decoded `default.xex` (`CockpitDSPConfig.xml` has zero references); generated code of `sub_82BA9100` and `sub_82BA9CF0`; reading both XML files."""
+confidence = """confirmed"""
+source = """docs/specs/AUDIO_EVENTS.md"""
+
+[[finding]]
+group = """Mixer and output"""
+base = """GlobalRolloffs.xml, GlobalRolloffsTraffic.xml, sub_82BBF128, sub_82BA7F38"""
+v4 = """same"""
+name = """6-point 3D distance rolloffs, replay FOV scaling and clamps"""
+what = """`sub_82BBF128` builds FMOD custom 6-point piecewise-linear rolloff curves from `GlobalRolloffs.xml` (player/AI cars) and `GlobalRolloffsTraffic.xml` (traffic): `(0, 1.0)`, `(minDist*s, 1.0)`, `(maxDist*s, 0.35)`, `(beginFadeToZeroDist*s, 0.10)`, `(fadeToZeroDist*s, 0.05)`, `(fadeToZeroDist*s + 100, 0.0)`. In Replay mode with `lockRolloffToCamFOV` set, zoom scales distance by `s = 1 + clamp((fov - ref) * -1.88679, 0, 1) * 0.45`; otherwise `s = 1`. `CAudioEmission::Set3DAttributes` (`sub_82BA7F38`) clamps emitter position components to [-20000, 20000] m and velocity components to [-300, 300] m/s."""
+how = """Generated code of `sub_82BBF128` and `sub_82BA7F38`; reading both rolloff XML files."""
+confidence = """confirmed"""
+source = """docs/specs/AUDIO_EVENTS.md"""
+
+# ------------------------------------------------------------- Event projects
+
+[[finding]]
+group = """Event projects"""
+base = """media/audio/**/*.fev (34 files)"""
+v4 = """same"""
+name = """FEV1 binary layout and base-disc census"""
+what = """All 34 `.fev` files on the base disc are little-endian `FEV1` projects: 32 at version `0x00400000` and 2 at `0x00370000` (`cars/Engines/Damage/Damage.fev`, `cars/ExhNoise/ExhNoise.fev`). Across all 34 files there are 1,093 events (418 complex `0x08`, 675 simple `0x10`), 1,032 sound definitions, 4,342 sound-definition entries (4,242 wavetable `type=0` pointing to `(wavebank_name, subsound_index)` in `.fsb`, 96 silence `type=2`, 4 programmer sound `type=3` in `VO_*.fev`), 0 embedded reverbs, 5 category paths (`master`, `master/LFE`, `master/Reverb`, `master/VO`, `master/music`), and 6 DSP envelope units (`Speaker Level`, `FMOD Tremolo`, `FMOD Lowpass Simple`, `FMOD Highpass`, `FMOD Lowpass`, `FMOD Flange`)."""
+how = """Parsed all 34 base-disc `.fev` files byte-exact to their trailing `comp` chunk."""
+confidence = """confirmed"""
+source = """docs/specs/AUDIO_EVENTS.md"""
+
+[[finding]]
+group = """Event projects"""
+base = """sub_82BC35A0, sub_82BD0BB0, sub_82BD1B30, sub_82BD2310, sub_82BC0AC8, sub_82BBC9A0, sub_82BCB8F8, sub_82BBD0C8, sub_82BCBA80, sub_82BBC698, sub_82BCB770, sub_82BBC868, sub_8248F3A8, sub_82486DF0, sub_82BAF340, sub_82BD35B8, sub_82BD3918, sub_82BD4970, sub_82BD5178, sub_82BD5450, sub_82BC8AC0, sub_82BBC320, sub_82BBC4F0, sub_82BCB5F0, sub_82BC05A8, sub_82BD2DE0, sub_82BBFFE0"""
+v4 = """v4 `media.zip` adds rally surfaces to `SurfaceChanges.xml` and `CollisionData.xml`"""
+name = """vehicle and collision FMOD event drivers"""
+what = """Each vehicle audio component drives its `.fev` project from car physics state: tyres (`sub_82BC35A0`, `sub_82BD1B30`, `sub_82BD2310`; `Tires.xml` 42 surfaces across 5 LOD1/5 LOD2 groups and 18 `SurfaceIndex` values, `SurfaceChanges.xml` 581 pairs); wind (`sub_82BC0AC8`); transmission & shifts (`sub_82BBC9A0`, `sub_82BCB8F8`, `L0..L3`); turbo & blow-off valve (`sub_82BBD0C8`, `sub_82BCBA80`: BOV fires on rising edge of `TurboBlowoffValveOpen` -> `_Hi` when `TurboPSI > 13.0`, `_Lo` when `4.5 < TurboPSI <= 13.0`, silent `<= 4.5`); supercharger (`sub_82BBC698`, `sub_82BCB770`, `CSC`/`Roots_TwinScrew` `L1..L3`); suspension bottom-out (`sub_82BBC868`, 4 per-wheel cues when `Force != 0`); backfire (`sub_8248F3A8` queries SQLite `BackfireLevels` by `ExhaustLevel` and `CamLevel` for level 0..3 -> `BackfireTimerConfig.xml` `sub_82486DF0` and `BackfireVolumeConfig.xml` `sub_82BAF340`; stock `(0,0)` is level 0 silent); collisions and glass (`sub_82BD35B8`, `sub_82BD3918`, `sub_82BD4970`, `sub_82BD5178`, `sub_82BD5450`: `CollisionData.xml` 615 pairs, `MSBetweenDiffCollisions = 75`, speeds × `2.2369` clamped to `299` mph, 5 glass events in `Glass.fev`); plus `ActiveAero` (`sub_82BC8AC0`), `ElectricEngine` (`sub_82BBC320`), `EngineLFE` (`sub_82BBC4F0`, `sub_82BCB5F0`, octave pitch from 4,000 rpm), `Damage`/`ExhNoise` (`sub_82BC05A8`, `sub_82BD2DE0`), and `Reflections` (`sub_82BBFFE0`)."""
+how = """Generated code of each car-audio component, SQLite query on `merged.slt`, and parsing all car/collision XMLs and `.fev` projects."""
+confidence = """confirmed"""
+source = """docs/specs/AUDIO_EVENTS.md"""
+
+[[finding]]
+group = """Event projects"""
+base = """media/audio/cars/Horns/Horns.fev"""
+v4 = """same"""
+name = """Horns.fev is unused"""
+what = """`Horns.fev` (12 simple events `HornA_Short` through `HornF_Long`) is never opened or referenced anywhere in `default.xex` or in any XML or flow archive on the base disc. The only horn strings in the executable (`HonkHorn`, `VehicleHorn`) belong to unreachable Forza Motorsport 4 Autovista UI code."""
+how = """String search over decoded `default.xex` and all XML/flow archives on the base disc."""
+confidence = """confirmed"""
+negative = true
+source = """docs/specs/AUDIO_EVENTS.md"""
+
+[[finding]]
+group = """Event projects"""
+base = """media/audio/cars/Tires/Tires.fev HeavyBrakingLayer"""
+v4 = """same"""
+name = """Tires.fev HeavyBrakingLayer has zero sound instances"""
+what = """`HeavyBrakingLayer` exists as a complex event in `Tires.fev` and `sub_82BC8D88` reads `HeavyBrakingThreshold`/`HeavyBrakingSensitivity` from `_ET.xml`, but the event has zero sound instances on the base disc and produces no audio."""
+how = """FEV1 parse of `Tires.fev` and generated code of `_ET.xml` loader `sub_82BC8D88`."""
+confidence = """confirmed"""
+negative = true
+source = """docs/specs/AUDIO_EVENTS.md"""
+
+[[finding]]
+group = """Event projects"""
+base = """321VolumeConfig.xml, sub_82BAB6C8, sub_82BB5A10, sub_831CFFE0"""
+v4 = """same"""
+name = """race-start countdown audio config"""
+what = """`sub_82BAB6C8` reads `media/audio/321VolumeConfig.xml` (one `<Shot>` entry with all 12 category multipliers at 1.0 on disc) and `sub_82BB5A10` applies it during the 3-2-1 start sequence alongside `ThreeTwoOneDSPConfig` in `GlobalDSPConfig.xml` (`FilterStartTime = 6.5`, `FilterEndTime = 9.5`) and `UIInGame/UI/HorizonCountdowns` (`321MomentStart*` fired from `sub_831CFFE0`)."""
+how = """Generated code of `sub_82BAB6C8`, `sub_82BB5A10` and `sub_831CFFE0`; reading `321VolumeConfig.xml` and `UIInGame.fev`."""
+confidence = """confirmed"""
+source = """docs/specs/AUDIO_EVENTS.md"""
+
+[[finding]]
+group = """Event projects"""
+base = """sub_82BB32C0, AMB_Default.fev, AMB_Festival_Ambience.fev, AMB_Quads.fev, Colorado_Festival.fev, Triggerable_Events.fev, ColoradoRibbon_00.xml"""
+v4 = """same"""
+name = """open-world ambience and ribbon audio"""
+what = """Colorado ambient beds and scripted events span five `.fev` projects (95 events total) plus three homespace projects (`AMB_FA_Autoshow`, `AMB_FA_Paintshop`, `AMB_FA_Workshop`, 16 events) and `ColoradoRibbon_00.xml`, driven by `COpenWorldAmbience`, `CAmbientAudio` and `COpenWorldReverb` (`sub_82BB32C0`) with parameters `CurrentTime` (0..86400 s), `CarSpeed`/`Speed`, `InRace`, `PreRaceAmbience`, `RadioIsPlaying`, `CameraType`, `CrowdExcitement`, `CrowdSize`, `Multiplayer`, and aircraft `Bank`/`Pitch`/`ClimbAngle`/`Speed`."""
+how = """FEV1 parse of all eight ambient projects; generated code string/parameter scan of `0x82B980D8`-`0x82BA5400` and `sub_82BB32C0`."""
+confidence = """probable"""
+source = """docs/specs/AUDIO_EVENTS.md"""
+
+[[finding]]
 group = """Speech and ambience banks"""
 v4 = """same"""
 name = """Rally co-driver speech banks"""
@@ -414,14 +508,13 @@ source = """docs/LOW_SPEC_BACKLOG.md LS-1.8"""
 
 [[finding]]
 group = """Audio engine"""
-base = """sub_82BB5918"""
+base = """sub_82BB5918, media/audio/UI/ui4audio.xml"""
 v4 = """sub_82C74230"""
 name = """UI sounds by name"""
-what = """`media/audio/UI/ui4audio.xml` maps each UI sound name to a group and cue in the `UIInGame` event project. The achievement event (`MiniAchieve`) maps to the silent `Blank` cue, so the title plays nothing on an unlock; its HUD notifications use `UIInGame/UI/HorizonHud` cues such as `HUD_General_Notification_Reward` (sponsor and flyer rewards). With `UIInGame` already loaded by the title, the audio manager's named-cue factory (vtable +300) creates that cue from inside `CAudioEngine::Update`, and it plays."""
-how = """Reading the XML; Pinyon's unlock sound hook on a render route (`achievements.sound` reports the cue created and played)."""
-confidence = """probable"""
-note = """The cue is created and play is called; that it is audible has not been checked with an audio capture."""
-source = """src/pinyon_shift_runtime_hooks.cpp UpdateUiSounds; docs/ACHIEVEMENTS_UI_BACKLOG.md AC-0.4"""
+what = """`media/audio/UI/ui4audio.xml` holds 762 `<event>` entries (757 in `<defaults>` and 5 in three `<override>` blocks bound to scenes `924_POST_RACE`, `244_C_CAL_EVENTRESULTS`, and `075_SHOWROOM_HOMESPACE`) mapping UI sound names to `(group, cue)` in `UIInGame.fev` (15 groups) and `gamemodes/General.fev` (`General/SpeedCamera`, 2 events). The file is not strict XML: 10 leftover FM4 `VO_SEASON_OUT_*` lines carry duplicate `cue="Blank" cue="<Tier>"` attributes (the first `Blank` wins, making them silent), and `VO_PopUp_OthersStorefront` (also `Blank`) misspells `group` as `ggroup`. With first-attribute precedence, all 382 non-Blank entries resolve to events in `UIInGame.fev` or `General.fev` (380 are `Blank`, 14 carry `isLooping="true"`). The achievement event (`MiniAchieve`) maps to `Blank`; HUD notifications use `UIInGame/UI/HorizonHud` cues such as `HUD_General_Notification_Reward`."""
+how = """Tolerant XML parse and cross-check against `UIInGame.fev` and `General.fev`; Pinyon's unlock sound hook on a render route (`achievements.sound` reports the cue created and played)."""
+confidence = """confirmed"""
+source = """docs/specs/AUDIO_EVENTS.md; src/pinyon_shift_runtime_hooks.cpp UpdateUiSounds; docs/ACHIEVEMENTS_UI_BACKLOG.md AC-0.4"""
 
 [[finding]]
 group = """Mixer and output"""
@@ -500,6 +593,24 @@ note = """One seed, idle only; the level under throttle was not captured."""
 source = """docs/specs/RADIO.md"""
 
 [[finding]]
+group = """Radio playback"""
+base = """sub_824F2AE8, sub_8250D260"""
+name = """ForzaProfile audio persistence keys and defaults"""
+what = """`ForzaProfile` persists the player's audio options (`sub_8250D260`, applied at startup/reset by `sub_824F2AE8`) under `Main/RadioStation` (int, default 0 = Bass Arena; 0..3 for Bass Arena / Pulse / Rocks / Off), `Main/RadioDJ` (bool/int, default 1 = on), `Main/RadioVolume` (float, default 1.0, 0..1), `Main/SFXVolume` (float, default 1.0, 0..1), `Main/PlaybackSystem` (int, selects normal vs TV master compressor set in `AudioEngineConfig.xml`), and `Main/SatNav` (bool/int)."""
+how = """Generated code of `sub_824F2AE8` and `sub_8250D260` with string and float-constant annotation from decoded `default.xex`."""
+confidence = """confirmed"""
+source = """docs/specs/RADIO.md; docs/specs/AUDIO_EVENTS.md"""
+
+[[finding]]
+group = """Radio playback"""
+base = """sub_82BDD770, sub_82BDAD10, sub_82BDCFA8"""
+name = """CRadioSystem stem gains, music ducking and EN VO fallback"""
+what = """`sub_82BDD770` loads `RadioSystem.xml` `<System>` levels (`masterLevel` +424, `musicLevel` +428, `dialogueLevel` +432, `identLevel` +436, `duckValue` +412). `sub_82BDAD10` computes a shared radio bus gain `base = masterLevel * Main/RadioVolume * station_fade * level_fade * GameMusic_snapshot * station_volume`, then sets music gain to `base * musicLevel * duck_state` (where `duck_state` slews toward `duckValue` during DJ dialogue), ident gain to `base * identLevel` (not ducked), and DJ dialogue gain to `base * dialogueLevel * DJModifier_snapshot`. When a locale lacks its own VO bank, `sub_82BDCFA8` falls back directly to `Game:\\Media\\Audio\\Radio\\RadioSoundbankInfo_VO_EN.xml`."""
+how = """Generated code of `sub_82BDD770`, `sub_82BDAD10` and `sub_82BDCFA8`."""
+confidence = """confirmed"""
+source = """docs/specs/RADIO.md"""
+
+[[finding]]
 group = """Radio presentation"""
 base = """station popup timing and layout"""
 v4 = """not checked"""
@@ -534,12 +645,11 @@ source = """docs/specs/ENGINE_SOUND.md Engine loops"""
 
 [[finding]]
 group = """Engine sound"""
-base = """sub_82BAC840, sub_82BAD588, sub_82BAC7A8"""
-name = """PhysicsCoeff and ThreePointCurve parameters"""
-what = """Every engine-sound parameter (gains, EQ frequency and gain, cutoff, expander) is one record: four coefficients from `PhysicsCoeff` (RPM, Throttle, PosTorque, NegTorque, clamped to 0..1) and three points from `ThreePointCurve` (x clamped to 0..1). Each update forms x = RPM × r + Throttle × t + PosTorque × p − NegTorque × n from the car's audio inputs (normalised rpm, throttle, positive and negative torque) and reads y piecewise linearly through the three points, holding the end values outside them."""
-how = """Ghidra decompile of the reader (its attribute strings, in record order RPM, Throttle, PosTorque, NegTorque), the evaluator and its interpolation; 34 call sites in the car sound update."""
+base = """sub_82BAC840, sub_82BAD588, sub_82BAC7A8, sub_824A7E80"""
+name = """PhysicsCoeff, ThreePointCurve and SUpdateCarAudio inputs"""
+what = """Every engine-sound parameter (gains, EQ frequency and gain, cutoff, expander) is one record: four coefficients from `PhysicsCoeff` (RPM, Throttle, PosTorque, NegTorque, clamped to 0..1) and three points from `ThreePointCurve` (x clamped to 0..1). Each update forms x = RPM × r + Throttle × t + PosTorque × p − NegTorque × n and reads y piecewise linearly through the three points, holding the end values outside them. The game-thread car-audio input builder `sub_824A7E80` fills `SUpdateCarAudio` as: raw RPM (`+140`) = `clamp(rad_s * 9.5493, 0, 20000)`; Throttle (`+148`) = `clamp(throttle, 0, 1)` (multiplied by 0.75 during non-manual-clutch shift states 5 and 6); PosTorque (`+156`) = `clamp(load, 0, 1)`; and NegTorque (`+160`) = `clamp(load, -1, 0)` (negative). Because NegTorque is negative, subtracting `NegTorque × n` adds `|braking_load| × n`, raising x under engine braking."""
+how = """Ghidra decompile of the parameter reader and evaluator; generated code of `sub_824A7E80` (`SUpdateCarAudio` stack frame at `r1+592`, calling `ICarAudio::Update` vtable +88)."""
 confidence = """confirmed"""
-note = """The scale of the throttle and torque inputs is not traced (probably 0..1); whether NegTorque is negative or a magnitude is open."""
 source = """docs/specs/ENGINE_SOUND.md Parameter curves"""
 
 [[finding]]
@@ -589,3 +699,39 @@ how = """String search in Ghidra; reading the archive."""
 confidence = """probable"""
 negative = true
 source = """docs/specs/ENGINE_SOUND.md"""
+
+[[finding]]
+group = """Engine sound"""
+base = """sub_82BCD780"""
+name = """missing _ET.xml falls back to VW_BORAVR6_03"""
+what = """When a car's `<MediaName>_ET.xml` fails to load (such as `VW_IECorrado_95`), `sub_82BCD780` checks the init descriptor's fallback flag (+276) and substitutes `"VW_BORAVR6_03"` (`VW_BORAVR6_03_ET.xml` and `VW_BORAVR6_03_CMT.xml`), otherwise leaving the car silent."""
+how = """Generated code of `sub_82BCD780` with string annotation."""
+confidence = """confirmed"""
+source = """docs/specs/ENGINE_SOUND.md"""
+
+[[finding]]
+group = """Engine sound"""
+base = """sub_82BC6120, sub_82BB9570, sub_82BACA28, sub_82BACA60, sub_82BACA88, sub_82BACB10, sub_82BACB18, sub_82BAD750, sub_82BBF2C0, sub_82BC8D88"""
+name = """harmonic DSP stages: Lowpass, PEQ idle reset, LoadPEQ lerp and Expander pulse"""
+what = """In `sub_82BC6120`: `Lowpass` sets FMOD `LOWPASS` (`CutoffFrequency` Hz, `Resonance` Q) with a distance cutoff clamp `min(curve_cutoff, max(min_cutoff, dist_cutoff))`; `PEQ` sets FMOD `PARAMEQ` (`CenterFrequency` Hz, `Bandwidth` octaves, `Gain` linear `0.05..3.0`), and on `ExhaustL` (group 2) `audio_rpm_idle_gain_reset` linearly blends `PEQ.Gain` from 1.0 at `audio_rpm_idle` to the curve value at `audio_rpm_idle_gain_reset - 1`; `LoadPEQ` evaluates both `PosLoad` and `NegLoad` curves and linearly interpolates all three parameters by `throttle` (`lerp(NegLoad, PosLoad, throttle)`). `Expander` (two 40-byte instances for `ExhaustL`/`ExhaustR`, updated by `sub_82BB9570` > `sub_82BACB10`/`sub_82BACA88`, read by `sub_82BACB18` into `exhaust_gain *= 1 + state`) is triggered by `sub_82BAD750` from `sub_82BBF2C0` whenever an exhaust backfire/burble fires: it waits `AttackTime` ms at 0, steps to `MaxGain` from `AttackTime` through `AttackTime + HoldTime + ReleaseTime` ms (clamped between 0 and `MaxGain`), and resets to 0 thereafter. `sub_82BC8D88` also loads `_ET.xml` `FocusPEQ`, `Distortion`, 3-band `TrashDSP`, `Compressor` and `ShiftVolumeScalar`."""
+how = """Generated code of `sub_82BC6120`, `sub_82BB9570`, `sub_82BACA28`-`sub_82BACB18`, `sub_82BAD750`, `sub_82BBF2C0` and `sub_82BC8D88`."""
+confidence = """confirmed"""
+source = """docs/specs/ENGINE_SOUND.md Harmonic and engine-tuning DSP stages"""
+
+[[finding]]
+group = """Engine sound"""
+base = """sub_82BCC368, sub_82BCB1F0, sub_82BCCD38, sub_82BC6120"""
+name = """upgrade levels L0-L3, LOD1-only disc banks and IntakeChuff trigger"""
+what = """`sub_82BCC368` copies intake upgrade level (`init+88`) and exhaust upgrade level (`init+96`), each clamped to `<= 3`, into `CCarAudio` (`+14856`, `+14860`) to select `L0`..`L3` in `_ET.xml`, and copies physics idle/redline rpm (`init+72`, `init+76`) to `+14780`/`+14784`. `sub_82BCB1F0` formats `Soundbanks/LOD1/` when `+14864 == 1` and `Soundbanks/LOD2/` otherwise, but no `LOD2` folder ships on the disc or in any DLC package. In `sub_82BC6120`, `IntakeChuff` plays the intake bank's chuff sample (`+4024`) when previous throttle was 0, the voice is not playing, `throttle - prev_throttle` exceeds the snap threshold, and normalized rpm `< 0.425`."""
+how = """Generated code of `sub_82BCC368`, `sub_82BCB1F0`, `sub_82BCCD38` and `sub_82BC6120`; archive and disc bank listing."""
+confidence = """confirmed"""
+source = """docs/specs/ENGINE_SOUND.md"""
+
+[[finding]]
+group = """Engine sound"""
+base = """sub_82BBAB30, sub_82BC5870, sub_82BC6120"""
+name = """Listener views, 5.1 SurroundPan with zeroed LFE and Pan3d"""
+what = """`sub_82BBAB30` loads `Listener/Basic` views (`0 = Front`, `1 = Follow`, `2 = Cockpit`, `3 = Default`) and each group's 28-byte `SurroundPan` (`Pan3d`, `Left`, `Right`, `Center`, `Lfe`, `LeftRear`, `RightRear`). For the focus car in `Front`/`Follow`/`Cockpit`, `sub_82BC6120` sets each group's 3D pan blend (`set3DPanLevel(Pan3d)`) and speaker levels (`setSpeakerMix` for mono groups, 6 calls to `setSpeakerLevels` for stereo `ExhaustL`/`ExhaustR`), explicitly zeroing speaker 3 (LFE) so engine sub-bass comes solely from `EngineLFE.fev`."""
+how = """Generated code of `sub_82BBAB30`, `sub_82BC5870` and `sub_82BC6120`."""
+confidence = """confirmed"""
+source = """docs/specs/ENGINE_SOUND.md Mix basics, 5.1 panning and master level"""

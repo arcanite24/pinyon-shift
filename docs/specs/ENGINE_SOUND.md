@@ -3,10 +3,10 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-ENGINE-SOUND` |
-| Status | draft: the file chain, bank format, loop crossfade, pitch and parameter curves confirmed; the rpm map and the loop index rule probable; the scale of the throttle and torque inputs, the DSP stages and the per-view levels probable or open; no audio capture check yet |
-| Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
-| Records | [audio findings](../../site/findings/audio.toml), groups "Engine sound" and "Audio engine"; [content findings](../../site/findings/content.toml), group "Cars" ("a car's wheels and sound tuning by media name") |
-| Implements it | `shift-engine`, audio module (not yet) |
+| Status | complete for Slice 2: file chain, `VW_BORAVR6_03` fallback, bank format, `L0`-`L3` upgrade levels, `LOD1`-only disc banks, loop crossfade, pitch, parameter curves, `NegTorque` sign, `Lowpass`, `PEQ` + `audio_rpm_idle_gain_reset`, `LoadPEQ`, `Expander` pulse, `IntakeChuff`, 5.1 `SurroundPan` / `Pan3d` / zeroed LFE and master level chain confirmed; rpm map physics-range source, `drivetrain_spring`, `opencockpit` and 65 mono `ExhaustR` indices probable or open; no audio capture check yet |
+| Written | 2026-11-20 (updated 2026-11-21), specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
+| Records | [audio findings](../../site/findings/audio.toml), groups "Engine sound", "Audio engine", "Mixer and output" and "Event projects"; [content findings](../../site/findings/content.toml), group "Cars" ("a car's wheels and sound tuning by media name") |
+| Implements it | `shift-engine`, `libs/audio` |
 
 ## What it is
 
@@ -21,13 +21,14 @@ the spec says so and gives a default.
 A car's engine is not an FMOD event. The game reads a set of loops, each
 recorded at one steady rpm, straight from an FSB4 bank and crossfades and
 pitches them itself, every audio update. Turbo, supercharger, transmission
-whine, exhaust noise, the engine's low-frequency channel, damage and the
-electric motor are FMOD Ex event projects: 13 `.fev` projects with their
-banks under `media/audio/cars` (also active aero, horns, reflections,
-suspension, tyres and wind). Backfires and burbles are 6 sequence banks in
-`Engines/Soundbanks/Burbles`, named by the harmonic tuning's `Burble`
-element. This spec does not cover them. **M3 needs only the engine
-loops.**
+whine, exhaust noise, the engine's low-frequency channel, damage, active
+aero, reflections, suspension, tyres, wind and the electric motor are FMOD
+Ex event projects covered in [SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md), along
+with backfires and overrun burbles (6 FSB4 banks in
+`Engines/Soundbanks/Burbles`), the category mixer snapshots, the master
+compressor/saturator and 3D distance rolloffs. This spec covers the core
+engine loop synthesizer, its harmonic DSP stages, `IntakeChuff`, and its
+5.1 panning and level chain.
 
 Inputs, all from data the engine already has:
 
@@ -106,10 +107,19 @@ exhaust). The sample name ends in the loop's recorded rpm, the same number
 as its `rpm_sample`.
 
 The engine tuning names a harmonic tuning per upgrade level as attributes
-`L0` to `L3` of each group's `Upgrade` element; the engine ambient has `L0`
-only. The level is read from the car's audio descriptor when the car loads,
-clamped to 3: one level for the intake and one for the exhaust (probable:
-the intake and exhaust upgrade levels). **A stock car uses `L0`.**
+`L0` to `L3` of each group's `Upgrade` element; `EngineAmbient` has `L0`
+only. Confirmed from the car-audio initializer: the intake upgrade level
+(0 = stock, 1 = street, 2 = sport, 3 = race; clamped to `<= 3`) selects
+`EngineIntake/Upgrade L0..L3` and `IntakeChuffVolume L0..L3`, and the
+exhaust upgrade level (clamped to `<= 3`) selects `Exhaust/Upgrade L0..L3`.
+**A stock car uses `L0`.**
+
+**Bank LOD folder (`LOD1` vs `LOD2`).** The bank path builder checks a
+per-car audio LOD flag (`1` -> `Soundbanks/LOD1/`, otherwise
+`Soundbanks/LOD2/`), but **no `Soundbanks/LOD2/` folder ships on the base
+disc or in any DLC package**: all 940 engine banks live under
+`Soundbanks/LOD1/`. An engine should always resolve engine banks from
+`Soundbanks/LOD1/` for both focus and opponent/traffic cars.
 
 A harmonic tuning named `NA.xml` or `NA_<group>_HT.xml`, or a bank named
 `NA.fsb`, means the group is silent; the loader sets its loop count to 0.
@@ -131,13 +141,15 @@ package left out):
 | Cars with one or two groups | 30: 14 engine ambient only (among them the 250 GTO, Cobra 427, Countach, Veyron Super Sport), 14 exhaust only (traffic models and economy cars, on `Traffic_` tunings), 2 intake and engine |
 | Cars with no group | 1 (`NIS_Leaf_11`, electric; its sound is the ElectricMotor event project) |
 
-A car with an engine tuning but missing groups plays the groups it has. A
-car without an engine tuning (`VW_IECorrado_95`) has no engine loops; the
-engine should fall back to a car with the same `Data_Engine` row, or log
-and stay silent.
+A car with an engine tuning but missing groups plays the groups it has.
+**Missing `_ET.xml` fallback (confirmed):** when `<MediaName>_ET.xml` is
+missing (as on `VW_IECorrado_95`), the loader falls back to
+`VW_BORAVR6_03` (`VW_BORAVR6_03_ET.xml` and `VW_BORAVR6_03_CMT.xml`) when
+fallback is enabled, and otherwise leaves the car silent.
 
 The four files with no model tuning have no emitter positions or view
-levels: use the defaults below.
+levels: use the defaults below (or `VW_BORAVR6_03_CMT.xml` when using the
+fallback).
 
 `audio/cars/Engines/DSPTuning.zip` (399 files) is an older format that the
 executable never names; ignore it (findings, negative).
@@ -202,9 +214,20 @@ on-load or off-load samples. Idle is the lowest loop, the limiter is the
 physics rpm bouncing on the top loop, and load changes the DSP stages, not
 the choice of loop.
 
-The intake bank usually holds one extra sample (`IntakeChuff_*`) that no
-loop names. It belongs to the intake chuff, whose level per upgrade level
-is the engine tuning's `IntakeChuffVolume`. Leave it out for M3.
+**Intake chuff (confirmed).** The intake bank usually holds one extra
+sample (`IntakeChuff_*`) that no loop names. On each audio update, the
+game fires it as a one-shot on a throttle snap-open from idle when all
+four conditions hold:
+
+1. the previous update's throttle was `0.0`;
+2. the chuff voice is not already playing;
+3. `throttle - prev_throttle` exceeds the snap threshold (about `0.1`);
+4. normalized rpm `n < 0.425`.
+
+Its level is `IntakeChuffVolume` for the car's intake upgrade level
+(`L0..L3`) multiplied by the active view's `EngineIntake` level,
+`GlobalCarVolume`, and the car's snapshot category gain. It is optional
+for M3 and enabled in Slice 2.
 
 **Loop index.** An index below the bank's sample count n is that sample.
 Exhaust tunings list `ExhaustL` at indices 0 to n−1 and `ExhaustR` at n to
@@ -294,73 +317,106 @@ x = RPM × n + Throttle × throttle + PosTorque × posTorque − NegTorque × ne
 y = piecewise linear through (x0, y0), (x1, y1), (x2, y2); y0 below x0, y2 above x2
 ```
 
-This is confirmed from the evaluator. The inputs are the normalised rpm n
-above, and the throttle, positive torque and negative torque the car's
-audio inputs carry. Their scale is not traced. Probable, and the default
-for M3:
+This is confirmed from the evaluator and from the game-thread car-audio
+input builder. The exact inputs and ranges are **confirmed**:
 
-- throttle is the pedal after input shaping, 0..1;
-- posTorque is the engine's load when it drives, 0..1 (the load of
-  SPEC-CAR-PHYSICS, "Engine": its positive part);
-- negTorque is the load when it brakes. Its sign is open: the game's
-  loop audition mode drives all three of throttle, posTorque and
-  negTorque at +1, which suggests a magnitude (0..1, lowering x under
-  engine braking), while the curves that weight NegTorque rise as if it
-  raised x. Make the sign a switch, start with the magnitude, and choose by
-  ear on lift-off.
+- `RPM` (raw): `clamp(engine_rad_s * 9.5493, 0.0, 20000.0)`, normalized
+  into `n` by the rpm map above;
+- `throttle`: `clamp(engine_throttle, 0.0, 1.0)`; during automatic/manual
+  (non-manual-clutch) upshift and downshift states, scaled by `0.75`;
+- `posTorque`: `clamp(engine_load, 0.0, 1.0)` (positive driving load);
+- **`negTorque`**: **`clamp(engine_load, -1.0, 0.0)`** (negative engine
+  braking load, **not** a positive magnitude). Because the formula
+  subtracts `NegTorque * negTorque`, a negative braking load yields
+  `-NegTorque * negTorque = +NegTorque * |braking_load|`, **raising `x`
+  on throttle lift-off / engine braking**. (If an implementation passes
+  positive braking magnitude `|braking_load|` in `[0, 1]`, it must **add**
+  `+NegTorque * |braking_load|` to `x`.)
 
-### Which parameters M3 needs
+### Harmonic and engine-tuning DSP stages (confirmed)
 
-| Parameter | Where | Use for M3 |
+When an engine tuning provides a `HarmonicTunings/EmissionGroup<g>`
+override for a DSP block, it overrides the harmonic tuning's `DSP` block
+for that group (the engine tuning is loaded after the harmonic tuning).
+
+| Stage | Where | Confirmed rule |
 | --- | --- | --- |
-| Overall engine level | engine tuning `GlobalCarVolume` | yes: multiplies every group |
-| Group level | the harmonic tuning's `DSP/Volume/Gain` | yes: the group gain. When the engine tuning has `HarmonicTunings/EmissionGroup<g>/Volume/Gain`, use that instead (probable: the engine tuning is read after the harmonic tuning) |
-| Engine volume trims | engine tuning `VolumeAdjustments` (`EngineVolume` and the others) | yes for `EngineVolume`; the rest are for the event-project sounds |
-| Low-pass | `DSP/Lowpass` (`CutoffFrequency`, `Resonance`) per group | optional: a one-pole or biquad low-pass at the curve's cutoff, with `Active` = 1 |
-| Peaking EQ | `DSP/PEQ` (`Gain` as a linear factor, `CenterFrequency` in Hz, `Bandwidth` in octaves, probable) | later |
-| Load EQs | `DSP/LoadPEQ/PosLoad` and `NegLoad` (exhaust) | later; they are what makes the exhaust bark on load. The cheap stand-in for M3 is the group gain, whose curve already rises with throttle |
-| Expander | `DSP/Expander` (`MaxGain`, `Settings`), exhaust | later |
-| Idle gain reset | the harmonic tuning's `EngineSettings/audio_rpm_idle_gain_reset` | later (its use is not traced) |
+| Overall engine level | `_ET.xml` `GlobalCarVolume` and `VolumeAdjustments/EngineVolume` | Multiply every engine emission group |
+| Group gain | `DSP/Volume/Gain` | Linear gain curve evaluated each update |
+| `Lowpass` | `DSP/Lowpass` (`Active`, `CutoffFrequency`, `Resonance`) | Standard 2nd-order low-pass filter (`CutoffFrequency` Hz, `Resonance` Q) when `Active = 1`. Distance attenuation further caps the cutoff to `min(curve_cutoff, max(min_cutoff, dist_cutoff))` |
+| `PEQ` | `DSP/PEQ` (`Active`, `CenterFrequency`, `Bandwidth`, `Gain`) | Peaking EQ (`CenterFrequency` Hz, `Bandwidth` octaves, `Gain` linear in `0.05..3.0`) when `Active = 1`. **Idle gain reset (`audio_rpm_idle_gain_reset`):** on `ExhaustL` (group 2), while `r_audio` is between `audio_rpm_idle` and `audio_rpm_idle_gain_reset - 1`, `PEQ.Gain` blends linearly from `1.0` at `audio_rpm_idle` to the curve value at `audio_rpm_idle_gain_reset - 1` |
+| `LoadPEQ` | `DSP/LoadPEQ` (`Active`, `PosLoad`, `NegLoad`) | Exhaust peaking EQ when `Active = 1`. Evaluates all three curves (`CenterFrequency`, `Bandwidth`, `Gain`) for both `PosLoad` and `NegLoad`, then linearly interpolates every parameter by `throttle`: `param = lerp(NegLoad, PosLoad, throttle)` |
+| `Expander` | `DSP/Expander` (`MaxGain`, `Settings`: `AttackTime`, `HoldTime`, `ReleaseTime` in ms) | Per-exhaust-tailpipe (`ExhaustL`, `ExhaustR`) gain boost `group_gain *= 1.0 + state`. Triggered whenever an exhaust backfire or overrun burble plays on that tailpipe ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)). On trigger, `elapsed_ms = 0`, `state = 0`. Each update advances `elapsed_ms += dt * 1000` and evaluates `max_gain` from `MaxGain`: for `elapsed_ms < AttackTime`, `state` stays `0`; for `AttackTime <= elapsed_ms < AttackTime + HoldTime`, `state = max_gain`; for `AttackTime + HoldTime <= elapsed_ms < AttackTime + HoldTime + ReleaseTime`, `state` holds (clamped between `0` and `max_gain`); for `elapsed_ms >= AttackTime + HoldTime + ReleaseTime`, `state = 0` |
+| `FocusPEQ`, `Distortion`, `TrashDSP`, `Compressor`, `ShiftVolumeScalar` | `_ET.xml` `HarmonicTunings` | Additional focus-car exhaust shaping: `FocusPEQ` (peaking EQ), `Distortion` (FMOD Distortion + `VolumeCompensate`), `TrashDSP` (3-band crossover distortion split at `Cutoff1`/`Cutoff2`, per-band `inputgain`/`overdrive`/`mix`/`outputgain`), per-car `Compressor` (`Threshold`/`Attack`/`Release`/`GainMakeup`), and shift boost (`ShiftVolBoostUpPct`/`Time`, `ShiftVolBoostDownPct`/`Time`) |
 
-With these, the sound follows rpm through the loops and pitch, and load
-through the gain curves. That is enough for M3's play test.
+For an M3 minimal drive, `GlobalCarVolume`, `EngineVolume`, group gain and
+`Lowpass` suffice; for Slice 2 full engine sound, add `PEQ` (with
+`audio_rpm_idle_gain_reset`), `LoadPEQ`, `Expander` (coupled to burbles
+and backfires) and `IntakeChuff`.
 
-## Mix basics (item 4)
+## Mix basics, 5.1 panning and master level (item 4)
 
-- **Per view.** The model tuning's `Listener/Basic` has four views:
-  `Front`, `Follow`, `Cockpit` and `Default`. Each has `EmissionGroupVolumes`
-  (`EngineIntake`, `EngineAmbient`, `ExhaustL`, `ExhaustR`), `OtherVolumes`
-  for the event-project sounds, and a 5.1 pan per emission group
-  (`SurroundPan<group>`: `Left`, `Right`, `Center`, `Lfe`, `LeftRear`,
-  `RightRear`, and a `Pan3d` blend). The update multiplies each group's
-  gain by the current view's emission level (confirmed for the multiply;
-  which view is which camera is probable). `Follow`, with its listener
-  origin about 4 m behind the car, is the chase camera. `Front` is the
-  bumper and hood. `Cockpit` is the interior: on the R34 it lowers the exhaust and
-  raises the engine ambient. `Default` is probably other
-  cars and replays. Use `Follow` for the chase camera and `Cockpit` inside.
-  Without a model tuning, use 1 for every group.
-- **Stereo.** Fold each group's 5.1 pan to stereo as Left + 0.7 × Center +
-  0.7 × LeftRear for the left channel, and the mirror for the right (our
-  fold, not the game's). `Pan3d` = 1 means positional, from the emitter.
-  For M3, a fixed pan is fine.
+- **Per view (confirmed).** The model tuning's `Listener/Basic` holds
+  four views in fixed index order: `0 = Front` (bumper/hood),
+  `1 = Follow` (chase, origin about 4 m behind the car), `2 = Cockpit`
+  (interior), and `3 = Default` (opponent cars, traffic and external
+  replay cameras). Each view defines `EmissionGroupVolumes`
+  (`EngineIntake`, `EngineAmbient`, `ExhaustL`, `ExhaustR`),
+  `OtherVolumes` (for the event-project car layers), and a 5.1 pan block
+  per group (`SurroundPan<group>`: `Pan3d`, `Left`, `Right`, `Center`,
+  `Lfe`, `LeftRear`, `RightRear`). Without a model tuning, use `1.0` for
+  every group.
+- **5.1 pan, zeroed LFE and stereo downmix (confirmed).** For the focus
+  car in `Front`, `Follow` or `Cockpit` view, each group sets its 3D pan
+  blend to `Pan3d` (`0` = pure 2D speaker mix, `1` = full 3D positional
+  from the `Chassis` emitter). For mono groups (`EngineIntake`,
+  `EngineAmbient`, or mono `ExhaustL`), the speaker mix is
+  `(Left, Right, Center, LFE = 0, LeftRear, RightRear)`. For stereo
+  exhaust (`ExhaustL` + `ExhaustR`), each of the 6 output speakers takes
+  its `(ExhaustL, ExhaustR)` pair from the two `SurroundPan` blocks, with
+  **speaker 3 (LFE) explicitly set to `(0.0, 0.0)`**: engine low-frequency
+  rumble comes exclusively from `EngineLFE.fev`
+  ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)), not the engine loop banks. When
+  folding 5.1 to stereo output (matching FMOD Ex's stereo matrix), mix
+  `L = FL + 0.707 * C + 0.707 * RL` and
+  `R = FR + 0.707 * C + 0.707 * RR` (omitting LFE).
 - **Emitters.** `Chassis` gives each group's position in the car frame
-  (FORMAT-CARS axes: +z to the rear), an orientation and a cone (`innerAngle`,
-  `outerAngle`, `outerVolume`). They matter for outside cameras and
-  replays, not for M3's chase view.
-- **Category level.** The player's car is probably the `FocusCar` category
-  of the mixer snapshots (findings "mixer snapshots multiply"). A fixed
-  engine level is enough for M3. Levels from all three files multiply,
-  so expect to set one master gain by ear.
-- **Cockpit filter.** `CockpitDSPConfig.xml` holds a cockpit EQ with
-  `Bypass` = 1 on the disc, so the cockpit is not filtered beyond its
-  levels. The engine tuning's `opencockpit` flag
-  is set for 30 of the 239 cars and marks open cars. Its effect is
-  not traced.
-- **Voices.** `AudioEngineConfig.xml` caps the voices per group
+  (FORMAT-CARS axes: +z to the rear), an orientation and a cone
+  (`innerAngle`, `outerAngle`, `outerVolume`). Outside cameras, opponents
+  and replays use these with the 6-point distance rolloff in
+  `GlobalRolloffs.xml` / `GlobalRolloffsTraffic.xml`
+  ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)).
+- **Complete master level chain (confirmed).** Each sounding loop voice's
+  linear gain before 5.1 panning, 3D distance rolloff and the master RMS
+  compressor/saturator is:
+
+```text
+voice_gain = loop_crossfade
+             x loop.volume
+             x group_gain                   (includes 1 + expander_state on exhaust)
+             x view.EmissionGroupVolume
+             x GlobalCarVolume
+             x EngineVolume
+             x snapshot_gain(FocusCar or OppCar)
+             x Main/SFXVolume
+```
+
+  All nine snapshot groups multiply and clamp to `[0, 1]`
+  ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)); the resulting mix feeds the
+  `AllCarsEmissionGroup` EQ (`GlobalDSPConfig.xml`) and then the master
+  RMS compressor and soft saturator (`AudioEngineConfig.xml`), so no
+  separate ad-hoc master trim is needed once the full mixer chain is
+  wired.
+- **Cockpit filter (confirmed).** Standalone `CockpitDSPConfig.xml` is
+  **unused**; the active car-bus EQ is `GlobalDSPConfig.xml`
+  ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)), whose 4 `CockpitDSPConfig`
+  bands are all bypassed (`Bypass..Bypass3 = 1`) on the disc. The engine
+  tuning's `opencockpit` flag is set on 30 of the 239 cars; its runtime
+  effect remains untraced.
+- **Voices.** `AudioEngineConfig.xml` caps voices per group
   (`maxEngineIntake`, `maxEngineAmbient` and others). With at most two
-  loops sounding a group (three during a fast fade-out), one car needs about
-  8 to 12 voices.
+  loops sounding per group (three during a fast fade-out), one car needs
+  about 8 to 12 voices.
 
 ## State
 
@@ -384,15 +440,11 @@ over about 150 ms (the game's × 0.2 per update).
 | Unknown | Confidence of the rule given | Do meanwhile |
 | --- | --- | --- |
 | The physics rpm range of the rpm map (`StallRPM`, `RedlineRPM`) | probable | use them; the capture check below settles it |
-| The scale of throttle and posTorque; the sign of negTorque | probable; open for the sign | the defaults above; a switch for the sign |
 | Group order 0 and 1 (intake, ambient) | probable | as in the table; both use the same rule |
-| The engine tuning's `HarmonicTunings` against the harmonic tuning's `DSP` | probable (engine tuning wins) | as above |
-| Which upgrade selects `L1` to `L3` | probable (intake and exhaust upgrades) | `L0` for stock |
-| How the game plays the 65 out-of-range `ExhaustR` indices | not traced | reuse the mono sample |
-| PEQ units, the expander's law, the load EQs, the idle gain reset | open | leave out for M3 |
-| Cameras for `Front` and `Default`, the effect of `opencockpit` | probable or open | `Follow` and `Cockpit` |
-| Turbo, supercharger, transmission, exhaust noise, burbles and backfires, the engine LFE, damage, the electric motor | out of scope: FMOD event projects, `.fev` (RF-6) | omit for M3 |
-| `VW_IECorrado_95`, which has no engine tuning | not traced | fall back or stay silent, and log |
+| How the game plays the 65 out-of-range `ExhaustR` indices on mono banks | not traced | reuse the mono sample (`i mod n`) |
+| Exact `drivetrain_spring` discrete two-spring update and `opencockpit` runtime effect | open | omit `drivetrain_spring` and `opencockpit` |
+| Exact `TrashDSP` distortion wave-shaping curve per `effecttype` | open | standard soft-clip per band when enabled, or bypass |
+| Exact `IntakeChuff` throttle-delta threshold (`~0.1`) | probable | use `0.1` |
 
 ## Tolerances
 
@@ -429,6 +481,16 @@ over about 150 ms (the game's × 0.2 per update).
 - A parameter with coefficients (RPM 0.5, Throttle 0.5, 0, 0) and points
   (0, 0.2), (0.5, 0.5), (1, 1): at n = 0.4 and throttle 1, x = 0.7 and
   y = 0.7.
+- A parameter with `NegTorque` = 1.0 (all others 0) and points (0, 0.2),
+  (0.5, 0.6), (1, 1.0): under engine braking (`engine_load = -0.5`, so
+  `negTorque = -0.5`), `x = -(-0.5) * 1.0 = +0.5` and `y = 0.6` (braking
+  raises `x`).
+- `LoadPEQ` with `PosLoad` gain `1.8` and `NegLoad` gain `0.8`: at
+  `throttle = 0.5`, the interpolated PEQ gain is `1.3`.
+- `Expander` with `AttackTime = 20 ms`, `HoldTime = 100 ms`,
+  `ReleaseTime = 80 ms`, `MaxGain = 0.5`: after trigger at `t = 0`,
+  `state = 0` at `t = 10 ms`, `0.5` at `t = 50 ms` and `t = 150 ms`, and
+  `0` at `t = 200 ms`.
 
 **The R34 at 4,000 rpm, full load** (car 445, stock, `L0`;
 `tools/re/engine-sound.py loops --car 445 --rpm 4000`). These rows assume

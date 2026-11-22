@@ -80,6 +80,12 @@ Three emission groups sound for most cars: intake, engine (ambient) and exhaust 
 
 {{findings:audio/Engine sound}}
 
+## Event projects
+
+Every sound other than the engine loops and the streaming radio lives in one of 34 little-endian FMOD Ex event projects (`.fev`, magic `FEV1`): 1,093 events across vehicle layers (tyres, wind, transmission, turbo/BOV, supercharger, suspension, collisions, glass, active aero, electric motor, engine LFE, damage, exhaust noise, reflections), UI/countdowns (`UIInGame.fev` + `ui4audio.xml`), Colorado ambience and homespaces, and speech (`SatNav_*`, `VO_*`). `Horns.fev` ships on the disc but is never referenced. The mixer multiplies 9 concurrent snapshot groups across 21 categories (22 in v4 with `RallyCoDriver`), applies `GlobalDSPConfig.xml` on the car bus, shapes 3D distance with a 6-point custom rolloff curve, and finishes with a master RMS compressor (LFE bypassed) and soft saturator (`SPEC-AUDIO-EVENTS`, `docs/specs/AUDIO_EVENTS.md`).
+
+{{findings:audio/Event projects}}
+
 ## Speech and ambience banks
 
 {{findings:audio/Speech and ambience banks}}
