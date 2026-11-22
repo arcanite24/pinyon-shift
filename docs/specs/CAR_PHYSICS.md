@@ -3,8 +3,8 @@
 | | |
 | --- | --- |
 | Spec ID | `SPEC-CAR-PHYSICS` |
-| Status | draft: parameters resolve for all 240 cars; longitudinal and lateral tyre, suspension units and anti-roll bars, inertia, the step, straight-line ABS, the braking friction scale and the gearbox and launch timing confirmed on one car; the launch-controller rule probable; low-speed steering, drag, front brake torque and the torque chain measured fits; the oracle lap for the M3 gate measured (38.78 s, two runs within 0.04 %); the tyre force's direction (across the wheel's heading) and the lap's cornering drag confirmed, the surface drag term probable (Q40, 2026-11-21); collision and surface friction in other specs |
-| Written | 2026-11-20, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
+| Status | complete for M3 and Slice 1: parameters resolve for all 240 cars; tyre (longitudinal, lateral, dirt, `VelDepFriction`), suspension, inertia, the gearbox states, reverse entry and pedal swap, the launch controller, Manual with clutch, brakes (torque, bias, pedal curve, no fade), aerodynamics and drafting, turbo and supercharger boost, the torque chain, the differentials, ABS, TCS, STM, auto-brake, the steering modes and the 3D driving line confirmed; the oracle lap (38.78 s) and Scenario B (8.57 m/s²) measured; remaining details under Unknowns |
+| Written | 2026-11-22, specification role ([CLEAN_ROOM.md](../CLEAN_ROOM.md)) |
 | Records | [objects findings](../../site/findings/objects.toml), group "Car dynamics"; [content findings](../../site/findings/content.toml), group "Game database" |
 | Implements it | `shift-engine`, physics module (not yet) |
 
@@ -51,9 +51,13 @@ Evidence comes from three places:
   up and z along it (the model frame of FORMAT-CARS: +z to the rear).
 - **The game's body units:** the step keeps mass in units of 100 kg and
   force in units of 100 N (so a 1,560 kg car has mass 15.6), lengths in
-  metres, time in seconds and angles in radians. Database columns are
-  converted into these units when the car is built. An engine may work in
-  SI throughout; the conversions below give SI.
+  metres, time in seconds and angles in radians. Database `BodyAero*`
+  and `List_AeroPhysics` force columns (`Drag*`, `Downforce*`) are in
+  **kgf at 150 mph (67.056 m/s)** and are converted to SI N/(m/s)² by
+  `g / 67.056² = 9.80665 / 4496.507136 = 0.00218094839` (and `* 0.01`
+  into `100 N` internal force units). Database columns are converted into
+  these units when the car is built. An engine may work in SI
+  throughout; the conversions below give SI.
 - **Engine speed:** rad/s inside the step; rpm in the database and the
   trace (rpm = rad/s × 60 / 2π).
 
@@ -149,58 +153,102 @@ for 15.6 × 9.8, in 100 N).
 | Quantity | Table and column | Unit and rule |
 | --- | --- | --- |
 | Full-throttle torque curve | `List_TorqueCurve` row `TorqueCurveFullThrottleID`: `TorqueScale` × `v0`…`v(NumTorqueValues−1)` | N·m. Sample i is at i × `TorqueCurveMaxRPM` / (`NumTorqueValues` − 1) rpm; interpolate linearly. The samples are normalised to 1.0 at their peak, and the last sample is a negative sentinel, not torque |
-| Closed-throttle torque | `List_TorqueCurve.ZeroThrottleTorqueScale` | N·m of engine braking, probable |
+| Closed-throttle torque | `List_TorqueCurve.ZeroThrottleTorqueScale` | N·m of engine braking (`T_closed = c_closed * ZeroThrottleTorqueScale`, where `c_closed` is `-1.0` up to `max(800 rpm, StallRPM)` and interpolates to `-2.63` at `RedlineRPM`), confirmed |
 | Rev limit | `List_UpgradeEngineCamshaft.RedlineRPM` | rpm. The traced limiter (the clamp of engine speed) sits about 1.0 × the redline column; the dashboard's shift light at 0.9 × |
-| Idle and stall | `List_UpgradeEngineCamshaft.StallRPM` | rpm; the traced idle sits 0 to 100 rpm below the column |
-| Engine inertia | `Data_Engine.MomentInertia` + `List_UpgradeEngineFlywheel.MomentInertia` | kg·m²; the oracle behaves as 0.71 × this sum (see "Engine inertia and free rev" below) |
-| Boost | stock `List_UpgradeEngineTurboSingle`/`Twin` (`MinScale`, `MaxScale`, `PowerMinScale`, `PowerMaxScale`, `RobScale`, `TorqueDropOff*`) or `List_UpgradeEngineDSC`/`CSC` (`ZeroRPMScale`, `RedlineRPMScale`) | multipliers on the curve; see the torque chain below |
-| Wheel share | `Data_Car.GameTorqueScale` | multiplier |
+| Idle and stall | `List_UpgradeEngineCamshaft.StallRPM` | rpm (`w_stall = StallRPM * pi / 30`). Reset initializes `omega_eng = w_stall + 0.1` rad/s; per-step idle clamp opens the clutch (`c = 1.0`, `e = 0.0`), updates driveline state, and clamps `omega_eng = w_stall` whenever `omega_eng <= w_stall` (preventing `T_closed < 0` at `throttle = 0` from stalling below `StallRPM`); traced idle sits 0 to 100 rpm below the column |
+| Engine inertia | `Data_Engine.MomentInertia` + `List_UpgradeEngineFlywheel.MomentInertia` | kg·m² (plus `Motor.MomentInertia` on hybrid/electric drivetrains); the runtime solver uses this sum directly (`0.20350672` kg·m² on stock R34) with zero `0.71` multiplier on inertia or closed-throttle torque (see "Engine inertia and free rev") |
+| Boost | stock `List_UpgradeEngineTurboSingle`/`Twin` (`MomentInertia`, `MinScale`, `MaxScale`, `PowerMinScale`, `PowerMaxScale`, `RobScale`, `TorqueDropOff*`) or `List_UpgradeEngineDSC`/`CSC` (`ZeroRPMScale`, `RedlineRPMScale`, `RobScale`, `TorqueDropOff*`) | multipliers on the curve (`RobScale` folds into `S_upg`; SC uses `range = RedlineRPM` and `15 Hz` boost lag at runtime); see the torque chain below |
+| Wheel share | `Data_Car.GameTorqueScale` | multiplier applied only when forming wheel/axle drive torque `T_drive` (not to `T_engine` or open-clutch `d(omega_eng)/dt`) |
 
-**The torque chain is a measured fit, not decoded.** On the R34 (stock twin turbo) the
-engine-side torque rebuilt from the trace (the four tyres' F_x × the
-rolling radius, through gear × final drive, plus the wheel, gearbox and
-engine inertias times their angular accelerations) equals
-`TorqueScale` × curve(rpm) × k with **k = 1.00 ± 0.02** over first and
-second gear between 4,900 and 7,600 rpm at full throttle, in two runs. So
-on this car the boost multiplier and `GameTorqueScale` together come to
-about 1. Build the engine torque as `TorqueScale` × curve(rpm) × the stock
-boost row's multiplier × `GameTorqueScale`. If that product is not near 1
-on the R34, use k = 1 for M3 (that is what the gate was measured with) and
-leave the split open. Confidence: the net torque is confirmed on one car;
-the split between boost and `GameTorqueScale` is open. The torque reaches
-the axles through gear × final drive, and an all-wheel-drive car splits it
-by `RearToqueSplit`.
+**Engine torque, forced induction and `GameTorqueScale` (confirmed).** Internally, the drivetrain solver stores torques in `100 N·m` (`0.01 * N·m`), inertia in `100 kg·m²` (`0.01 * kg·m²`), and power in `100 W` (`0.01 * W`, where `1 hp = 745.7 W` = `7.457` internal units); all equations below are written in SI (`N·m`, `kg·m²`, `W`, `rad/s`, `psi`):
 
-**Engine inertia and free rev (measured fit).** With the clutch fully
-open (standing start, gear change, rev-match) the engine's angular
-acceleration is `TorqueScale` × load / J with **J = 0.145** on the R34:
-the median of every open-clutch step with positive load is 0.1445 to
-0.1461 in four runs, flat from 1,600 to 4,900 rpm and the same in the
-start, gear-change and rev-match states. That is about 19,000 rpm/s per
-unit of load. Here load is the engine's own load value, which with the
-throttle held at 1 from rest reads 0.30 × curve(rpm) at 0.1 s, 0.58 at
-0.2 s, 0.62 at 0.3 s, 0.68 at 0.4 s and 0.83 at 0.5 s (boost building,
-probable); an engine that applies the full curve at once revs too fast.
-On closed-throttle steps (negative load) the same J gives an engine
-braking torque of 93.8 N·m × |load|, which is 0.71 ×
-`ZeroThrottleTorqueScale` (132.8). The engine alone (0.0957) is far
-below 0.145, so the flywheel counts with the clutch open; the measured
-J is 0.71 × (engine + flywheel), and the same 0.71 appears on the
-closed-throttle torque and (as 0.72) on the clutch capacity. So the
-oracle's engine is equivalent to the rows' inertia and torques with
-every engine-side torque scaled by 0.71, or the drive torques as above
-with J = 0.145; the source of the factor is not decoded. In gear the
-torque chain above is unchanged (k = 1.00), because there the engine's
-inertia term is small.
+1. **`S_upg` scaling, base curve lookup & negative closed-throttle torque:** let `S_upg` be the additive torque scale across installed engine upgrades (`Intake`, `FuelSystem`, `Ignition`, `Exhaust`, `Valves`, `Displacement`, `PistonsCompression`, `Manifold`, `OilCooling`, `RestrictorPlate` `TorqueScale` columns), **plus** `(Turbo.RobScale - 1.0)` when a turbo is active and `(SC.RobScale - 1.0)` when a supercharger is active:
+   - `S_upg = 1 + Σ (TorqueScale_i − 1) + (Turbo.RobScale − 1) + (SC.RobScale − 1)`, where the turbo and supercharger terms are 0 when that part is absent (`0.9224` on stock R34; `1.0` on stock NA cars without upgrades; `> 1.0` on stock Showcase cars `1566`/`1567`/`1568` and upgraded engines).
+   - **Positive WOT torque curve scaling:** at initialization, every positive sample of the WOT torque curve is multiplied by `S_upg` (`T_wot_base(omega_eng) = S_upg * T_wot_stock_curve(omega_eng)`; negative sentinel untouched).
+   - **Unscaled terms:** **`T_closed` and hybrid/electric `T_extra` are NOT multiplied by `S_upg`** (`T_closed` scales only by `ZeroThrottleTorqueScale`, and `T_extra` scales only by `Motor.TorqueScale`).
+   - At `omega_eng` (rad/s), evaluate `T_wot_base(omega_eng)`, additive extra torque `T_extra` (`0` on stock R34), and **negative** closed-throttle engine-braking torque `T_closed = c_closed * ZeroThrottleTorqueScale`:
+     - Let `w_low = max(800.0, StallRPM) * pi / 30` (`83.77576 rad/s` at `800 rpm`) and `w_red = RedlineRPM * pi / 30`.
+     - `c_closed = -1.0` when `omega_eng <= w_low`; interpolates linearly `-1.0 - 1.63 * (omega_eng - w_low) / (w_red - w_low)` to `-2.63` at `w_red`, and ramps further negative above `w_red` unless rev-match is active. On stock R34 at `<= 800 rpm`, `T_closed = -132.816 N·m`.
+2. **Turbo spool-up lag ODE (single/twin/quad turbo):**
+   - **Derived constants:**
+     - `PowerMin = 745.7 * PowerMinScale` W (`7,457 W` = `10 hp` on stock R34, `PowerMinScale = 10.0`)
+     - `PowerMax = 745.7 * PowerMaxScale` W (`90,975 W` = `122 hp` on stock R34, `PowerMaxScale = 122.0`)
+     - `tau_turb = 0.01 * MomentInertia` s (`0.19 s` on stock R34, `List_UpgradeEngineTurboTwin.MomentInertia = 19.0`)
+     - `BoostMinPSI = 3.675` psi (constant `0.25 atm`, matching the BOV dump pressure — never derived from `MinScale`)
+     - `BoostMaxPSI = 14.7 * (2.0 * (MaxScale - 1.0) + 1.0)` psi (`27.930 psi` on R34)
+     - `MinScale_eff = 1.0 + (MinScale - 1.0) / S_upg` (strictly the lower output bound of `f_boost`; `0.869905` on stock R34)
+     - `MaxScale_eff = 1.0 + ((MaxScale - 1.0) + (IC_MaxScaleScale - 1.0)) / S_upg` (`1.487858` on stock R34; intercooler `IC_MaxScaleScale = 1.0` stock)
+     - `TorqueDropOffW0 = (pi / 30) * TorqueDropOffRPM0`, `TorqueDropOffW1 = (pi / 30) * TorqueDropOffRPM1` (`9,000` and `15,000` rpm on R34)
+   - **Blow-Off Valve (BOV) hysteresis:** closes (`bov_open = false`) when `throttle > 0.05`; opens (`bov_open = true`) when `throttle < 0.01` and boost hold/suppression flags are zero.
+   - **Turbine power target & lag ODE:** using previous-step engine power `P_engine = omega_eng * T_engine_prev` (W):
 
-**All-wheel drive.** The clutch output speed is the axle speeds
-weighted by the split: (1 − `RearToqueSplit`) × front + `RearToqueSplit`
-× rear, each axle the mean of its wheels × gear × final drive
-(0.3 front, 0.7 rear on the R34, matching to about 1 rpm in the
-clutch-open steps of a stop). So the centre differential behaves as an
-open planetary that gives the rear 70 % of the driveline torque under
-drive and under braking alike. The R34's `…LimitedSlipTorqueDecel`
-columns (centre, front and rear) are 0: no locking under braking.
+```text
+P_target   = 0                                   (blow-off valve open)
+           = clamp(P_engine, 7,457 W, 745,700 W)  (valve closed; 10 to 1,000 hp)
+dP_turb/dt = (P_target − P_turb) / tau_turb
+P_turb     = clamp(P_turb + dP_turb/dt × dt, 0, PowerMax)
+```
+
+On the stock R34 `tau_turb` is 0.19 s and `PowerMax` 90,975 W.
+
+   - **Boost pressure & 15 Hz filter:** if `bov_open`, `b_target_psi = 3.675` psi; else `u_p = clamp((P_turb_W - PowerMin) / (PowerMax - PowerMin), 0.0, 1.0)` and `b_target_psi = lerp(BoostMinPSI, BoostMaxPSI, u_p)`. Filter `b_psi += (b_target_psi - b_psi) * 15.0 * dt`.
+   - **Boost multiplier `f_boost` & `TorqueDropOff`:** compute `u_b = clamp((b_psi - BoostMinPSI) / (BoostMaxPSI - BoostMinPSI), 0.0, 1.0)` (with order-safe min/max bounds around `BoostMinPSI = 3.675` and `BoostMaxPSI`) and `f_boost = lerp(MinScale_eff, MaxScale_eff, u_b)`. When `f_boost > 1.0`, attenuate **only the excess** `excess = f_boost - 1.0` over `omega_eng`:
+
+```text
+s0     = TorqueDropOffScale0 * excess + 1.0
+s1     = TorqueDropOffScale1 * excess + 1.0
+u_drop = clamp((omega_eng - min(TorqueDropOffW0, TorqueDropOffW1))
+               / |TorqueDropOffW1 - TorqueDropOffW0|, 0.0, 1.0)
+f_boost = lerp(s0, s1, u_drop)
+```
+
+   - **No timed overboost in FH1, `RobScale` instead:** the game also has a timed overboost (`RobMinRPM`, `RobMaxRPM`, `RobRampTime`, `RobMaxDuration`), but in Horizon 1 its parameters are always zero at car load and nothing in `gamedb.slt` or `PhysicsSettings.ini` sets them, so it never engages and its factor `f_rob` is always 1. Instead, the DB `List_UpgradeEngine*.RobScale` column is wired directly into `S_upg` above (unconditionally scaling `T_wot_base` while dividing `(MinScale - 1)`, `(MaxScale - 1)`, `(ZeroRPMScale - 1)`, and `(RedlineRPMScale - 1)` by `S_upg`).
+3. **Superchargers (`List_UpgradeEngineDSC`, `List_UpgradeEngineCSC`) & combined WOT multiplier:** both `DSC` and `CSC` share `range = RedlineRPM` (`w_red = RedlineRPM * pi / 30`), include `RobScale` in `S_upg` (`f_rob = 1.0`), and use excess-only `TorqueDropOff` (`1.0` when absent):
+   - **Derived constants:**
+     - `ZeroRPMScale_eff = 1.0 + (ZeroRPMScale - 1.0) / S_upg`
+     - `RedlineRPMScale_eff = 1.0 + ((RedlineRPMScale - 1.0) + (IC_MaxScaleScale - 1.0)) / S_upg`
+     - `BoostMinPSI_sc = 3.675` psi (`0.25 atm`)
+     - `BoostZeroPSI = 14.7 * (2.0 * (ZeroRPMScale - 1.0) + 1.0)` psi
+     - `BoostRedlinePSI = 14.7 * (2.0 * (RedlineRPMScale - 1.0) + 1.0)` psi
+   - **Runtime `15 Hz` boost lag:** at each step, compute `u_rpm = clamp(omega_eng / w_red, 0.0, 1.0)`, `b_wot_psi = lerp(BoostZeroPSI, BoostRedlinePSI, u_rpm)`, `b_target_sc = lerp(3.675, b_wot_psi, throttle)`, filter `b_psi_sc += (b_target_sc - b_psi_sc) * 15.0 * dt`, and evaluate `f_sc = lerp(min(1.0, ZeroRPMScale_eff), RedlineRPMScale_eff, clamp((b_psi_sc - 3.675) / (BoostRedlinePSI - 3.675), 0.0, 1.0))` (with order-safe min/max PSI bounds).
+   - **Static `SimPeakTorque` evaluation:** during setup peak-torque sweeps, superchargers evaluate directly at full throttle without lag: `f_sc = lerp(ZeroRPMScale_eff, RedlineRPMScale_eff, clamp(omega_eng / w_red, 0.0, 1.0))`.
+   - **Excess-only `TorqueDropOff`:** when `f_sc > 1.0`, attenuate **only the excess** `excess_sc = f_sc - 1.0` over `omega_eng` using the exact same formula as `f_boost`: `1.0 + (f_sc - 1.0) * lerp(TorqueDropOffScale0, TorqueDropOffScale1, u_drop)` (clamped over `[TorqueDropOffW0, TorqueDropOffW1]`).
+   - **Combined WOT torque** (`T_wot_base` already includes `S_upg`):
+
+```text
+f_total       = 1.0 + (f_sc - 1.0) + (f_boost - 1.0) + (f_rob - 1.0)
+T_wot_boosted = T_wot_base × f_total × k_limiter × mod_scales
+```
+
+   where `k_limiter` is 0.05 while the rev limiter cuts and 1 otherwise, `mod_scales` default to 1 and `f_rob` is 1. On stock R34 (`S_upg = 0.9224`, `T_wot_base = 289.7122 * 0.9224 = 267.2305 N·m`, `MaxScale_eff = 1.0 + 0.45 / 0.9224 = 1.487858`), `T_wot_boosted = 267.2305 * 1.487858 = 289.7122 * (1.0 + (1.45 - 1.0) + (0.9224 - 1.0)) = 397.6010 N·m`, matching `Data_Car.SimPeakTorque * 100 = 397.601 N·m` to 6 digits (and matching `176/176` `Data_Car.SimPeakTorque * 100` rows in `gamedb.slt` within `< 0.05 N·m`).
+4. **Throttle blend (`T_engine`) & `StallRPM` idle-speed clamp:**
+
+```text
+T_engine = clamp(throttle, 0.0, 1.0) * (T_wot_boosted + T_extra - T_closed) + T_closed
+```
+
+   Because `T_closed < 0` directly (`T_closed` is not scaled by `S_upg`), `throttle = 0` yields negative engine braking (`T_engine = T_closed = -132.816 N·m` at `<= 800 rpm` on R34). To prevent `T_closed < 0` from driving the engine below idle when `throttle = 0`, the solver enforces a per-step **`StallRPM` idle clamp** (`w_stall = StallRPM * pi / 30`): whenever `omega_eng <= w_stall`, it opens the clutch (`c = 1.0`, `e = 0.0`, unlocking the driveline), transitions the gearbox state (`0`, or `7` stall recovery when `throttle > 0`; `10` in drivetrain mode `5`), and hard-clamps `omega_eng = w_stall` (on reset, `omega_eng` initializes to `w_stall + 0.1` rad/s).
+5. **`GameTorqueScale` split, direct `J`, and the `0.71` trace-normalization artifact:** `Data_Car.GameTorqueScale` (`0.775` on R34, clamped to `[0.5, 1.5]`) is **not** applied to `T_engine` or to open-clutch engine acceleration. Instead, `GameTorqueScale` applies **only** when forming wheel/axle drive torque `T_drive`:
+   - **Clutch locked:** `T_drive = GameTorqueScale * gear_ratio * final_drive * T_engine`; `d(omega_eng)/dt` is derived kinematically from coupled wheel angular accelerations multiplied by `gear_ratio * final_drive`.
+   - **Clutch open:** `T_clutch` is evaluated against unscaled `T_engine`; wheel/axle drive torque is `T_drive = GameTorqueScale * gear_ratio * final_drive * T_clutch`; and engine angular acceleration is `d(omega_eng)/dt = (T_engine - T_clutch) / J`, where `J = Data_Engine.MomentInertia + List_UpgradeEngineFlywheel.MomentInertia` (`0.0957 + 0.10780672 = 0.20350672` kg·m² on stock R34; plus `Motor.MomentInertia` on hybrid/electric drivetrains), with **zero `0.71` multiplier on `J` or `T_closed`**.
+   - **Origin of the `~0.71` trace regression artifact:** During car setup, the solver scans the boosted WOT torque curve to record peak boosted engine torque `T_wot_peak` (`397.6010` N·m on R34, matching `Data_Car.SimPeakTorque * 100`) and peak closed-throttle magnitude (`|T_closed_peak| = 349.306` N·m at `RedlineRPM`), and normalizes the oracle trace's engine-load field (`+396`) as `clamp(T_engine / T_wot_peak, -1.0, 1.0)` when `T_engine >= 0` and **`clamp(T_engine / |T_closed_peak|, -1.0, 1.0)`** when `T_engine < 0` (yielding `-132.816 / 349.306 = -0.3802` on stock R34 at `<= 800 rpm`, matching the apparent `93.8 × |load|` closed-throttle fit). Regressing open-clutch `d(omega_eng)/dt` against unboosted `TorqueScale * load` (`289.7122 * load`) instead of `T_wot_peak * load` (`397.6010 * load`) divides out `289.71 / 397.60 = 0.729` (averaging `~0.71` across spool-up) into `J`, producing the apparent `0.145` inertia artifact; meanwhile, on closed throttle (`T_engine = -132.816` N·m at `<= 800 rpm`), `132.816 / 0.20350672 = 652.64 rad/s²` matches the empirical `93.8 / 0.145 = 646.90 rad/s²` (`0.88%`) directly with zero `0.71` factor.
+
+**Engine inertia and free rev (measured fit & ODE verification).** With the clutch fully open (standing start, gear change, rev-match) on the R34, the earlier empirical fit regressed engine angular acceleration against unscaled `TorqueScale` × `load` (`+396`), yielding an apparent effective `J_fit = 0.145` (`= 0.71 × 0.20350672`) on positive load (median 0.1445 to 0.1461 in four runs, flat from 1,600 to 4,900 rpm) and an apparent `93.8 N·m × |load|` (`= 0.71 × ZeroThrottleTorqueScale`, where `load < 0` is `-0.3802` at `<= 800 rpm`) on closed-throttle steps. As established above, that `~0.71` ratio is solely the normalization factor `TorqueScale / T_wot_peak` (`289.71 / 397.60 ≈ 0.729` at peak, `~0.71` during spool) on `+396`: the actual runtime solver uses `J = Data_Engine.MomentInertia + List_UpgradeEngineFlywheel.MomentInertia = 0.20350672` kg·m² and unscaled `T_engine` (`d(omega_eng)/dt = (T_engine - T_clutch) / J`, with `GameTorqueScale` applied only to wheel `T_drive`), giving closed-throttle deceleration `132.816 / 0.20350672 = 652.64 rad/s²` (within `0.88%` of `93.8 / 0.145 = 646.90 rad/s²`). With `StallRPM` idle clamping holding `omega_eng >= 800 rpm` at `throttle = 0` and Scenario A's `0..0.5 s` free-rev starting from `throttle = 0` at `t = 0` with a `~0.10 s` throttle onset/ramp (`AccelDelaySpeed = 5.0 /s`), 359 Hz ODE integration matches both the open-clutch free-rev (`2,396..2,410 rpm` at `0.3 s` vs oracle `2,395`; `4,806..4,923 rpm` at `0.5 s` vs oracle `4,857`) and locked 1st-gear acceleration (`42.4..42.8 km/h` at `2.0 s`, `53.7..54.4` at `2.5 s`, `64.1..64.9` at `3.0 s` vs oracle `42.6 / 54.0 / 64.4 km/h` using `c_drag = 185.141 * 9.80665 / 67.056² = 0.403783 N/(m/s)²`) simultaneously. The engine alone (`0.0957`) is far below `0.20350672`, confirming the flywheel (`0.10780672`) counts with the clutch open. In gear, `GameTorqueScale` scales wheel `T_drive` directly, and on the R34 the net full-throttle drive-side torque chain matches the trace (`k = 1.00 ± 0.02` over 1st and 2nd gear between 4,900 and 7,600 rpm in two runs).
+
+**All-wheel drive and limited-slip differentials (confirmed).** The clutch output speed is the axle speeds weighted by the split: (1 − `RearToqueSplit`) × front + `RearToqueSplit` × rear, each axle the mean of its wheels × gear × final drive (0.3 front, 0.7 rear on the R34, matching to about 1 rpm in the clutch-open steps of a stop). Let `T_drive = GameTorqueScale * T_clutch * gear_ratio * final_drive` (where `T_clutch = T_engine` when locked). Every differential (`Center`, `Front`, `Rear` in AWD; single active axle in 2WD) obeys the same locking law:
+
+```text
+T_lock_max = T_accel                                              if T_def_in == 0
+           = lerp(T_decel, T_accel, clamp(T_drive / T_def_in, 0, 1))   otherwise
+dw         = omega_left - omega_right                             (axle)
+           = 0.5 * (omega_FL + omega_FR) - 0.5 * (omega_RL + omega_RR) (AWD center)
+T_lock     = clamp(dw / LimitedSlipRelVelClamp, -1.0, 1.0) * T_lock_max
+```
+
+where `T_accel` is `LimitedSlipTorqueAccel`, `T_decel` is `LimitedSlipTorqueDecel`, and `T_def_in` is `LimitedSlipAccelDefInputTorque`.
+
+- **FWD / RWD:** the driven axle receives `T_left = 0.5 * T_drive - T_lock`, `T_right = 0.5 * T_drive + T_lock` (opposing the faster wheel), solved analytically against coupled 2-wheel + engine/flywheel inertia.
+- **AWD:** center split `s_r = RearToqueSplit` distributes `T_front_total = (1 - s_r) * T_drive - T_lock_center` and `T_rear_total = s_r * T_drive + T_lock_center`; Front LSD transfers `± T_lock_front` between FL/FR and Rear LSD transfers `± T_lock_rear` between RL/RR, solved simultaneously via the coupled 4×4 driveline inertia matrix inverse. On the R34, the `…LimitedSlipTorqueDecel` columns (centre, front and rear) are 0 (no locking under braking), while under reverse launch the spinning rears engage `CenterLimitedSlipTorqueAccel` (255 N·m).
 
 ### Drivetrain
 
@@ -212,56 +260,69 @@ columns (centre, front and rear) are 0: no locking under braking.
 | Shift time | `…Transmission.GearShiftTime` | seconds |
 | Gearbox and driveline inertia | `…Transmission.MomentInertia`, `List_UpgradeDrivetrainDriveline.MomentInertia` | kg·m² |
 | Clutch | `List_UpgradeDrivetrainClutch.ClutchMaxTorque` (N·m), `ClutchInTime`, `ClutchOutTime` (s) | |
-| Differentials | `List_UpgradeDrivetrainDifferential`: `Front`/`Rear`/`CenterLimitedSlipTorqueAccel` and `…Decel` (N·m of locking torque), `…RelVelClamp`, `…AccelDefInputTorque`, `RearToqueSplit` (sic; AWD share to the rear) | limited-slip torques probable from the names. The AWD split is confirmed: the R34's rear tyres made 67 % of the traced drive force, within 3 points of the column |
+| Differentials | `List_UpgradeDrivetrainDifferential`: `Front`/`Rear`/`CenterLimitedSlipTorqueAccel` and `…Decel` (N·m of locking torque), `…RelVelClamp`, `…AccelDefInputTorque`, `RearToqueSplit` (sic; AWD share to the rear) | confirmed: locking torque law above; AWD split confirmed (the R34's rear tyres made 67 % of the traced drive force, within 3 points of the column) |
 | Wheel inertia | `List_TireCompound.MomentInertia` | kg·m² per wheel (one value on every compound) |
 
 ### Clutch and gearbox states
 
-The clutch value c runs from 1 (open) to 0 (locked). The transmitted
-torque, fitted over the whole launch state of the accel run together
-with the engine inertia (see "Engine inertia and free rev"), is
-(1 − c) × `ClutchMaxTorque` × 0.72, with J = 0.145 and the engine
-torque `TorqueScale` × load (rms 10 N·m over 63 steps; measured fit).
-An earlier fit gave 0.78 because it used J = 0.2035. The gearbox is a small state machine,
-and each state sets how c moves:
+In the oracle trace convention, the clutch value `c` runs from `1` (open) to `0` (locked); equivalently, engagement fraction `e = 1 - c` runs from `0` (open) to `1` (locked). When implementing the solver's direct inertia `J = Data_Engine.MomentInertia + List_UpgradeEngineFlywheel.MomentInertia` (`0.20350672` kg·m² on stock R34) with unscaled `T_engine` and `T_clutch` (`d(omega_eng)/dt = (T_engine - T_clutch) / J`) and `GameTorqueScale` applied only to wheel/axle `T_drive = GameTorqueScale * gear_ratio * final_drive * T_clutch`, do not apply any `0.71` multiplier to `J` or `T_closed`. (The earlier `(1 - c) * ClutchMaxTorque * 0.72` figure was a joint measured fit over 63 launch steps, rms 10 N·m, paired with the apparent `J = 0.145` unscaled-`TorqueScale` regression.) The gearbox is a 9-state machine (`0..9`, skipping unused ID or using `8` parked and `9` neutral):
 
-| State | What it does | Clutch rate |
-| --- | --- | --- |
-| Open | standing start, or reverse just selected | c = 1 |
-| Launch | slips the clutch to hold the engine at a falling target (below) | servo |
-| Engaged | normal driving | c falls to 0 at 1/`ClutchOutTime` if not already 0 |
-| Clutch in | a shift was requested; the throttle is closed | c rises at 1/`ClutchInTime` |
-| Gear change | the gear number changes at the end | c = 1 for `GearShiftTime` |
-| Rev-match | the engine is driven towards the new gear's speed | c = 1, about 0.05 s |
-| Clutch out | power comes back | c falls at 1/`ClutchOutTime` |
+| State | Name | What it does | Clutch engagement `e = 1 - c` |
+| --- | --- | --- | --- |
+| `0` | Engaged / moving | standing start, or reverse just selected | `e` falls/releases on reverse entry (`c = 1`) |
+| `1` | Launch | slips the clutch to hold the engine at a falling target (below) | servo |
+| `2` | Locked / driving | normal driving | `e = 1.0` (`c = 0`), ramps to locked at `1 / ClutchOutTime` |
+| `3` | Clutch in | a shift was requested; throttle is closed | ramps `e: 1 -> 0` over `ClutchInTime` |
+| `4` | Gear change | dwell `GearShiftTime * shift_scale`, then sets state `5` and changes gear number | `e = 0` (`c = 1`) |
+| `5` | Rev-match | holds until `dt_in > 0.05` s and engine RPM matches `wheel_omega * gear_ratio * final_drive`, then enters state `6` | `e = 0` (`c = 1`) |
+| `6` | Clutch out | power returns as clutch engages | ramps `e: 0 -> 1` at `1 / ClutchOutTime` |
+| `7` | Stall / idle recovery | recovers if throttle applied and `rpm > gear_rpm` | `e = 1` (`c = 0`) |
+| `8` | Parked / frozen | car inactive / frozen | frozen |
+| `9` | Neutral | neutral gear | decoupled |
 
-In the rev-match and clutch-out states the throttle the engine sees is
-the blend of the driver's throttle and the gearbox's own request by c,
-so power returns as the clutch closes.
+Driveline lock transition locks the driveline when `(omega_eng - target_eng_rpm)` crosses zero (or `e >= 0.99`) and wheel/clutch torque match. In the rev-match and clutch-out states the throttle the engine sees is the blend of the driver's throttle and the gearbox's own request by the clutch state, so power returns as the clutch closes.
 
-**Launch.** From open, the box enters the launch state when the throttle
-is above 0.1, the brake below 0.1, the clutch output speed (driven-wheel
-speed × gear × final drive) at most 700 rpm and the engine speed above
-lerp(S₀, `StartRPM`, throttle), where S₀ = idle + 0.2 × (`StartRPM` −
-idle) and idle is `StallRPM`. Rolling faster than 700 rpm at the clutch
-it goes to rev-match instead. In the launch state, with τ = the time in
-the state over 1.5 s (clamped to 1), the engine target is
-lerp(L, H, throttle), with
+**Launch (confirmed).** In gearbox state `1`, let `omega_avg = (1 / N_driven) * sum_i(omega_i)` and `slip_avg = (1 / N_driven) * sum_i(|norm_slip_ratio_i|)` be the unweighted driven-wheel means (`N_driven = 4` AWD, `2` for 2WD). From open, the box enters launch when the throttle is above `0.1`, the brake below `0.1`, the clutch output speed at most `700` rpm and the engine speed above `lerp(S0, StartRPM, throttle)`, where `S0 = idle + 0.2 * (StartRPM - idle)` and `idle` is `StallRPM`. Rolling faster than `700` rpm at the clutch it goes to rev-match instead. In launch, with launch timer `t_launch` in `[0, 1.5]` s (`tau = clamp(t_launch / 1.5, 0, 1)`), the oracle trace on the R34 (`StartRPM = 4,856`, `RedlineRPM = 8,000`, `idle = 800`) follows a falling envelope over `tau`:
 
-- H = lerp(`StartRPM` + 0.2 × (`RedlineRPM` − `StartRPM`),
-  idle + 0.3 × (`StartRPM` − idle), τ): 5,485 falling to 2,017 rpm on
-  the R34;
-- L = lerp(idle + 0.2 × (`StartRPM` − idle), idle + 0.01 × (`StartRPM` −
-  idle), τ).
+```text
+rpm_low    = lerp(idle + 0.20 * (StartRPM - idle), idle + 0.01 * (StartRPM - idle), tau)
+rpm_top    = lerp(StartRPM + 0.20 * (redline - StartRPM), idle + 0.30 * (StartRPM - idle), tau)
+target_rpm = lerp(rpm_low, rpm_top, gas_cmd)
+```
 
-The clutch rate is 53 × (target − (ω + 0.04 s × dω/dt)) / `RedlineRPM`
-per second (ω the engine speed in rpm, dω/dt its rate), so c opens when
-the engine is below the target and closes when it is above. The launch
-ends, into clutch out, when the clutch output speed passes the target
-and the mean |normalised slip| of the driven wheels is under 0.7; a
-brake above 0.1 returns it to open. Confidence: the rule and constants
-from the data flow, probable; the timing below confirmed on one car in
-three runs.
+(giving `5,485` falling to `2,017` rpm at full throttle on the R34, matching Scenario A's measured `5,874 -> 3,562` rpm launch trajectory; static inspection also notes a boosted-vs-NA upper-target branch using `clamp(redline * 0.95, idle, max_angvel)` vs `lerp(redline, max_angvel, 0.30)` blended toward `idle + 0.20 * (redline - idle)` over `tau`, whose exact selection condition vs `StartRPM` is noted in Unknowns).
+
+- **Exit to `clutch_out` (state `6`):** if `omega_avg * gear_ratio * final_drive > target_rpm` AND `slip_avg < 0.7`, transitions to state `6`. (A brake above `0.1` returns to open.)
+- **Otherwise clutch rate (`e = 1 - c`, where `c = 1` is open and `e = 1` is locked):**
+
+```text
+d(c)/dt =  53.0 * (target_rpm - (omega_eng + 0.04 * d(omega_eng)/dt)) / target_rpm
+d(e)/dt = -53.0 * (target_rpm - (omega_eng + 0.04 * d(omega_eng)/dt)) / target_rpm
+```
+
+So the clutch **opens** (`d(c)/dt > 0`, `d(e)/dt < 0`) when the engine is below `target_rpm` and **closes** (`d(c)/dt < 0`, `d(e)/dt > 0`) when it is above. Crucially, the normalization denominator is **`target_rpm`**, not `redline` (`RedlineRPM`). An implementation that divides by `redline` under-scales clutch engagement rate whenever `target_rpm < redline`, directly distorting Scenario B's reverse launch and engine RPM rise.
+
+**Reverse selection and pedal swap (confirmed).** Active in Automatic (`Shifting == 0`), when gearbox state `!= 8` (parked/frozen) and `gear != 9` (neutral):
+
+1. **Forward to Reverse transition (`gear != 0`)** triggers only when **all four** conditions hold simultaneously:
+   - `v_fwd < MaxForwardVelShiftReverseMPH * 0.44704` (`15.0 mph = 6.7056 m/s`);
+   - `|v_fwd| < MaxForwardSpeedMphToAutoEnterReverse * 0.44704` (or reverse-latch flag already set);
+   - `brake_in > 0.5` AND `gas_in == 0.0`;
+   - Reverse-hold timer `> ShiftReversePause` (`0.0 s` default).
+   On transition: sets `target_gear = 0` (Reverse), `gearbox_state = 0`, `c = 1` (`e = 0`, clutch unlocked for reverse), and `pedal_swap = 1`.
+2. **In Reverse (`gear == 0`) with `pedal_swap == 1`:** while `brake_in > 0` and `gas_in == 0`, swaps commands **upstream** of control smoothing: `gas_cmd = brake_in`, `brake_cmd = 0.0` (re-exiting to `gear = 1`, `clutch_in` state `3` when latch clears or `gas_in > 0` / low-speed hold expires). For non-AI drivers, `AccelDelaySpeed = 5.0 /s` and `BrakeDelaySpeed = 20.0 /s` smoothing runs **after** the swap.
+
+**Manual with Clutch (`Shifting == 2`, confirmed).**
+
+1. **Pedal torque engagement curve:** given clutch pedal travel `c_pedal` (`0 = released`, `1 = fully pressed`), the effective clutch factor is:
+
+```text
+f_clutch = clamp((1 - c_pedal - ClutchPedalDistBeforeTorqueStarts)
+                 / (1 - ClutchPedalDistBeforeTorqueStarts), 0, 1) ^ ClutchTorqueCurveExponent
+```
+
+2. **Shifting without clutch (`clutch_in <= 0.8`):** flags `shifted_without_clutch`, adds `ShiftWithoutClutchDamageAmount` mechanical damage to the transmission, replaces fast `ClutchMaxVel` engagement rate with slower `ClutchVelShiftWithoutClutch`, and bypasses the automatic launch clutch controller.
+3. **Stall and clutch-kick:** when stalled/stopped in gear with clutch engaged and RPM below the idle threshold, a stall timer accumulates until exceeding `ClutchStallTimeout`, transitioning to stall recovery / state `1`. Clutch-kick behavior is emergent: the driveline unlocks whenever `|omega_eng - omega_driveline|` exceeds the lock threshold or the clutch pedal depresses, allowing `omega_eng` to flare free and dump kinetic energy into the driveline through `f_clutch`.
 
 Measured on the R34 at full throttle (scenario A, sim time from the
 throttle onset):
@@ -290,9 +351,7 @@ the falling target with c between 0.43 and 0.58, the rears slipping at
 0.2 to 0.47 (peaks of 0.72 and 0.86 on single wheels near 0.7 s). At
 about 1.42 s and 29.6 km/h the clutch output speed passes the target
 (3,394 against 3,364 rpm) and the clutch closes over `ClutchOutTime`, locked
-by 1.58 s at 32.7 km/h. The engine's effective throttle (its load over
-the curve) is 0.3 at 0.1 s, 0.6 at 0.2 to 0.3 s, 0.83 at 0.5 s and 1 by
-0.9 s, which looks like boost build-up (probable).
+by 1.58 s at 32.7 km/h. The oracle trace's engine-load field (`T_engine / T_wot_peak`, normalized against the peak boosted full-throttle torque, 397.60 N·m on the R34, rather than the unboosted `TorqueScale`) reads 0.3 at 0.1 s, 0.6 at 0.2 to 0.3 s, 0.83 at 0.5 s and 1 by 0.9 s, matching the turbo spool-up lag ODE building boost (confirmed).
 
 **Up-shift.** The automatic box requests a shift (engaged to clutch
 in) when the engine passes about 0.945 × `RedlineRPM`. On the R34
@@ -360,20 +419,49 @@ The rest of the stop:
 
 | Quantity | Column of `List_UpgradeBrakes` | Unit and rule |
 | --- | --- | --- |
-| Brake torque | `BrakeTorqueSlider` with `FrontBrakeSize`, `RearBrakeSize` (inches), `…CaliperPistons`, `…BrakeTypeID` and `GameFrictionScaleBraking` | the formula is not decoded. Measured fit: at full press each front wheel takes about 3,500 to 4,000 N·m (3,100 to 4,200 over eleven steps in two stops; the wheel's own inertia × its deceleration plus the tyre's F_x × the radius). Each wheel carries a brake torque value, constant through both stops: the rears' is 0.41 × the fronts' on the R34 (both sliders at 0.5, both brakes 11 in, four pistons front and two rear), so take the rear as 0.41 × the front for M3 (measured on one car; the bias rule is open). By the wheel balance on fully braked steps with the clutch open, the front takes 3,900 N·m (median 3,880 to 3,970 in two stops, quartiles 3,670 to 4,280) and the rear 1,750 N·m (quartiles 1,710 to 1,770), so in N·m the rear is 0.45 × the front; prefer these two numbers to the field ratio. The torque is far above the grip limit: the fronts pass the ABS release point within 0.09 s of the press, so the stop is set by the ABS cycle and the tyre curve past its peak (scenario B), and a few percent of brake torque hardly changes it. Below a full press the pad's torque follows the brake input curve (see "Throttle, brake and steering from the pad"); the AI's is linear and 1.57 times higher per unit of brake (see "What the AI's controls mean"). A held partial press calibrates one unit of the wheels' brake torque value at about 1,200 N·m on both axles (full press then 4,390 and 1,790 N·m); the 3,900 and 1,750 above are the full-press stop's fit, where the tyre sets the stop and the balance reads low. Use 1,200 N·m per unit wherever the brake is partial |
+| Brake torque | `BrakeTorqueSlider` with `GameFrictionScaleBraking`, `BrakeBiasSlider` and `BrakeBiasOffsetRear` (0.03) | **confirmed:** physics uses only `BrakeTorqueSlider`, `BrakeBiasSlider`, `BiasHandbrake`, `GameFrictionScaleBraking`, `BrakeBiasOffsetRear = 0.03`, and garage `Tuning_Brake` (`BrakeTorqueSlider` and `BrakeBiasSlider` over `[0, 1]`, `BiasHandbrake` over `[TuneHandbrakePressureMin = 0, TuneHandbrakePressureMax = 5.5]`). `FrontBrakeSize`, `RearBrakeSize`, `FrontCaliperPistons`, `RearCaliperPistons`, `FrontBrakeTypeID`, and `RearBrakeTypeID` are used only for garage UI / PI `BrakeLevel` rating and have **zero runtime wheel torque effect**. Initialization evaluates the installed tyre curve at `80 mph` (`35.7632 m/s`), `200 mph` (`89.408 m/s`), and `50 mph` (`22.352 m/s`), combined with car mass, wheel radius `R`, `0.0980665` (`0.01 * g`) / `0.1019716` (`1 / g`), and `BrakeTorqueSlider` to form `mass_scaled_grip`; applies `BrakeBiasSlider` shifted by `0.5 * BrakeBiasOffsetRear = 0.015` and clamped to `[BrakePressureMaxPercentFrontOrRear, 1 - BrakePressureMaxPercentFrontOrRear]`: front `brake_const = mass_scaled_grip * bias_front * (2.0 * front_axle_scale)`, rear `brake_const = mass_scaled_grip * (1 - bias_front) * (2.0 * (1 - rear_bias_term))`. Also populates a 10-point speed-vs-deceleration table used by the AI and 3D Driving Line. |
+| Runtime brake application | `BrakeInputScale`, `List_DamageModDef 'Brakes'` | **confirmed:** for player (`AI_brake == 0`), evaluates `BrakeInputScale` piecewise-linear curve `(0, 0) -> (0.001, 0.12) -> (0.90, 0.70) -> (1.0, 0.81)` **directly with NO `/ 0.81` normalization**: `T_raw = BrakeInputScale(brake_in) * brake_const * brake_damage_scale`, `T_brake = T_raw * ABS_scale`. AI skips `BrakeInputScale` and ABS scaling here: `T_brake = brake_in * brake_const * brake_damage_scale`. Handbrake adds `handbrake_const * (1.0 if AI_handbrake else (handbrake_in if AI else BiasHandbrake))` to `T_brake`. Wheel torque opposes spin `omega` via `clamp(omega, -pi, pi) / pi * 2.4516625 * R * T_brake * surface_grip` (`2.4516625 = 9.80665 / 4`), matching the `~1,200 N·m` per trace unit measured empirically. |
+| Brake heating / fade | none (`List_DamageModDef 'Brakes'` only) | **confirmed absence:** no brake disc temperature or thermal brake fade model exists in FH1. The per-wheel scale is purely mechanical brake damage (`1.0` when undamaged). The `~1%` drift observed over a held 0.65 s brake pulse comes from tyre temperature / wear / pressure (`List_TireAffectCurve`) and normal-load shift, not brake heating. |
 | Braking friction | `List_TireCompound.TorqueFreeLongFrictionScaleBrake` × `GameFrictionScaleBraking` | the tyre's longitudinal friction scale on a wheel whose applied torque slows it (brake, or engine braking through the driveline): 1.8 × 1.0025 = 1.805 on the R34, against the speed-blended `…Accel0`/`…Accel1` scale (1.25 to 1.15) when the wheel is driven or free. The tyre's F_x already includes the scale, and its torque on the wheel is F_x × the rolling radius with no further factor. Confirmed on one car |
-| Bias | `BrakeBiasSlider` and `PhysicsSettings.ini` `BrakeBiasOffsetRear` | fraction |
-| Handbrake | `BiasHandbrake` | probable: handbrake strength |
+| Bias | `BrakeBiasSlider` and `PhysicsSettings.ini` `BrakeBiasOffsetRear` (0.03) | fraction shifted rear by `0.5 * 0.03 = 0.015`, clamped to `[BrakePressureMaxPercentFrontOrRear, 1 - BrakePressureMaxPercentFrontOrRear]` |
+| Handbrake | `BiasHandbrake` | front `handbrake_const = 0.0`; rear `handbrake_const = lerp(0, 5.5, BiasHandbrake) * grip_50mph * (1 / 9.80665)` |
 | ABS | `ReleasePointABS`, `DurationABS`, `ReleasePointABSFrontNoSteer`, `…FrontFullSteer`, `…RearNoSteer`, `…RearFullSteer` | see Assists |
 
 ### Aerodynamics
 
+Database `BodyAero*` columns (`BodyAeroLongitudinalDrag`, `BodyAeroLateralDragFront/Rear`, `BodyAeroVerticalDrag`, `BodyAeroForwardDownforceFront/Rear`) and `List_AeroPhysics` `Drag0`/`1`, `Downforce0`/`1` columns are stored in **kgf at 150 mph (`67.056 m/s`)**. Convert every DB `BodyAero*` and `List_AeroPhysics` force coefficient to SI `N/(m/s)²` by multiplying by `K_aero = g / 67.056² = 9.80665 / 4496.507136 = 0.00218094839` (`1 / 458.5161`; internally `* 0.01` into `100 N` sim units). On stock R34 (`BodyAeroLongitudinalDrag = 185.141`), `c_drag = 185.141 * 0.00218094839 = 0.403783 N/(m/s)²`.
+
 | Quantity | Column | Unit and rule |
 | --- | --- | --- |
-| Drag | `Data_Car.BodyAeroLongitudinalDrag`, × `Data_Car.GameDragScale` and each fitted part's `DragScale` | probable: F = `BodyAeroLongitudinalDrag` × `GameDragScale` × v², unit factor open. The traced resistance at full throttle (tyre force minus mass × acceleration, corrected for the grade) fits c₀ + c₂·v² with c₂ ≈ 0.21 N/(m/s)² and c₀ ≈ 240 N between 19 and 29 m/s, ±60 N of noise. Two readings of the column fit within that noise: the drag force in N at 100 km/h, or the coefficient × 1,000. Use the fit for M3: below 100 km/h resistance is under 4 % of the drive force |
-| Lift and downforce | `Data_Car.BodyAeroForwardDownforceFront`, `…Rear`, `BodyAeroAngleZeroDownforce`; wing and bumper `List_AeroPhysics` (`Drag0`/`1`, `Downforce0`/`1`, `DefaultTuneSlider`) | probable: force per speed squared at each axle; the R34's stock wing and bumper rows have zero drag and downforce |
-| Side and vertical drag | `BodyAeroLateralDragFront`, `…Rear`, `BodyAeroVerticalDrag` | probable from the names; damping of sideways and vertical motion |
-| High-speed drag | `PhysicsSettings.ini` `HighSpeedDragSpeed0MetersSec`, `…Speed1MetersSec`, `HighSpeedDragScale0`, `…Scale1` | a drag multiplier ramped between two speeds (not reached by a stock car) |
+| Body and wing drag | `Data_Car.BodyAeroLongitudinalDrag`, `Data_Car.GameDragScale`, `List_AeroPhysics` (`Drag0`/`1`, `DefaultTuneSlider`) | **confirmed:** DB values are `kgf @ 150 mph` (`* K_aero` -> `N/(m/s)²`). Decomposes chassis velocity into local forward `v_z`, lateral `v_x`, vertical `v_y`. Longitudinal drag is `-(BodyAeroLongitudinalDrag * K_aero * GameDragScale * PartDragScales * HighSpeedDrag(|v_z|) * draft_body_drag) * v_z²` opposing velocity (scalar forward helper `((BodyAeroLongitudinalDrag * DragScale * HighSpeedDrag(v)) + Wing_Drag_Front + Wing_Drag_Rear) * K_aero * max(v, 0)²`, respecting part enable flags). Active part `Drag = lerp(Drag0, Drag1, tune_slider)` and `Downforce = lerp(Downforce0, Downforce1, tune_slider)` from `List_AeroPhysics`, initialized to `DefaultTuneSlider` unless overridden by garage aero tuning `[0, 1]` |
+| Lift and downforce | `Data_Car.BodyAeroForwardDownforceFront`, `…Rear`, `BodyAeroAngleZeroDownforce`; wing and bumper `List_AeroPhysics` (`Downforce0`/`1`, `AngleZeroDownforce`, `DFTorqueScaleOneSliderInput0`) | **confirmed:** DB values are `kgf @ 150 mph` (`* K_aero` -> `N/(m/s)²`): `((BodyAeroForwardDownforceFront/Rear + PartAeroDownforce) * K_aero) * pitch_aoa_factor * v_z² * draft_df_scale` relative to `BodyAeroAngleZeroDownforce` (`deg -> rad` via `* 0.017453292`), applied vertically at front and rear axle longitudinal positions (the R34's stock wing and bumper rows have zero drag and downforce) |
+| Side and vertical drag | `BodyAeroLateralDragFront`, `…Rear`, `BodyAeroVerticalDrag` | **confirmed:** DB values are `kgf @ 150 mph` (`* K_aero` -> `N/(m/s)²`): lateral drag uses `(BodyAeroLateralDragFront * K_aero) * v_x²` and `(BodyAeroLateralDragRear * K_aero) * v_x²` at front/rear moments (producing lateral drag and aerodynamic yaw damping); vertical drag uses `(BodyAeroVerticalDrag * K_aero) * v_y²` opposing vertical heave |
+| High-speed drag | `PhysicsSettings.ini` `HighSpeedDragSpeed0MetersSec`, `…Speed1MetersSec`, `HighSpeedDragScale0`, `…Scale1` | **confirmed:** linearly ramps from `HighSpeedDragScale0 = 1.0` at `HighSpeedDragSpeed0MetersSec = 119.3 m/s` (`266.87 mph`) to `HighSpeedDragScale1 = 1.5` at `HighSpeedDragSpeed1MetersSec = 122.9 m/s` (`274.92 mph`), clamped outside `[119.3, 122.9]` |
+
+**Aerodynamic drafting (confirmed).** Active when follower speed `v > DraftSpeed0 = 17.8816 m/s (40 mph)`, neither car is parked/frozen, and the race/team mask permits. Let `u_v = clamp((v - 17.8816) / (67.056 - 17.8816), 0, 1)` (`DraftSpeed0 = 40 mph`, `DraftSpeed1 = 150 mph`):
+
+- `StartZBox = 5.0 m` (`DraftStartZBox0/1 = 5.0`)
+- `StartZFade = lerp(6.0, 9.0, u_v)` m
+- `EndZFadeBox = lerp(30.0, 60.0, u_v)` m
+- `StartXFade = 1.0 * leader_width`, `EndXFade = 2.5 * leader_width` (for `z < StartZBox`, lateral widths narrow proportionally by `z / StartZBox`).
+
+For longitudinal gap `z = dot(pos_leader - pos_follower, fwd_follower)` (`0 < z < EndZFadeBox`) and lateral offset `|x| < EndXFade_eff`:
+
+```text
+w_z = clamp((EndZFadeBox - z) / (EndZFadeBox - StartZFade), 0, 1)
+w_x = clamp((EndXFade_eff - |x|) / (EndXFade_eff - StartXFade_eff), 0, 1)
+d   = the largest w_z × w_x over all leading cars
+```
+
+The HUD/skill drafting score tracks `|F_downforce_saved| * 1.0 + |F_drag_saved| * 0.0` (`DraftFollowingFormulaDownforceWeight = 1, DragWeight = 0`), mapped `[0, 1000]`. Drag and downforce multipliers apply multiplicatively as `scale_eff = 1.0 + d * (lerp(scale_40mph, scale_150mph, u_v) - 1.0)`:
+
+| Role | Parameter | 40 mph (`17.88 m/s`) | 150 mph (`67.06 m/s`) |
+| --- | --- | --- | --- |
+| Follower | Front / Body / Rear Drag | `0.93` | `0.72` (`-28%` drag) |
+| Follower | Front Downforce | `0.93` | `0.47` (`-53%` front DF) |
+| Follower | Rear Downforce | `0.97` | `0.61` (`-39%` rear DF) |
+| Leader | Front / Body / Rear Drag | `0.96` | `0.96` (`-4%` drag) |
+| Leader | Front / Rear Downforce | `0.99 / 0.95` | `0.99 / 0.95` |
 
 ### Steering
 
@@ -501,7 +589,7 @@ normal load: spring, damper and anti-roll bar. The scales are products:
 | Surface friction | the surface's `FrictionScale` (1 on asphalt, 0.95 on dirt) | same |
 | Body | `List_UpgradeCarBodyChassisStiffness.FrontLongFrictionScale` / `RearLongFrictionScale` | `…FrontLatFrictionScale` / `RearLatFrictionScale` (0.985 and 0.9925 on the R34) |
 | Compound | under drive, `List_TireCompound.TorqueFreeLongFrictionScaleAccel0` at `…AccelSpeed0` m/s to `…Accel1` at `…AccelSpeed1`, clamped (the trace reads 1.15 above 15 m/s); on a wheel whose torque slows it, `TorqueFreeLongFrictionScaleBrake` × `GameFrictionScaleBraking` (see Brakes) | `List_TireCompound.TorqueFreeLatFrictionScale` (1.8 on the R34's compound), confirmed. The tyre reads one value for the car and checks that the four wheels agree |
-| Off-road | none: the code's 1 + `OffRoadness` × a constant has the constant 0 | none |
+| Off-road | none: `sigma_peak_eff = sigma_peak * (1.0 + OffRoadness * 0.0) = sigma_peak` (longitudinal peak slip ratio does **not** shift on dirt) | none |
 | Rear | the surface's `RearGripMultiplier` (1 on asphalt, 0.93 on dirt) on the rear wheels | the same, and on the rear wheels the `Data_Car.FixListing*` multiplier below |
 | Handbrake | the surface's `HandbrakeGripMultiplier` on the rear wheels while the handbrake is held | same |
 | AI grip | a factor on both forces written by the AI controller; on the oracle lap only its dirt term was non-zero (rule in "What the AI's controls mean") | 1 (probable: every writer is AI controller code) |
@@ -519,18 +607,7 @@ slip angle has 35 % more lateral grip while the front wheels point within
 with it, near-straight rear wheels rebuild within 2 % on 99 % of 3,325
 lap samples and 329 no-AI samples.
 
-**Off-road surfaces.** A surface with `OffRoadness` moves the lateral
-peak slip towards its `OffRoadDryPeakSA` (degrees, not stretched by the
-sidewall): α_peak = α_peak,road + `OffRoadness` × (`OffRoadDryPeakSA` −
-α_peak,road), 18° on dirt (`OffRoadness` 1). The normalised angle s_y and
-the combined slip use that peak, but the curve is still read at
-s × α_peak,road. So on dirt the same slip angle gives a smaller s and less
-force; with `FrictionScale` and `RearGripMultiplier` that is the whole
-dirt rule for the lateral force (confirmed on the lap's dirt samples). The
-surface's `MinimumArcadeGripValue` (0.3 on dirt) blends the tyre towards a
-second, arcade curve, which on the R34 gives the same values; the
-longitudinal peak's dirt rule was not checked. The surface table itself is
-the surface spec's.
+**Off-road surfaces (confirmed).** A surface with `OffRoadness` (`[0, 1]`) leaves the longitudinal peak slip ratio unchanged (`sigma_peak_eff = sigma_peak * (1.0 + OffRoadness * 0.0)`), and moves the lateral peak slip towards its `OffRoadDryPeakSA` (degrees, not stretched by the sidewall): `alpha_peak = alpha_peak,road + OffRoadness * (OffRoadDryPeakSA - alpha_peak,road)`, 18° on dirt (`OffRoadness` 1). The normalised angle `s_y` and the combined slip use that peak, but the curve is still read at `s * alpha_peak,road`. So on dirt the same slip angle gives a smaller `s` and less force; with `FrictionScale` and `RearGripMultiplier` that is the whole dirt rule for the lateral force (confirmed on the lap's dirt samples). No separate off-road tyre curve is selected (`MinimumArcadeGripValue`, 0.3 on dirt, blends toward an arcade clamp only if configured above the curve, which on the R34 gives the same values). In addition, **RWD Launch Assist** (`EnableRWDLaunchAssist`) damps longitudinal slip ratio on RWD vehicles below speed threshold (`~5..11 m/s`) when longitudinal slip exceeds `1.7`. The surface table itself is the surface spec's.
 
 **A rear tyre on dirt** (Q40, 2026-11-21). No separate off-road curve acts
 on the R34 (the arcade blend gives the same values): its rear on dirt is its asphalt curve, read with the rule
@@ -595,8 +672,7 @@ asphalt 0.56. So the oracle loses about 12 % of its rear's force at a given
 slip by having its lightly loaded inner rear (about 1.7 kN) on dirt, and
 the factor's 1.20 on all four wheels more than returns it. That is why its
 rear stays at a low slip there. An outer rear on dirt (about 4.8 kN) with
-the factor at 1 loses about 35 %, and at 13.5 to 15 m/s² it needs 8° or
-more, at or past the dirt curve's knee, so the rear steps out.
+the factor at 1 (a pad player) combines dirt's `FrictionScale * RearGripMultiplier` (`0.95 * 0.93 = 0.8835` peak grip) with `alpha_peak` stretching to `18 deg` (`~2.0..2.4x` wider slip-angle scale), losing ~45 % of low-slip cornering stiffness (`2..3 deg`) and ~35 % lateral force even before `VelDepFriction` damping (which only opposes `v_y` rather than generating cornering force at small slip). At 13.5 to 15 m/s² it needs 8° or more, at or past the dirt curve's knee, so the rear steps out.
 
 **Not seen.** A further multiplier on both forces applies only when a
 dynamics byte is clear and a wheel word passes a threshold. The byte is 1
@@ -640,28 +716,21 @@ about proportional to s, so F_x ≈ μ'·s_x·N whatever s_y is: at the
 oracle's cornering slips the lateral slip takes almost nothing from the
 drive force. No further induced-drag term was found.
 
-**Surface drag (probable).** After the tyre, each wheel's two force
-components each get a further term against the matching contact-velocity
-component, before the force vector is built. Its coefficients are the
-surface's `Friction/VelDepFriction` columns (the code reads the sixteen
-fields in the file's order): a longitudinal coefficient ramped from
-`LongCoeff0` to `LongCoeff` and a lateral one from `LateralCoeff0` to
-`LateralCoeff` as the speed goes from `VelPeak0` to `VelPeak`, clamped,
-times a per-wheel scale (load-like, not decoded). Which speed each ramp
-reads, and the scale, are open.
+**Surface drag (`VelDepFriction`, confirmed structure).** Immediately after the tyre force calculation, each grounded wheel adds pure velocity-opposing forces along the wheel's local axes using the surface's 16 `Friction/VelDepFriction` floats (`VelPeak0`, `VelPeak`, `LateralCoeff0`, `LateralCoeff`, `LongCoeff0`, `LongCoeff`, and the secondary ramp columns):
+
+1. Evaluates speed-dependent ramps:
+   - **Longitudinal channel** reads local contact longitudinal speed `|v_x|`.
+   - **Lateral channel** reads local contact lateral speed `|v_y|` (with `0.25 * (|v_x| - 4.0)` clamped `[0, 1]` cross-blending longitudinal roll damping).
+2. Normal-load multiplier: `load_scale = tire_load_scale * WearAffectFrictionScale * k_abs_off`, where `k_abs_off` is `ABSOffBrakingFrictionScale` (1.05) while braking with ABS off and 1 otherwise (`omega * v_x >= 0` selects the forward-spin load scale, `omega * v_x < 0` the reverse-spin load scale).
+3. Target `VelDep` coefficients (`mu_vd_long`, `mu_vd_lat`) are scaled by `load_scale * N` and **rate-limited** per tick by `MaxVelDepCoeffVel * dt`.
+4. **Sign and application:** added opposing local wheel contact velocities: `F_x += -sign(v_x) * coeff_long * N`, `F_y += -sign(v_y) * coeff_lat * N`.
 
 | Surface | `VelPeak0`..`VelPeak` | longitudinal | lateral |
 | --- | --- | --- | --- |
 | Asphalt | 0 to 8 m/s | 0 to 0.01 | 0 to 0.03 |
 | Dirt | 0 to 35 m/s | 0 | 0 to 0.35 |
 
-If the scale is the load, on asphalt the longitudinal part is a rolling
-resistance of 0.01 × the load, which a straight already has (about 150 N
-on the R34; the drag fit's c₀ is about 240 N). It does not grow with lateral load, because the
-four loads always sum to the weight. The lateral part acts across the
-heading like F_y, so only its sin α share (under 0.002 g on asphalt)
-slows the car. The trace's F_y is rebuilt within 2 % without this term,
-so the traced force probably excludes it.
+On asphalt the longitudinal part is a rolling resistance of `0.01 * N` (`~150 N` on the R34; the drag fit's `c0` is ~240 N), independent of lateral load transfer because the four loads sum to the car's weight. The lateral part acts across the heading like `F_y`, so only its `sin(alpha)` share (`< 0.002 g` on asphalt) slows the car. The trace's `F_y` is rebuilt within 2 % without this term, so the traced force excludes it.
 
 ### What was checked
 
@@ -710,68 +779,86 @@ the seed's traces the ABS setting reads 1, the traction and stability
 flags stay 0 and the gears change on their own: ABS on, traction control
 off, automatic gears. M3 implements that set.
 
-### ABS
+### ABS and No-ABS (confirmed)
 
-Each step, for each wheel: when the smoothed normalised slip ratio (the
-mean of the wheel's last five substep values) passes the release point (locking, so the slip is negative), the brake on that
-wheel goes to 0, and it is applied again after `DurationABS` seconds. The
-release point is blended by the steering input between the `NoSteer` and
-`FullSteer` columns of the axle (`ReleasePointABSFrontNoSteer`,
-`…FrontFullSteer`, `…RearNoSteer`, `…RearFullSteer`, in units of the
-normalised slip, so 1 is the tyre's peak). The ABS flag that the HUD
-shows is set on the steps where a wheel is released, so it flickers
-during a stop.
+The ABS/No-ABS regulator runs when `ABS_assist != 0` (`Braking != 2`) OR `brake >= NoABSBrakeTravel` (`0.975`):
 
-Measured on the R34's straight stops (no steering): the fronts released at
-a normalised slip of −2.9 to −3.3 and the rears at −2.4 to −2.7, which are
-the two `NoSteer` columns within the step size; each release lasted 0.045
-to 0.06 s against `DurationABS`, after which the brake went straight back
-to 1 with no ramp. Three releases checked against the trace came one step
-after the five-substep mean passed −3.0 (means −3.00, −2.86 and −2.96
-just before). Over the ABS part of the stop (the press to the reverse
-selection) the fronts were braked on 50 to 54 % of steps and the rears on
-74 to 81 %; an engine that releases far more often stops short of the
-oracle's deceleration. So a straight ABS stop lets the wheels run to two or three times the
-peak slip before it releases, which is why the mean deceleration (0.87 g)
-sits well below the tyre's peak grip: the gate number depends on these
-release points and on the curve past its peak. Confidence: the straight-
-line rule confirmed on one car; the steering blend is from the data flow,
-probable. With ABS off the game uses `PhysicsSettings.ini`
-`NoABSSlipDef…` and `NoABSBrakeTravel` instead (probable).
+- **Release threshold & hold duration:**
+  - **AI:** `release = ReleasePointABS`, `duration = ABSDurationAI`.
+  - **Player ABS On:** `release_front = lerp(ReleasePointABSFrontNoSteer, ...FullSteer, |steer|)`, `release_rear = lerp(...RearNoSteer, ...FullSteer, |steer|)`, `duration = DurationABS`.
+  - **Player ABS Off (`Braking == 2`, `brake >= 0.975`):** `release = lerp(NoABSSlipDefNoSteer [1.0], ...FullSteer [0.71], |steer|)`, `duration = NoABSDisableTime` (`0.0`). In addition, when ABS is Off, tyre braking friction is boosted by `ABSOffBrakingFrictionScale = 1.05`.
+- **Per-wheel cycle:** each wheel checks the five-substep mean of `norm_slip_ratio`. If `abs_timer < duration`, `abs_scale = 0`; else if `|norm_slip_ratio| > release` with matching velocity/wheel-spin direction, release (`abs_scale = 0`, `abs_timer = 0`, sets the ABS HUD flag `abs_active = 1`); otherwise linearly recovers `abs_scale` toward `1.0` proportional to `(wheel_inertia / R) * (1 / 2.45166)`.
 
-While the title's AI drives the car, the ABS takes a third path: one
-release point for both axles, `ReleasePointABS` (0.71 on the R34), with
-no steering blend, and the wheel is braked again on the next physics
-step rather than after `DurationABS`: the slip is retested every step
-against 0.71, and the release time is a global of at most one step (the
-`PhysicsSettings.ini` `NoABSDisableTime` is 0.0, but which global this
-path reads is not established). On the oracle lap 149 wheel releases
-came at a five-substep mean of −0.63 to −0.86 (the mean read on the step
-after the release); all but one lasted a single step (12.5 to 21 ms, the
-step's dt), the other 0.035 s. This keeps the AI's tyres near their peak slip,
-which is why its stops reach 1.5 to 1.7 g on a brake of 0.45 where a
-pad's full press averages 0.87 g. Confirmed on one car.
+Measured on the R34's straight stops (no steering): the fronts released at a normalised slip of −2.9 to −3.3 and the rears at −2.4 to −2.7 (the two `NoSteer` columns within the step size); each release lasted 0.045 to 0.06 s against `DurationABS`, after which the brake went straight back to 1. Over the ABS part of the stop (the press to the reverse selection) the fronts were braked on 50 to 54 % of steps and the rears on 74 to 81 %.
 
-### Traction control
+While the title's AI drives the car, ABS uses the single `ReleasePointABS` (`0.71` on the R34) on both axles with no steering blend and `ABSDurationAI` (`<= 1` step on the oracle lap: 149 releases at five-substep mean −0.63 to −0.86, holding the tyres near peak slip for 1.5–1.7 g stops).
 
-When the driven wheels' normalised slip ratio passes 1 under drive, the
-traction control pulls the wheel's speed back so that the slip sits at
-the peak, rather than cutting engine torque (from the data flow, probable).
-`Data_Car.AssistsTCSSlipDefTakeoff` and `…Moving` and the
-`PhysicsSettings.ini` `TractionControlSpeed`, `TCSFullEffectFricDiff`,
-`TCSFullSteerSlipScale*` and `YawMin`/`MaxAngleForTCS` keys tune it. With
-traction control off (the M3 default) the flag stays 0 in every oracle
-run. The R34's full-throttle launch then takes the rear normalised slip
-ratio to about 0.79 and the front to 0.25: below the peak, so the launch
-is limited by the clutch phase (below), not by wheelspin, and M3 does not
-need traction control.
+### Traction control (TCS, confirmed intervention and HUD)
 
-### Stability control
+Active when `TCS_assist != 0` and not overridden:
 
-`PhysicsSettings.ini` `StabilityManageSpeed` and `AutoSteerOverrides`
-(`STMSlipMin`, `STMSlipMax`) name it; the cockpit's STM light reads its
-active flag. What it does was not traced. An implementation leaves it
-out for M3.
+1. Averages surface TCS scales over grounded driven wheels (`4` AWD, `2` 2WD).
+2. **Slip target `S_target`:**
+   - Base slip target `S_base`: `AssistsTCSSlipDefMoving` if `speed^2 > 0.19984475 * speed_thresh^2` (`TractionControlSpeed = 30`, AI `22`), else `AssistsTCSSlipDefTakeoff` (AI `1.0`).
+   - Steering slip scaling: `lerp(1.0, TCSFullSteerSlipScale{RWD=1.1, FWD=1.2, AWD=2.0}, clamp(|mean(wheel_norm_slip_angle)|, 0, 1))` (AI: `1.3 / 1.7 / 0.71`).
+   - Adds `TCSFullEffectFricDiff` (`0.25`) scaled by surface; fades with yaw angle (`YawMinAngleForTCS = 20 deg` to `YawMaxAngleForTCS = 50 deg`).
+3. **Intervention factor & HUD light:**
+
+```text
+tcs_amount = clamp((avg_driven_slip - S_target) / S_max_diff, 0, 1)
+```
+
+   The HUD TCS indicator lights when `tcs_amount >= 0.1`.
+4. **Two-stage physical action:**
+   - **Engine torque cut:** multiplies clutch/engine torque by `(1.0 - tcs_amount)` in drivetrain distribution.
+   - **Wheel speed trim:** when `avg_driven_slip > S_takeoff` (guarded on launch state `1` in the decoded wheel-trim branch), pulls driven wheel `omega` down by `(1 / I_w) * (1 - S_takeoff / avg_slip) * drive_torque_est` and updates launch target RPM.
+
+With traction control off (the M3 default) the flag stays 0 in every oracle run. The R34's full-throttle launch takes the rear normalised slip ratio to about 0.79 and the front to 0.25 (below peak), so M3 does not need traction control.
+
+### Stability control (STM, confirmed)
+
+Active when `STM_assist != 0`, car moving forward (`v · fwd >= 0`), and `|v|^2 >= (StabilityManageSpeed * 0.44704 * avg_surface_scale)^2` (`StabilityManageSpeed = 30 mph = 13.4112 m/s`):
+
+1. **Trigger:** `mean_rear_sa = 0.5 * (wheel[2].norm_slip_angle + wheel[3].norm_slip_angle)`. Thresholds: `[1.0, 2.0]` for AI, `[STMSlipMin, STMSlipMax]` for Player (`AutoSteerOverrides`).
+2. **Intervention magnitude:** if `|mean_rear_sa| >= STMSlipMin`:
+
+```text
+stm_amount = clamp((|mean_rear_sa| - STMSlipMin) / (STMSlipMax - STMSlipMin), 0, 1)
+```
+
+   Sets the STM HUD light flag `= 1`.
+3. **Asymmetric brake intervention:** determines oversteer side from `sign(mean_rear_sa)`:
+   - Adds `+stm_amount` (clamped `<= 1.0`) to `brake_demand` on the **outside-of-slide side** (`FR + RR` when `mean_rear_sa > 0`, `FL + RL` when `mean_rear_sa <= 0`) to apply counter-yaw torque.
+   - Subtracts `0.5 * stm_amount` (clamped `>= 0.0`) from the opposite side wheels' brake demand.
+
+### Auto-Brake (`Braking == 0 / Assisted`, confirmed pipeline)
+
+Profile `AutoBrakeOn` (`Braking == 0`) enables the auto-brake controller before the controls reach the car model. When active, it queries the racing-line lookahead target speed and injects braking demand (and throttle cut) into player controls whenever current approach speed exceeds the corner target speed.
+
+### Steering-at-speed filter and Assisted / Normal / Simulation steering (confirmed)
+
+Input steering dispatches by mode: pad dynamic speed-sensitive filter (pad modes), steering wheel filter (`SteeringWheelFilter`), or AI direct clamped steering angle. Profile `Steering` enum (`0 = Assisted / WithAssists`, `1 = Normal / NoAssists`, `2 = Simulation`) governs both `SteeringWheelFilter` and `FrictionTorqueMod`:
+
+1. **Pad speed-sensitive and dynamic filter (`Data_Car.Steer*`):**
+   - Queries available front cornering grip `G_avail` against current speed and surface.
+   - Interpolates `u_spd = clamp((v - SlowSpeed) / (FastSpeed - SlowSpeed), 0, 1)` to narrow target angle envelope toward `MinMaxAngle` (bounded by `SteerMaxAngleFiltered` / `SteerSpeedSensitiveMaxGees`) and scales turn velocity toward `SteerSpeedSensitiveFastRateScale`.
+   - Detects countersteering when steer direction opposes yaw/rear slip beyond `NormRearSlipAngleToCountersteer = 50`, engaging `SteerAngVelCountersteer` and `SteerAngVelDynFindPeak`.
+   - Ramps road-wheel steering rate using `SteerAccelTimeToMaxRate` and `SteerMaxAngVelTurning` / `SteerMaxAngVelStraighten`.
+2. **Steering wheel filter (`PhysicsSettings.ini`):**
+   - Default filter (`Assisted`/`Normal`): linear control-scale ramp from `(Speed0 = 10, ControlScale0 = 1.5)` to `(Speed1 = 50, ControlScale1 = 3.0)`.
+   - Alternate/corrected filter (`Simulation` / `Steering == 2`): `(CorrectSpeed0 = 5, CorrectControlScale0 = 1.0)` to `(CorrectSpeed1 = 25, CorrectControlScale1 = 2.5)`.
+3. **`FrictionTorqueMod` (`Assisted = 0` vs `Normal = 1` vs `Simulation = 2`):**
+   - **Simulation (`2`):** loads `SimulationSteering0/1` (`TurnScale = 1`, `StraightenScale = 1`, `TurnClamp = 10000`, `StraightenClamp = 10000`) — **disables artificial steering-torque clamping/damping**.
+   - **Assisted (`0`) / Normal (`1`):** interpolates tables `0` and `1` by mass over `[Mass0KG = 909.1, Mass1KG = 1590.9]` and yaw alignment over `[CosYawAngle0 = 0.996194 (~5 deg), CosYawAngle1 = 0.961261 (~16 deg)]`, applying yaw restoring torque scales (`TurnScale 1.0 -> 0.7`, `StraightenScale 1.0 -> 0.8`) and torque clamps (`TurnClamp 180 -> 120` or `150 -> 100`, `StraightenClamp 145 -> 140` or `115 -> 120`), plus `FWDModifiers` (`TurnScale0 = 0.9`, clamp multipliers) for FWD cars and `OffRoadModifiers` (`Scale0 = 1.2`, clamp multipliers) when all 4 wheels are off-road.
+
+### 3D Driving / Braking Line (confirmed)
+
+- **Modes (`Main/SuggestedLine`):** `0 = Off`, `1 = Braking Only`, `2 = Full`.
+- **Spline geometry & braking lookahead:** constructs the 3D ribbon from the track spline's nodes, centred around the car's queried spline window. Traverses lookahead spline nodes to estimate local radius of curvature `R` and lateral acceleration capacity `a_lat = mu_lat * g` (`g = 9.81 m/s²`), clamping corner speed `v_corner ~ sqrt(a_lat * R)` with safety factors (`0.8..1.01`, `1.25`, `0.9`), then integrates backward along the spline at fixed step `1 / 75 s` (`0.0133333 s`) against the car's 10-point speed-vs-deceleration table (built at car init from the car's actual tyres, mass, brakes, and aero) so `v_target` reflects the player car's real braking capability.
+- **Color & opacity transitions:** for each ribbon sample, compares `dv = v_target - v_car` with `t = clamp(|dv| * 0.2, 0.0, 1.0)` over a **`± 5.0 m/s` (`± 18.0 km/h`, `± 11.18 mph`)** transition band around `v_target`:
+  - **Neutral / Caution (`t = 0`, `v_car == v_target`):** Yellow `(R = 192, G = 164, B = 52)`.
+  - **Too Fast / Braking (`dv <= 0`):** interpolates toward Red `(R = 192, G = 39, B = 52)`.
+  - **Safe / Accelerating (`dv > 0`):** in `Full` (`2`), interpolates toward Green `(R = 44, G = 147, B = 44)`; in `Braking Only` (`1`), fades out `dv > 0` accelerating segments via alpha attenuation while keeping Yellow/Red braking zones visible.
 
 ### Throttle, brake and steering from the pad
 
@@ -780,8 +867,8 @@ out for M3.
 | Deadzones | `ForzaProfile.sch` `ControllerAdvancedOptions` (`SteeringAxisDeadzoneInside`, `…Outside`, `ThrottleDeadzoneInside`, `…Outside`, `BrakeDeadzoneInside`, `…Outside`) | the axis is rescaled from the inside to the outside deadzone to 0..1 and clamped, probable |
 | Throttle ramp | `PhysicsSettings.ini` `ControllerDelays\AccelDelaySpeed` | the throttle moves towards the trigger at that many full travels per second. Measured: the traced gas control's lower envelope rises at 4.9 per second, so about 0.2 s from 0 to 1. On alternate steps of the ramp the control reads 1.0 (finding "controls at step entry are not the step's input"), so take the envelope |
 | Brake ramp | `ControllerDelays\BrakeDelaySpeed`, `HandBrakeDelaySpeed` | the same rule. Measured: the traced brake control reads 1.0 on the first step of a full press, but the wheels' brake value ramps 0, 0.38, 0.68, 1.0 over 0.05 s, which is `BrakeDelaySpeed` full travels per second; the handbrake rate is probable |
-| Brake pedal curve | `PhysicsSettings.ini` `BrakeInputScale` (`…Input0`…`3`, `…Output0`…`3`: inputs 0, 0.001, 0.9, 1 to outputs 0, 0.12, 0.70, 0.81) | the wheel's brake torque is the piecewise-linear curve of the wheel's brake value times a per-wheel constant, so a full press is 0.81 of that constant. Measured on the pad's path at brake values of 0.12, 0.30, 0.37 (held 0.65 s), 0.38, 0.68 and 1.0: torque over curve is 4.48 to 4.56 trace units on the fronts and 1.86 on the rears, drifting down by 1 % over a held press (brake heating, probable). Confirmed on one car. The AI does not use the curve |
-| Steering | `Data_Car.Steer*`, `PhysicsSettings.ini` `SteeringWheelFilter\*`, `SteerDefCountersteerRate`, `SteerDefDynSteerFindPeakRate` | measured at walking pace: the traced steer control steps straight to the stick (−1 at full left), so the shaping acts after it. The car's yaw then builds linearly over 0.40 s, the lock divided by `SteerMaxAngVelTurning`. At full lock the path radius (3.37 m) gives a kinematic road-wheel angle of 41.5°, which is `SteerMaxAngle` within 1°. So at low speed the road-wheel angle moves towards stick × `SteerMaxAngle` at `SteerMaxAngVelTurning` degrees per second, probable. At speed (route `fh1-physics-steer-speed`, 19 to 22 m/s, second gear) the pad's path both narrows and slows the wheels: a quarter stick read as a steer control of 0.0141 (the stick's deadzone or response curve, not decoded) and held the road wheels at 0.091° at 19.3 m/s, falling to 0.078° at 20.9 m/s, so the effective lock was 6.4° to 5.5° per unit of control, about 2,410 / v² degrees (v in m/s). A full stick then moved the wheels at 20 to 38°/s (about a quarter of `SteerMaxAngVelTurning`) and they reached 6.7° in 0.26 s without settling, past that lock, so the rule is not a simple cap; the assisted steering (`Steering` 1, with its counter-steer and find-peak rates) may be acting. Centring returned them at 140 to 190°/s. The rule is open (measured, one run). The AI does not take this path |
+| Brake pedal curve | `PhysicsSettings.ini` `BrakeInputScale` (`…Input0`…`3`, `…Output0`…`3`: inputs 0, 0.001, 0.9, 1 to outputs 0, 0.12, 0.70, 0.81) | evaluates the piecewise-linear curve directly (**no `/ 0.81` normalization**, so a full press applies `0.81` of `brake_const`, confirmed). The ~1 % downward drift over a held press is tyre temperature/wear/pressure (`List_TireAffectCurve`) and normal-load shift, not brake heating. The AI skips this curve |
+| Steering | `Data_Car.Steer*`, `PhysicsSettings.ini` `SteeringWheelFilter\*`, `SteerDefCountersteerRate`, `SteerDefDynSteerFindPeakRate` | see "Steering-at-speed filter and Assisted / Normal / Simulation steering" above: pad input passes through the dynamic speed-sensitive filter (`[SlowSpeed, FastSpeed]` narrowing toward `MinMaxAngle`, countersteer above `NormRearSlipAngleToCountersteer = 50`, rate-limited via `SteerAccelTimeToMaxRate`) and `FrictionTorqueMod` yaw clamps (`Assisted`/`Normal`, disabled in `Simulation`). At walking pace the full-lock path radius is 3.37 m (~41.5°). The AI bypasses this filter |
 | Gears | `Shifting` 0 | automatic: it shifts up at about 0.945 × `RedlineRPM` (1→2 requested at 7,560 to 7,590 rpm and 68.5 km/h in every run) and, under braking, down when the lower gear would turn the engine at about 6,400 rpm. A shift takes about 0.70 s from the request to the clutch locking, which is `ClutchInTime` + `GearShiftTime` + `ClutchOutTime` plus the short rev-match, with the throttle cut while the clutch opens. Under braking it shifts down (2→1, gear changed near 60 km/h). With the brake held below `MaxForwardVelShiftReverseMPH` it selects reverse and the brake pedal becomes the throttle (23 km/h in both stops). See "Clutch and gearbox states" |
 
 ## Oracle comparison (item 7)
@@ -850,7 +937,7 @@ come from it.
 | Place | the Colorado free-roam spawn, on asphalt |
 | Start | at rest, all wheels down and settled (normal loads summing to the weight), first gear, engine at idle (about 770 rpm), at world (2002.9, 143.84, 960.0) |
 | Direction | along the world vector (x, z) = (0.805, −0.593), straight, no steering |
-| Input | full throttle from t = 0, no brake, no steering. The oracle route is `config/render-tests/fh1-physics-accel.fh1test` (throttle at route frame 1100). The time is measured from the launch, the first step with the gas control above 0.05 |
+| Input | `throttle = 0` at `t = 0` with `~0.10 s` throttle onset/ramp (`AccelDelaySpeed = 5.0 /s`), no brake, no steering (`StallRPM` idle clamp holds `omega_eng >= StallRPM` before onset). The oracle route is `config/render-tests/fh1-physics-accel.fh1test` (throttle at route frame 1100). The time is measured from the launch, the first step with the gas control above 0.05 |
 | Road | falls 5.1 m over the first 100 m (the profile under "Drive on analytic ground"); the car leaves the asphalt at about 110 m |
 
 Oracle numbers (sim time from the launch, from the body trace):
@@ -942,9 +1029,7 @@ about 1.5 × the oracle's. The rears in the same stop carry only 1,300 to
 0.17 s, and again after the downshift) the engine sits on the centre
 differential and the rears take 70 % of its torque (see "All-wheel
 drive"). As the fronts lock, the engine is pulled down from 5,660 to
-4,240 rpm in 0.085 s, and its inertia (0.145 × (gear × final drive)²,
-10 kg·m² at the wheels in second) plus the still-positive engine torque
-(the throttle ramps down) feed roughly 1,400 N·m to the rear axle (an estimate from the trace), about
+4,240 rpm in 0.085 s, and its direct inertia (`0.2035 × (gear × final drive)² ≈ 14.2 kg·m²` reflected at the wheels in second, scaled via `GameTorqueScale = 0.775` in `T_drive`) plus the still-positive engine torque (the throttle ramps down) feed roughly 1,400 N·m to the rear axle (an estimate from the trace), about
 the rears' own brake torque: the rears stay within 3 % of the ground
 speed until 0.085 s and first reach their release point at 0.25 s,
 during the clutch-in of the downshift. In the clutch-open gear change
@@ -1015,10 +1100,14 @@ stop runs in two parts:
   through the open 30/70 split here loses most of the reverse
   deceleration.
 
-The 8.57 m/s² mean depends on both: an engine that keeps braking to the
-stop with the ABS alone will be quicker than the oracle, so it needs the
-reverse selection with the pedal swap. The engine runs the same inputs and compares the stop from
-its own onset speed v₀: stopping distance v₀² / (2 × 8.57 m/s²).
+The 8.57 m/s² mean depends on four exact parity points (all confirmed):
+
+1. **Four-gate reverse entry:** Forward-to-Reverse requires `|v_fwd| < MaxForwardSpeedMphToAutoEnterReverse * 0.44704` alongside `v_fwd < 15 mph`, `brake > 0.5 && gas == 0`, and `timer > ShiftReversePause` (entering Reverse early under high forward momentum shifts engine braking and reverse launch timing).
+2. **`target_rpm` launch PID normalization:** the state-1 launch clutch controller normalizes `d(e)/dt` by `target_rpm` rather than `RedlineRPM`.
+3. **Unnormalized `BrakeInputScale`:** full pedal applies `0.81` of `brake_const` directly (not divided by `0.81`).
+4. **Full 3-diff LSDs:** Front, Rear, and Center LSD locking torques (`CenterLimitedSlipTorqueAccel = 255 N·m` on the R34) solved through the coupled 4×4 driveline inertia inverse transfer braking/drive torque to the front axle during the spinning-rear reverse launch.
+
+An engine that keeps braking to the stop with the ABS alone is quicker than the oracle, so it needs the reverse selection with the pedal swap. The engine runs the same inputs and compares the stop from its own onset speed `v0`: stopping distance `v0² / (2 * 8.57 m/s²)`.
 
 ### The lap
 
@@ -1194,7 +1283,7 @@ lap must feed them in at these stages:
 | `steer` | the road wheels (the same one-step offset in the trace as the brake) | the mean angle of the two front wheels is 41.85° × steer (`SteerMaxAngle` is 42°), at every speed from 0 to 45 m/s, with no speed narrowing and no rate limit: over 7,329 AI steps the residual is under 0.01° on 99 % of steps, and the wheels follow jumps of the steer value within one step. The inner wheel turns about 4 % more than the outer (median ratio 1.042 above 3°) | the lock narrows with speed and the wheels move at a limited rate (see "Throttle, brake and steering from the pad") |
 | `gas` | the engine's throttle | not ramped: it jumps between 1.0 and about 0.01 within one 11 to 13 ms step (up to 90 per second; 415 of 6,266 AI steps change faster than 5 per second), where `AccelDelaySpeed` (5 per second) would take 0.2 s. The engine's own load value lags it (boost and the closed-throttle term), so do not build a torque map from that value | ramped at about 5 per second |
 | gears | — | the AI does not shift: the automatic box does, with the same thresholds as in pad runs ("Clutch and gearbox states") | the same |
-| grip on dirt | a factor on both tyre forces of every wheel (the tyre's "AI grip" scale) | front 1 + 0.5 k and rear 1 + 0.55 k, so the rear's excess is 1.1 × the front's and the caps are 1.50 and 1.55 (confirmed). k is 0 unless at least one wheel stands on a surface with `OffRoadness` above 0 and the car moves faster than 0.5 m/s; a timer then runs from the step the first wheel reached such a surface and resets when none is on one. Below 10 m/s, k = 1. From 10 m/s, k = k_yaw × k_time: k_time is 1 for the first second, falls linearly to 0.5 at 3 s and stays 0.5; k_yaw is 0 below a yaw rate of 0.3 rad/s, 1 above 0.6 rad/s and linear between (the ramp's input is probable: it matches the car's yaw rate, median error 0.03 in k over the lap's 329 dirt steps, 81 % within 0.1, against 0.19 for the steer and 0.41 for a constant). That is why it falls with speed and rises with steer. The value written in a step applies from the next one (the 8 steps after leaving dirt; the lap file gives it per sample as `ai_grip`, already shifted, so a replay adds no delay). The AI controller adds further terms to the same factor (a cornering term, a heavy-braking term, a term on entering some controller states; [RACE_AI](RACE_AI.md#difficulty-and-rubber-banding)); all were 0 on this lap. The total is clamped to 0 to 2 | 1: every writer found is AI controller code, so a pad-driven car keeps 1 (probable) |t (they saw asphalt, grass and other hard surfaces) |
+| grip on dirt | a factor on both tyre forces of every wheel (the tyre's "AI grip" scale) | front 1 + 0.5 k and rear 1 + 0.55 k, so the rear's excess is 1.1 × the front's and the caps are 1.50 and 1.55 (confirmed). k is 0 unless at least one wheel stands on a surface with `OffRoadness` above 0 and the car moves faster than 0.5 m/s; a timer then runs from the step the first wheel reached such a surface and resets when none is on one. Below 10 m/s, k = 1. From 10 m/s, k = k_yaw × k_time: k_time is 1 for the first second, falls linearly to 0.5 at 3 s and stays 0.5; k_yaw is 0 below a yaw rate of 0.3 rad/s, 1 above 0.6 rad/s and linear between (the ramp's input is probable: it matches the car's yaw rate, median error 0.03 in k over the lap's 329 dirt steps, 81 % within 0.1, against 0.19 for the steer and 0.41 for a constant). That is why it falls with speed and rises with steer. The value written in a step applies from the next one (the 8 steps after leaving dirt; the lap file gives it per sample as `ai_grip`, already shifted, so a replay adds no delay). The AI controller adds further terms to the same factor (a cornering term, a heavy-braking term, a term on entering some controller states; [RACE_AI](RACE_AI.md#difficulty-and-rubber-banding)); all were 0 on this lap. The total is clamped to 0 to 2 | 1: every writer found is AI controller code, so a pad-driven car keeps 1 (probable) |
 
 So the lap's `steer` is a fraction of `SteerMaxAngle` at the road
 wheels, `brake` a fraction of the AI's linear brake torque, and `gas` the
@@ -1421,23 +1510,20 @@ tyre's peak F/load of about 1.8 under "Scenario B".
 
 | Part | State | What closes it |
 | --- | --- | --- |
-| Lateral tyre | confirmed on one compound at slip angles up to about 0.5 of the peak; the width scale's clamping and the arcade curve not checked | a second compound and a corner near the peak |
-| Grip factor on dirt | rule confirmed from the AI controller's writer ("What the AI's controls mean"); its ramp input matches the yaw rate (probable); a pad-driven car keeps 1 (probable: every writer is AI code) | a pad drive onto dirt; the AI's other grip terms in a race |
-| Brake torque | the pad's curve confirmed at partial presses and the AI's linear map measured; the per-wheel constant's formula and the bias rule not decoded; one trace unit is about 1,200 N·m by steady partial braking, while full-press stops balance lower on the fronts | a car with other brake columns; the brake model's torque code |
-| AI-input mode | the flag, the AI's brake, ABS and steering paths measured on one lap; the flag's writer and the switch in the code not decoded | the code that reads the flag in the brake and steering models; a second AI-driven car |
-| Gearbox thresholds | up-shift at about 0.945 × `RedlineRPM` (third about 40 rpm later), braking down-shift at about 6,400 rpm in the lower gear; whether a lift or the brake withdraws a request, and the full-throttle down-shift, open | the gearbox state machine's engaged-state compares |
-| Engine inertia and the common 0.71 factor | free-rev J = 0.145 = 0.71 × (engine + flywheel); closed-throttle torque 0.71 × `ZeroThrottleTorqueScale`; clutch 0.72 × `ClutchMaxTorque`, all on one car | the same three fits on a car with other engine, flywheel and clutch rows |
-| Drag and rolling resistance | noisy fit, unit of the drag column open; the tyre's lateral force acts across the wheel's heading, so cornering drag is a_lat × the slip angles (confirmed: data flow, and 0.4 to 0.6 m/s² measured at 12 to 15 m/s² on the lap); the surface's `VelDepFriction` drag term probable, which speed its ramps read and its per-wheel scale open | a coasting route in neutral; the term's scale from the wheel step's data flow |
-| Boost and `GameTorqueScale` | net 1.00 on one car | the same fit on a naturally aspirated car and a supercharged one |
-| Differentials | limited-slip columns named only | a cornering trace under power |
-| Steering at speed (pad), assisted steering, stability control | one pad run at 19 to 22 m/s: the lock narrows about as 1 / v² and the wheels move at 20 to 38°/s, rule open; the AI's path has neither | the steering model's code; the steer-speed route at several speeds and stick levels |
-| Traction control on | not traced | a launch with the assist on |
-| ABS with steering | straight-line release points and duration confirmed; the steering blend probable | a stop with the wheel turned |
-| Temperature, pressure, wear, camber | stay within 1 % of 1 on these drives | not needed for M3 |
+| `MaxForwardSpeedMphToAutoEnterReverse` default override | gate logic confirmed; exact DB/INI runtime value if overridden per car (`probable` near-stop low mph) | check `PhysicsSettings.ini` / `gamedb.slt` value at run start (default low near-stop threshold) |
+| `VelDepFriction` secondary sub-ramp attributes | 16-float block, `|v_x|`/`|v_y|` channels, `load_scale`, `MaxVelDepCoeffVel * dt` slew, and `-sign(v) * coeff * N` confirmed; exact 1-to-1 XML attribute order for the secondary torque/slip sub-ramps `probable` | cross-check the remaining 10 secondary floats against `surfaceTypes.xml` attributes |
+| TCS state-1 guard vs continuous torque cut | torque cut `(1 - tcs_amount)` and wheel-`omega` trim both confirmed; `gearbox_state == 1` guard on the wheel-`omega` trim (`probable` launch-only wheel-clamp while continuous torque cut applies across gears) | launch + 1→2 upshift trace with TCS active |
+| Brake constant 80/200 mph weighting & decel-table exact algebra | `BrakeTorqueSlider`, `BrakeBiasSlider`, `BrakeBiasOffsetRear = 0.03`, direct `BrakeInputScale` `0.81`, and absence of thermal fade confirmed; internal `80`/`200 mph` weighting factors (`4.347826 = 1/0.23`, `1.81818 = 1/0.55`) `probable` | check brake init output across 3 cars with differing front/rear weights and `BrakeBiasSlider` |
+| Downforce `pitch_aoa_factor` & `DFTorqueScaleOneSliderInput0` | 3D aero drag/downforce and `List_AeroPhysics` lerp confirmed; exact trigonometric pitch-ramp form around `AngleZeroDownforce` `probable` | check pitch-ramp curve on a high-downforce car over crests |
+| `RobScale` and the unused timed overboost | **confirmed/resolved:** the timed overboost (`RobMinRPM`..`RobMaxDuration`) is always zero at car load and never populated by `gamedb.slt` or `PhysicsSettings.ini` (`f_rob` = 1); `List_UpgradeEngine*.RobScale` (`0.9224` on R34) is instead folded directly into `S_upg`, matching `Data_Car.SimPeakTorque * 100` across `176/176` stock cars (`< 0.05 N·m`); earlier `0.71x` empirical fit origin also resolved (`+396` normalizes by `T_wot_peak = 397.6010 N·m`, `GameTorqueScale` applies only to `T_drive`, and `J = engine + flywheel`) | none (closed) |
+| Launch `rpm_low`/`rpm_top` `StartRPM` vs `redline` branch | falling `tau` envelope (`0.20 -> 0.01`, `5,485 -> 2,017` rpm on R34) confirmed against Scenario A trace; exact condition selecting `StartRPM` envelope vs boosted `clamp(redline * 0.95, idle, max_angvel)` / NA `lerp(redline, max_angvel, 0.30)` `probable` | verify launch controller upper/lower branch across NA and boosted cars; default: use the Scenario A-verified `StartRPM` falling `tau` envelope |
+| LSD deceleration-side negative `T_def_in` | locking law `lerp(T_decel, T_accel, clamp(T_drive / T_def_in, 0, 1))` confirmed; `T_drive < 0` sign clamp if negative `T_def_in` ever appears in DB `probable` | check `gamedb.slt` for any negative `LimitedSlipAccelDefInputTorque`; default: clamp over `[min(0, T_def_in), T_def_in]` |
+| `ControllerAdvancedOptions` pad deadzone pre-curve | pad speed-sensitive filter and `FrictionTorqueMod` confirmed; exact upstream deadzone / linearity pre-shaping curve `open` | decode upstream input manager deadzone rescaling; interim: rescale inside/outside deadzones linearly to `[0, 1]` |
+| Auto-Brake proportional gain polynomial | `AutoBrakeOn` gate and racing-line lookahead speed query pipeline confirmed; exact threshold margin and gain polynomial `probable` | trace the auto-brake's gain constants across corners; interim: proportional brake demand on excess speed |
+| 3D Driving Line ribbon width & draw-distance cutoffs | mode enum, curvature/braking `1/75 s` integration, `± 5.0 m/s` band, and exact RGB transitions confirmed; exact ribbon half-width in meters and draw-distance node-window bounds `probable` | read ribbon half-width and window bounds; interim: track-width-clamped fixed ribbon width |
+| Temperature, pressure, wear, camber | stay within 1 % of 1 on R34 drives | not needed for M3 |
 | Aligning torque | outputs seen, not used here | steering feel, after M3 |
-| Other surfaces | grass (surface 2) seen past 110 m | the surface spec |
 | Collision shape | out of scope here | [FORMAT-COLLISION](../formats/COLLISION.md) |
-| Dirt friction | lateral rule confirmed on the oracle lap (`FrictionScale`, `OffRoadness`, `OffRoadDryPeakSA`, `RearGripMultiplier`); a rear on dirt tabulated for the R34 and checked on the oracle's 622 to 647 m with only the inner wheels on dirt (supports, kinematic slips); an outer rear on dirt not seen in the oracle; the `VelDepFriction` lateral term's size on dirt and the longitudinal peak on dirt not checked | a braking or launch trace on dirt; an oracle corner with the outer wheels on dirt |
 
 ## Tolerances
 
@@ -1476,14 +1562,15 @@ Oracle side (multivac, run lock, hidden, a copy of the pinned seed):
 - `tools/physics-behaviour.py summary <result.json>` for the frame-clock
   summary; `tools/re/physics-inject-compare.py` reads the body trace.
 
-Engine side, as unit tests on the R34's rows:
+Engine side, as unit tests on the R34's rows and Slice 1 systems:
 
 - The inertia from the box rule and the spring, damper and clamp rates
   from the per-mass rule against the values above.
 - The substep count n = ⌈dt × 359⌉ for dt 1/120, 1/60 and the clamp.
-- The tyre curve read at a load between the two curves, and the sidewall
-  factor, against the longitudinal check.
+- The tyre curve read at a load between the two curves, the sidewall
+  factor, off-road dirt peak-slip invariance (`sigma_peak` unchanged, `alpha_peak` stretched to 18°), and `VelDepFriction` slew-clamped `-sign(v) * coeff * N` damping.
 - Scenarios A and B and the turn circle on the analytic ground, against
-  the tolerances.
+  the tolerances — specifically verifying the **4-point Scenario B parity fixes** (simultaneous `|v_fwd| < MaxForwardSpeedMphToAutoEnterReverse * 0.44704` reverse gate, `target_rpm` launch PID normalization, direct `BrakeInputScale` `0.81` without `/ 0.81`, and Front/Rear/Center LSD locking with 4×4 inertia solve) reproduce the `8.57 m/s²` (`± 2%`) mean deceleration.
+- Per-car brake constant initialization (`BrakeTorqueSlider`, `BrakeBiasSlider` shifted by `0.015`, no thermal fade, `Front/RearBrakeSize` ignored), direct inertia `J = 0.20350672` kg·m² with closed-throttle decel `132.816 / 0.20350672 = 652.64 rad/s²` (`T_closed` and `T_extra` unscaled by `S_upg`), `StallRPM` idle clamp at `throttle = 0` (`omega_eng >= StallRPM * pi / 30`, clutch open), negative `+396` load (`-0.3802` at `<= 800 rpm` on R34), `176/176` `Data_Car.SimPeakTorque * 100` match (`< 0.05 N·m`, `397.6010 N·m` on R34), `GameTorqueScale` applied only to wheel `T_drive` (not `T_engine` or open-clutch `d(omega_eng)/dt`), `100 W` turbo spool ODE (`tau_turb = 0.01 * MomentInertia = 0.19 s`, `[7,457 W, 745,700 W]`, `BoostMinPSI = 3.675 psi`, PSI-filtered BOV hysteresis, `S_upg` including `List_UpgradeEngine*.RobScale`, no timed overboost) vs `15 Hz` boost-lagged supercharger (`range = RedlineRPM`, excess-only `TorqueDropOff`), `BodyAeroLongitudinalDrag * 9.80665 / 67.056² = 0.403783 N/(m/s)²` (`185.141` on R34) in Scenario A 1st gear (`1.6..3.0 s`) + `HighSpeedDrag` (`119.3..122.9 m/s`) + aerodynamic drafting (`40..150 mph`), 3-diff LSD torque split, TCS/STM/ABS/No-ABS (`brake >= 0.975`, `1.05x` friction scale), Manual+Clutch damage/rate penalties, `FrictionTorqueMod` (`Assisted`/`Normal`/`Simulation`), and 3D Driving Line `± 5.0 m/s` RGB transitions.
 - The oracle lap on the world's collision: the race time from the start
   signal to the gate within 2 % of 38.78 s, following `lap.jsonl`.

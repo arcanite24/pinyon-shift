@@ -120,7 +120,7 @@ Windows/Linux evidence and the separate stock/XE acceptance requirements.
 
 ## Car dynamics
 
-The player's car keeps its physics behind an `ICarDynamics` interface. The game's own dashboard and rumble read the engine, gear, speed, ABS and per-wheel slip from it, and so do the DualSense trigger effects (see [Playing](playing.md#dualsense)). A reader goes from the world to the player's car slot, then to the car, then to the interface:
+The player's car keeps its physics behind an `ICarDynamics` interface. The game's own dashboard and rumble (`ControllerRumble.xml`, gated by driver/profile vibration and pause/UI state; v4 `controllerrumble.xml` keeps `<Wheel>` unscaled, scales `35` of `45` changed `<Controller>` attributes by `1 / 0.6`, and revises `4` curves) read the engine, gear, speed, ABS and per-wheel slip from it, and so do the DualSense trigger effects (see [Playing](playing.md#dualsense)). The full car-dynamics contract — including tyres, `VelDepFriction`, brakes (no thermal fade), 3D aero (`kgf @ 150 mph` -> SI) / drafting, turbo spool lag vs `15 Hz` boost-lagged supercharger, `StallRPM` idle clamp, 3-diff LSDs, ABS/TCS/STM/Auto-Brake, `FrictionTorqueMod` steering modes, Manual+Clutch, and the 3D driving line — is in [SPEC-CAR-PHYSICS](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/specs/CAR_PHYSICS.md). A reader goes from the world to the player's car slot, then to the car, then to the interface:
 
 ```text
 world    = [[[0x832DF024] + 4] + 4]
