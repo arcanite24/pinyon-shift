@@ -26,17 +26,20 @@ media/tracks/colorado/
   colorado_ambience.xml, colorado_reverb.xml, colorado_soundbank_lookup.xml
   Ribbon_00/
     FilenameMap_00.dat       member names in bin.zip
-    Colorado_00.pvs          visibility data and the object table (object ID to render model)
-    PVSZLookup_00.dat        zone lookup
+    Colorado_00.pvs          visibility data, 18-byte object table and 14,560 model OBBs
+    PVSZLookup_00.dat        zoneId -> FilenameMap streaming index (1,434 x 8 B)
     CollObjs.xml             21,877 collidable placements: physics type, position, orientation
     GameObjs.xml             2,148 gameplay objects by GameplayID (barn finds and others)
     TrackRoute*.xml          243 routes: starts, waypoints, checkpoints, boundaries, finish
     TimeOfDay*.xml, PostProcessingZones_Safe.xml, ParticleEmitters.xml
     PreRaceCams.xml, TrackSegCams.xml, SmashableEffects.xml
-    Colorado_00.hex, Colorado_track_00.col, Colorado_track_00.crowd
+    Colorado_00.hex          HEXY v101 91x60 flat-top hex grid (camera-to-zone spatial lookup)
+    Colorado_track_00.col, Colorado_track_00.crowd
 ```
 
 ## Track data and scenery visibility
+
+Camera-to-PVS-zone lookup uses `Ribbon_00/Colorado_00.hex` (`HEXY` v101, a `91 x 60` flat-top odd-q hex grid with `R = 100 m` in game `+Z`, 6-bit neighbor connectivity masks, and a 4-ring BFS nearest-center fallback), while `PVSZLookup_00.dat` maps `zoneId -> FilenameMap_00.dat` for `CTrackPVSZoneResource` streaming (up to `2 views x 7 zones = 14` active zones with `0.8 s`/`1.2 s` lookahead). Per-object LOD selection tests squared distance to each model's `.pvs` file-frame OBB against Xbox 360 D3D `FLOAT16` thresholds (`0x7FFF = 131,008 m`, defaults `[20, 40, 60] m`) and `.pvs` object `flags` (LOD bits `11..13`, bit `14` cull past `d2`, bit `23` shadow-only, bit `24` cubemap-only). `NearTerrain`, `MIDDIST`, and `UberLOD` share identical reversed-Z depth state with zero polygon offset or depth bias: Finley Dam (`Zone 1424`) carries `0` `MIDDIST` models and excludes all 9 overlapping `UberLOD` patches, so active-zone PVS selection alone prevents gorge overlap ([WORLD_GEOMETRY.md](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/formats/WORLD_GEOMETRY.md)).
 
 {{findings:world/Track data and scenery visibility}}
 

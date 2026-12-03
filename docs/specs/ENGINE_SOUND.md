@@ -347,7 +347,83 @@ for that group (the engine tuning is loaded after the harmonic tuning).
 | `PEQ` | `DSP/PEQ` (`Active`, `CenterFrequency`, `Bandwidth`, `Gain`) | Peaking EQ (`CenterFrequency` Hz, `Bandwidth` octaves, `Gain` linear in `0.05..3.0`) when `Active = 1`. **Idle gain reset (`audio_rpm_idle_gain_reset`):** on `ExhaustL` (group 2), while `r_audio` is between `audio_rpm_idle` and `audio_rpm_idle_gain_reset - 1`, `PEQ.Gain` blends linearly from `1.0` at `audio_rpm_idle` to the curve value at `audio_rpm_idle_gain_reset - 1` |
 | `LoadPEQ` | `DSP/LoadPEQ` (`Active`, `PosLoad`, `NegLoad`) | Exhaust peaking EQ when `Active = 1`. Evaluates all three curves (`CenterFrequency`, `Bandwidth`, `Gain`) for both `PosLoad` and `NegLoad`, then linearly interpolates every parameter by `throttle`: `param = lerp(NegLoad, PosLoad, throttle)` |
 | `Expander` | `DSP/Expander` (`MaxGain`, `Settings`: `AttackTime`, `HoldTime`, `ReleaseTime` in ms) | Per-exhaust-tailpipe (`ExhaustL`, `ExhaustR`) gain boost `group_gain *= 1.0 + state`. Triggered whenever an exhaust backfire or overrun burble plays on that tailpipe ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)). On trigger, `elapsed_ms = 0`, `state = 0`. Each update advances `elapsed_ms += dt * 1000` and evaluates `max_gain` from `MaxGain`: for `elapsed_ms < AttackTime`, `state` stays `0`; for `AttackTime <= elapsed_ms < AttackTime + HoldTime`, `state = max_gain`; for `AttackTime + HoldTime <= elapsed_ms < AttackTime + HoldTime + ReleaseTime`, `state` holds (clamped between `0` and `max_gain`); for `elapsed_ms >= AttackTime + HoldTime + ReleaseTime`, `state = 0` |
-| `FocusPEQ`, `Distortion`, `TrashDSP`, `Compressor`, `ShiftVolumeScalar` | `_ET.xml` `HarmonicTunings` | Additional focus-car exhaust shaping: `FocusPEQ` (peaking EQ), `Distortion` (FMOD Distortion + `VolumeCompensate`), `TrashDSP` (3-band crossover distortion split at `Cutoff1`/`Cutoff2`, per-band `inputgain`/`overdrive`/`mix`/`outputgain`), per-car `Compressor` (`Threshold`/`Attack`/`Release`/`GainMakeup`), and shift boost (`ShiftVolBoostUpPct`/`Time`, `ShiftVolBoostDownPct`/`Time`) |
+| `FocusPEQ`, `Distortion`, `TrashDSP`, `Compressor`, `ShiftVolumeScalar` | `_ET.xml` `HarmonicTunings` | Focus-car (`<car>` ChannelGroup -> `<car>Compressor` -> `AllCarsEmissionGroup`): `FocusPEQ` (peaking EQ), **`TrashDSP`** (iZotope Trash 3-band 1st-order bilinear IIR crossover + per-band waveshaper, followed by unclamped `DSPConnection::setMix(VolumeCompensate * 1.3 * 0.175)` on `<car>`), and per-car `Compressor` (∞:1 peak limiter on `<car>Compressor`; all 676 active `_ET.xml` files set `Threshold = 0 dB`, `Attack = 50 ms`, `Release = 50 ms`, `GainMakeup = 0 dB`, acting purely as a 0 dBFS safety limiter). Opponent cars omit `FocusPEQ`, `TrashDSP`, and `<car>Compressor` and instead run built-in `FMOD Distortion` (`k = level < 1 ? 2*level/(1-level) : 19994.682`, `y = x*(1+k)/(1+k*|x|)`) followed by `DSPConnection::setMix(VolumeCompensate * 1.3)`. `ShiftVolumeScalar` scales both `<car>` volume and `TrashDSP` Band 1–3 `outputgain` (in dB); `DSPScalar` adds `scalar * Max` offsets to `FocusPEQ`, `TrashDSP` band overdrives (`[0, 10]`), and `VolumeCompensate` (`[0, 1]`). |
+
+### `TrashDSP` 3-band crossover and waveshaper (confirmed, resolves `Q372`)
+
+`TrashDSP` is the statically linked "iZotope Trash for FMOD" 17-parameter DSP
+(`Cutoff1` default `941 Hz`, `Cutoff2` default `4520 Hz` enforced `>= Cutoff1 +
+10 Hz`, per-band `Effect` in `{0, 1, 2}`, `InputGain` `-30..20 dB`, `Overdrive`
+`0..10`, `Mix` `0..100 %`, `OutputGain` `-40..10 dB`). Each channel is split
+into three bands with 1st-order bilinear IIR filters (`LP1 + HP1 = 1`
+unity-sum crossover, `K = 1 / (fs * tan(pi * fc / fs^2)) ≈ fs / (pi * fc)`):
+
+```text
+LP1(fc):  b0 =  1 / (K + 1),  b1 =  1 / (K + 1),  a1 = (1 - K) / (K + 1)
+HP1(fc):  b0 =  K / (K + 1),  b1 = -K / (K + 1),  a1 = (1 - K) / (K + 1)
+y[n] = b0 * x[n] + b1 * x[n-1] - a1 * y[n-1]
+
+B1_in = LP1(Cutoff1)[ x ]
+B2_in = HP1(Cutoff1)[ LP1(Cutoff2)[ x ] ]
+B3_in = HP1(Cutoff2)[ x ]
+```
+
+Each band `k in {1, 2, 3}` drives its signal by **`+4 dB` per overdrive unit
+(up to `+40 dB`)** and blends wet/dry before summing `out = B1_out + B2_out +
+B3_out`:
+
+```text
+g_in  = 10^(inputGain_dB  / 20.0)
+g_out = 10^(outputGain_dB / 20.0)
+drive = 10^(overdrive / 5.0)                     // +4 dB per overdrive unit (0..+40 dB)
+wet   = mix_pct * 0.01
+u     = x * g_in * drive
+
+effecttype 0 (bypass):
+  y = x
+
+effecttype 1 (rational soft-clip; slope 1 at 0, peak 1.2071, asymptote ±1):
+  f1(u) = u * (1.0 + |u|) / (1.0 + u * u)
+  y     = g_out * (wet * f1(u) + (1.0 - wet) * x)
+
+effecttype 2 (parabolic clip; small-signal slope 2x = +6 dB, hard clip ±1 for |u| >= 1):
+  a     = min(|u|, 1.0)
+  f2(u) = sign(u) * (1.0 - (1.0 - a)^2)
+  y     = g_out * (wet * f2(u) + (1.0 - wet) * x)
+```
+
+**Why omitting `TrashDSP` causes the `Q372` 100–250 Hz punch gap:** Band 1
+(`0..Cutoff1`, typically `400..941 Hz`) drives `100–250 Hz` fundamentals by
+`+20..+40 dB` (plus `+6 dB` for `effecttype 2`) into saturation, heavily
+compressing low-mid dynamics and adding odd harmonics, right before the `<car>`
+DSP connection scales the bus down by `VolumeCompensate * 1.3 * 0.175`
+(`* 0.2275`, ≈ `-13 dB`). Without `TrashDSP`, uncompressed loops sit `10–15 dB`
+lower in RMS across `100–250 Hz`.
+
+### `drivetrain_spring` oscillation and `IntakeChuff` threshold (confirmed)
+
+- **`drivetrain_spring`**: two cascaded 1-DOF mass-spring-dampers driven by
+  drivetrain torque delta (clamped `[-30, 30]`) from `_ET.xml`
+  `drivetrain_springF{1,2}`, `drivetrain_damperR{1,2}`, `drivetrain_mass{1,2}`,
+  `drivetrain_scalar`, `drivetrain_remote_scalar`, `drivetrain_clamp`, and
+  `drivetrain_clutch_engage_point`:
+
+```text
+omega_i = max(2 * pi * F_i, 0.0)
+k_i     = (omega_i * omega_i) / m_i
+c_i     = (2.0 / m_i) * sqrt(k_i * m_i) * max(R_i, 0.0)
+
+// Stepped twice per audio update with h = min(dt, 0.025) * 0.5 while clutch < clutch_engage_point
+// (both spring states reset to 0 when clutch >= clutch_engage_point):
+osc_raw = v2 * drivetrain_scalar * (1.0 - clutch) * (is_remote ? drivetrain_remote_scalar : 1.0)
+osc     = clamp(osc_raw, -|drivetrain_clamp * flywheel_rpm|, +|drivetrain_clamp * flywheel_rpm|)
+flywheel_rpm_out = flywheel_rpm + osc
+engine_rpm_out   = engine_rpm + |gear_ratio| * osc
+```
+
+- **`IntakeChuff`**: exact throttle-delta threshold is **`0.05`** (not `0.1`),
+  firing when `IntakeChuffVolume > 0`, `prev_throttle == 0.0`, chuff voice is
+  idle, `throttle - prev_throttle > 0.05`, and `norm_rpm < 0.425`.
 
 For an M3 minimal drive, `GlobalCarVolume`, `EngineVolume`, group gain and
 `Lowpass` suffice; for Slice 2 full engine sound, add `PEQ` (with
@@ -407,12 +483,16 @@ voice_gain = loop_crossfade
   RMS compressor and soft saturator (`AudioEngineConfig.xml`), so no
   separate ad-hoc master trim is needed once the full mixer chain is
   wired.
-- **Cockpit filter (confirmed).** Standalone `CockpitDSPConfig.xml` is
-  **unused**; the active car-bus EQ is `GlobalDSPConfig.xml`
-  ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)), whose 4 `CockpitDSPConfig`
-  bands are all bypassed (`Bypass..Bypass3 = 1`) on the disc. The engine
-  tuning's `opencockpit` flag is set on 30 of the 239 cars; its runtime
-  effect remains untraced.
+- **Cockpit filter and `opencockpit` (confirmed).** Standalone
+  `CockpitDSPConfig.xml` is **unused**; the active car-bus EQ is
+  `GlobalDSPConfig.xml` ([SPEC-AUDIO-EVENTS](AUDIO_EVENTS.md)), whose 4
+  `CockpitDSPConfig` bands are all bypassed (`Bypass..Bypass3 = 1`) on the
+  disc. The engine tuning's `opencockpit` flag (set on 30 of 239 cars,
+  convertibles/open-top roadsters) disables cockpit muffling for the focus
+  car: `bypass_cockpit_filter = (camera_view != 2) || (opencockpit != 0)`.
+  When bypassed, the car-bus GlobalDSP Lowpass slews to neutral
+  (`Cutoff = 22000 Hz` at `44000 Hz/s`, `Q = 5.0` at `10 /s`, `Gain = 1.0` at
+  `6 /s`), keeping open-top cars unmuffled even in Cockpit view.
 - **Voices.** `AudioEngineConfig.xml` caps voices per group
   (`maxEngineIntake`, `maxEngineAmbient` and others). With at most two
   loops sounding per group (three during a fast fade-out), one car needs
@@ -442,9 +522,10 @@ over about 150 ms (the game's × 0.2 per update).
 | The physics rpm range of the rpm map (`StallRPM`, `RedlineRPM`) | probable | use them; the capture check below settles it |
 | Group order 0 and 1 (intake, ambient) | probable | as in the table; both use the same rule |
 | How the game plays the 65 out-of-range `ExhaustR` indices on mono banks | not traced | reuse the mono sample (`i mod n`) |
-| Exact `drivetrain_spring` discrete two-spring update and `opencockpit` runtime effect | open | omit `drivetrain_spring` and `opencockpit` |
-| Exact `TrashDSP` distortion wave-shaping curve per `effecttype` | open | standard soft-clip per band when enabled, or bypass |
-| Exact `IntakeChuff` throttle-delta threshold (`~0.1`) | probable | use `0.1` |
+
+*(Previously open `TrashDSP` waveshaping curves, `drivetrain_spring` discrete
+two-spring update, `opencockpit` cockpit-filter bypass, and `IntakeChuff`
+`0.05` throttle-delta threshold are now confirmed above.)*
 
 ## Tolerances
 

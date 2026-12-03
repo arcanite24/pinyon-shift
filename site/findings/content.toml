@@ -142,6 +142,16 @@ source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and lefto
 
 [[finding]]
 group = """Cars"""
+base = """sub_82BE99D0, sub_824CBC38, sub_82BE1880, sub_82BDF830, sub_82D1D980, sub_82D25BB8, sub_82D25778, sub_82D32450, sub_82D27618, sub_82D324C8, sub_82D2CC38, sub_82D2CD20, sub_82D2C718, sub_82DAB168, sub_82D969D8, 0x82006C00"""
+v4 = """sub_82BDF830 -> sub_82C9EB88, sub_82D32450 -> sub_82DF45C0, sub_82D969D8 -> sub_82E58D88"""
+name = """vehicle damage difficulty (EDamageDifficulty), List_DamageModDef, 7 mechanical zones, and 8-family detach whitelist"""
+what = """`EDamageDifficulty` (`0x82006C00`) has 3 modes: `0 = Cosmetic` (`GetMaxMechanicalDamage()` `sub_82D1D980` returns `0.0`; visual deformation/detachment still run), `1 = Limited` (`cap = 1.0`, `sub_82D25BB8` halves `ModFullDamage` toward `ModZeroDamage` via `severity_scale = 0.5`, sputter halved to `0.5/s`, no over-rev), and `2 = Simulation` (`severity_scale = 1.0`, sputter `1.0/s` with `0.08 s` cut above `0.3` engine damage in `sub_82D2CD20`, `+0.3/s` over-rev engine damage past `redline + 150 RPM` in `sub_82D2CC38`). `List_DamageModDef` (`11` rows queried by `DamageModName` via `sub_82BE99D0`; `List_UpgradeBrakes`/`SpringDamper` `DamageModDefID` columns unused) converts MPH impact thresholds via `* 0.44704` (`sub_82D25BB8`). `sub_82D27618` builds 7 axis-aligned 3D falloff boxes (`Center`, `Front`, `Rear`, `4 wheels`); `sub_82D324C8` computes `min(w_x, w_y, w_z)`, routes `Engine`/`Clutch` to Front or Rear by engine placement (`car+4096`), locks `Steering` pull sign to `impact_local.x > 0`, and updates the 21-channel mechanical damage state (`sub_82BDF830`, `sub_82D25778`, `sub_82D32450`). `DamageDiffSettings` (`sub_824CBC38`) is queried only for rollover flags (`AllowDetachWheel*` unused). `sub_82DAB168` restricts part detachment strictly to 8 part families (`bumperF`, `bumperR`, `mirrorL`, `mirrorR`, `wing`, `exhaust`, `exhaustL`, `exhaustR`); `sub_82D969D8` classifies part damage categories (including `7` side/rear glass and `8` front windshield)."""
+how = """SQLite inspection of `gamedb.slt` (`List_DamageModDef`, `DamageDiffSettings`), `PhysicsSettings.ini` (`sub_82BE1880`), `surfaceTypes.xml` (`CarDamageScalar`), and full generated PPC trace of `CCarDynamics` and `CCarPresentation` damage handlers."""
+confidence = """confirmed"""
+source = """docs/specs/VEHICLE_DAMAGE.md"""
+
+[[finding]]
+group = """Cars"""
 base = """Data_Car.MediaName, media/cars/<MediaName>.zip"""
 v4 = """same"""
 name = """car media name"""

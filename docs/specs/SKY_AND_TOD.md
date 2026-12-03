@@ -197,8 +197,18 @@ Each star renders as a small point sprite positioned at camera + `far_dist *
 
 ```text
 star_rgb   = (1.0, 1.0, 1.0)
-star_alpha = StarFade * pow(clamp((w - star_min) / (star_max - star_min), 0, 1), star_power)
+star_alpha = StarFade * pow(clamp((w - 0.25) / (0.97 - 0.25), 0, 1), 7.0)
 ```
+
+Exact runtime constants (`confirmed`): `StarPowers = (0.25, 0.97, 7.0,
+StarFade)` (only `.w` is updated per frame from the `StarFade` TOD curve).
+Stars render in the main scene pass only (skipped in cubemap passes) as
+`D3DPT_POINTLIST` with default `1.0 px` point size at native 720p (no `oPts`
+export and no `D3DRS_POINTSIZE` override). Sidereal rotation advances on
+**real-time `dt`** at **`0.03 deg/real-second`** (`108 deg/real-hour`, one
+full revolution per `12,000` real seconds) around the fixed horizontal XZ axis
+`(cos 10 deg, 0, sin 10 deg) = (0.984808, 0, 0.173648)` (`az = 10 deg`,
+`zen = 90 deg`).
 
 `StarFade` is `1.0` from `20:58` to `06:02` and fades smoothly to `0.0` during
 civil twilight (`06:02` - `07:18` and `20:02` - `20:58`) (`confirmed`).
@@ -208,8 +218,12 @@ civil twilight (`06:02` - `07:18` and `20:02` - `20:58`) (`confirmed`).
 A camera-facing billboard quad is placed along `SunObjectDir =
 normalize(SunObjectPos - SunObjectTargetPos)` and scaled by `SunObjectSize`
 (clamped/remapped with `TrackSettings.xml` `SunSize min="10" max="20"`). It
-samples `Sun.xds` when `SunObjectMoon < 0.5` or `Moon0..4.xds` when
-`SunObjectMoon >= 0.5`, outputting (`confirmed`):
+samples `Sun.xds` when `SunObjectMoon < 0.5` or **`Moon0.xds`** when
+`SunObjectMoon >= 0.5` (`confirmed` negative finding: `Moon1.xds` through
+`Moon4.xds` in `realtimesky.zip` are never loaded or bound in retail Forza
+Horizon; the loader hardcodes index `0` and the dusk phase-advance expression
+was constant-folded to `0` with `NUM_MOON_PHASES = 1`), outputting
+(`confirmed`):
 
 ```text
 out_rgb = sqrt(abs(tex.rgb * SunObjectColour.rgb))
@@ -221,13 +235,25 @@ Blended over the sky dome and stars with standard alpha blending (`SRC_ALPHA`,
 
 ### 3.5 Far high-altitude clouds (2 layers)
 
-Two scrolling sky-plane layers (`Front` and `Back`, scrolling at
-`FarCloudBackSpeedX/Z` and front equivalents) sample `FarCloudMap{Front,Back}`
-and two offset taps of `FarCloudMask` (`confirmed`):
+Two scrolling sky-plane layers (`Front` and `Back`, default speed `(9.0, 9.0)`
+when TOD curves are absent; Colorado `TimeOfDayA.xml` supplies
+`FarCloudBackSpeedX/Z`) advance on **real-time `dt` (seconds)** using divisor
+**`1 / 3600`** (`confirmed`, UV cycles per real hour). Each layer maintains
+three wrapped `[0, 1)` UV offsets:
+
+- density map (`FarCloudMap{Front,Back}`): `uv * 5.0 + uv_diff`, advancing by
+  `speed * 0.4 * dt_real / 3600`;
+- mask tap 1 (`FarCloudMask`): `uv * 1.01 + uv_m1`, advancing by
+  `speed * dt_real / 3600`;
+- mask tap 2 (`FarCloudMask`): `uv * 3.20 + uv_m2`, advancing by
+  `speed * dt_real / 3600`.
+
+The pixel shader **averages** the two mask taps (`confirmed`, not multiplied)
+with no `SkyGain` multiplier:
 
 ```text
 for each layer L in {Back, Front}:
-  m         = mask_tap1 * mask_tap2
+  m         = 0.5 * (mask_tap1 + mask_tap2)
   raw       = cloud_map_L.r * m
   density_L = clamp((raw - (1.0 - coverage_L)) * sharpness_L, 0, 1)
   alpha_L   = pow(density_L, FarCloudAlphaPower) * lerp(edge_alpha_L, centre_alpha_L, horizon_t)
@@ -240,11 +266,22 @@ out_rgb   = sqrt(abs(final_rgb))
 
 ### 3.6 Close lit clouds (2 layers)
 
-Two rotating dome bands (`Front` and `Back`, angular speed driven by
-`CloseCloudFrontRevs` = `2.0` and `CloseCloudBackRevs` = `-1.269`) sample
-three two-channel maps per layer: `AlphaDensityMap` (`alpha`, `density`),
-`AmbientMap` (`amb`), and `TopBottomAmbientMap` (`top_mask`, `bottom_mask`)
-(`confirmed`):
+Two rotating dome bands (`Front` and `Back`, `CloseCloudFrontRevs = 2.0` and
+`CloseCloudBackRevs = -1.2686`) integrate **real-time `dt` (seconds)** with
+divisor **`1 / 3600`** (**revolutions per real hour**, independent of
+`TimeSpeed`, `confirmed`). Initial revolution phases are **Front = `0.5`** and
+**Back = `0.0`**:
+
+```text
+phase_L = wrap_0_to_1(phase_L + (CloseCloudRevs_L / 3600.0) * dt_real)
+u_L     = (1.0 - v_u) * UVScales.x + phase_L
+```
+
+At Colorado defaults (`+2.0`, `-1.2686`), front completes one revolution every
+`30.0` real minutes and back counter-rotates once every `47.3` real minutes.
+Each layer samples three two-channel maps: `AlphaDensityMap` (`alpha`,
+`density`), `AmbientMap` (`amb`), and `TopBottomAmbientMap` (`top_mask`,
+`bottom_mask`) (`confirmed`):
 
 ```text
 sun_dot = clamp(dot(V, SunObjectDir), 0, 1)
@@ -290,7 +327,8 @@ dist     = length(view_vec)
 view_dir = view_vec / dist
 
 # Exponential distance fog past FogStartDistance
-t_dist   = exp2(-max(0.0, dist - fog_start) * fog_density_scale)
+# Exact CPU multiplier: fog_density_scale = FogDensity * zone_density * 0.01 (confirmed)
+t_dist   = exp2(-max(0.0, dist - fog_start) * FogDensity * zone_density * 0.01)
 fog_dist = 1.0 - t_dist
 
 # Smoothstep altitude attenuation (reduces fog on high mountain peaks)
@@ -522,9 +560,18 @@ for triangle geometry). Each zone selects:
   `ColorGradingMapNight` (night LUT, predominantly `RedRockNight.dds`).
 - `BloomTemplate`, `ColorSettings`, `Fog`, `VignetteTop`, and `VignetteBottom`
   referencing `dynamicpost.zip/Tracks/Colorado/*_Templates.xml`.
-- `LerpTime` (`15.0` to `30.0 s`): transition duration over which the active
-  post-processing state smoothly interpolates when the camera enters the zone
-  (`confirmed`).
+- `LerpTime` (`15.0` to `30.0 s`): finite-duration **cubic Hermite smoothstep**
+  `w = u^2 * (3 - 2*u)` (`u = clamp(timer / LerpTime, 0, 1)`) transition when
+  entering a zone (`confirmed`). On mid-blend reversal, progress is preserved
+  via `timer = (1 - u_old) * newLerpTime`.
+- **Out-of-polygon fallback (`confirmed`)**: when the camera XZ lies outside
+  all `152` triangles, the zone query returns sentinel `-1` (never nearest
+  polygon). Exiting a zone into `-1` transitions over the **exiting zone's
+  `LerpTime`** (snapping on startup when `prevZone == -1`). Sentinel `-1`
+  resolves to identity fog multipliers (`1.0` colours/scalars,
+  `SunScatterStartDistance = 2000.0`, `SunScatterRampupDistance = 2000.0`) and
+  the base `TrackSettings.xml` post/bloom/vignette/`ColorGradingLookup[_Night].dds`
+  defaults.
 
 ## 6. Night world lighting: `Light_Map`, emissive props, and street-light glows
 
@@ -535,14 +582,17 @@ Three coordinated mechanisms illuminate Colorado after dusk, all driven by
 
 1. **Baked night `Light_Map` (sampler slot 7 on `_LM` track/prop effects):**
    `Light_Map` textures are sRGB DXT1 atlases sampled at the lightmap UV
-   (`TEXCOORD1` or `TEXCOORD2`), storing additive warm night spill (streetlamp
-   pools, festival glow, lit building facades). World pixel shaders add
-   `Light_Map.rgb * max(EmissiveSwitchOnThreshold.y, c3.w)` directly into
-   linear HDR radiance (before fog and `sqrt`) (`confirmed`). During full
-   daylight `EmissiveSwitchOnThreshold.y == 0.0`, so `Light_Map` contributes
-   zero (unless a material's constant `c3.w > 0` forces always-on interior or
-   sign illumination). All-zero `Light_Map` slots (`9,661 / 17,386`) add zero
-   at all hours.
+   (`TEXCOORD1` or unscaled `TEXCOORD2` on `_FU` / `H_ROAD` variants), storing
+   warm night spill (streetlamp pools, festival glow, lit building facades).
+   World pixel shaders add
+   `Light_Map.rgb * max(EmissiveSwitchOnThreshold.y, c3.w)` into the **diffuse
+   irradiance sum before multiplying by blended albedo** (and before fog and
+   `sqrt`, `confirmed`; see [WORLD_MATERIALS.md](../formats/WORLD_MATERIALS.md)).
+   During full daylight `EmissiveSwitchOnThreshold.y == 0.0`, so `Light_Map`
+   contributes zero unless a material's constant `c3.w > 0` forces always-on
+   interior or sign illumination. All-zero `Light_Map` slots (`9,661 / 17,386`)
+   and missing/unbundled type-1 slots (which bind a solid black fallback) add
+   zero at all hours.
 2. **Staggered emissive building/prop windows (`EmissiveMapSampler`, slot 3):**
    Prop shaders with an emissive map compare the global `SwitchOnLights` ramp
    (`EmissiveSwitchOnThreshold.x`) against a per-instance threshold stored in
@@ -578,16 +628,69 @@ Three coordinated mechanisms illuminate Colorado after dusk, all driven by
 - **Post-processing zone blend:** interpolated over the entered zone's
   `LerpTime` (`15..30 s`) in real time.
 
-## 8. Unknowns and engine defaults
+## 8. Confirmed runtime constants and luminance parity contract
 
-| Item | Confidence | Recommended engine default |
+All six previously open runtime constants in this specification are now
+**confirmed** directly from the retail executable and embedded shaders:
+
+1. **Auto-exposure adaptation (`ToneMapeDelay = 0.075`) & `tonemapWeightRange`**:
+   - **Zero CPU conversion**: `ToneMapeDelay = 0.075` is uploaded verbatim to
+     `previousFrameAmount` with no `dt` scaling. In
+     `MultiSampleAndAccumulate`, **`0.075` is the current-frame weight**
+     (`L_adapt = 0.925 * L_prev + 0.075 * L_curr`, snapping to `L_curr` when
+     `tonemapReset != 0`). At `30 fps`, this is a linear-space exponential
+     time constant `tau = -1 / (30 * ln(1 - 0.075)) = 0.42725 s`; for
+     arbitrary frame times, match retail with
+     `alpha(dt) = 1 - (1 - 0.075)^(30 * dt)`.
+   - **`tonemapWeightRange` is a 1D vertical band** across 16 vertical taps
+     along `u = 0.5` on the `64 x 32` downsampled buffer (`d_i = 0.5 - |v_i -
+     0.5|`, cubic Hermite over `[inner, outer]`):
+     - **Exterior cameras**: `(0.0, 0.0)` -> uniform weight `1.0` across all
+       16 taps.
+     - **Cockpit camera**: `(0.25, 0.40)` -> weight `0.0` in top 25% (roof)
+       and bottom 25% (dashboard), smooth ramp over `[0.25, 0.40]` and
+       `[0.60, 0.75]`, weight `1.0` across the central 20% windshield band.
+   - **Reduction chain & HDR clamp**:
+     - The `2_10_10_10` UNORM scene resolve with exponent bias `-2` clamps
+       scene linear HDR radiance at **`16.0`** (`sat(sqrt(C_lin) / 4)`).
+     - Downsample passes run two 16-tap linear-average stages
+       (`DownSample16XGammaCorrect`), one 4-tap **`sqrt`-space** average stage
+       (`DownSampleBiased`, lowering high-contrast sky/horizon averages by
+       Jensen's inequality), and the 16-tap linear arithmetic Rec.709
+       luminance accumulation `(0.2125, 0.7154, 0.0721)` (not log-luminance).
+     - XML exposure curve keys `(0, 4, 13, 65)` are scaled by exact **`1 / 255`**
+       (`0.0, 0.015686, 0.050980, 0.254902`).
+
+2. **Daytime / Dusk / Night luminance parity checklist (resolving `Q110`)**:
+   To match retail Xbox 360 luminance across Noon, Dusk, and Night (eliminating
+   the `-10%` to `-15%` dark ground / brighter sky gap):
+   - **World ambient**: terrain uses pure `lerp(HLBottomColour, HLTopColour,
+     0.5 + 0.5 * N_y)`; props use `ambColor = 0.7 * HLTopColour + 0.3 *
+     HLBottomColour`. Never mix `AmbientColour` (`0.016`) into world or prop
+     hemisphere ambient, and do not multiply `HLTopColour`/`HLBottomColour` by
+     `IBLAmbientScale`.
+   - **Shadows**: attenuate **only direct sun** (`sunColor * NdotL * shadow`),
+     never dimming hemisphere ambient inside shadow.
+   - **Post-FX**: retail has **no SSAO and no SSCS**; keep them disabled for
+     parity checks.
+   - **Fog**: use exact `fog_density_scale = FogDensity * zone_density * 0.01`
+     (not `0.015`).
+   - **Auto-exposure**: match uniform exterior weighting / cockpit `(0.25,
+     0.40)` vertical band, `16.0` radiance clamp, `sqrt`-space downsample
+     stage, `1 / 255` key scale, and linear-space EMA (`tau = 0.427 s`).
+   - **Vignettes**: apply `vignetteColor.a` directly without multiplying by
+     `max_intensity - min_intensity` (zones such as `Reservoir` and `Redrock`
+     author `MinIntensity = MaxIntensity = 1.0`), and do not add a synthetic
+     fallback corner darkening vignette when paired vignette is disabled.
+
+| Item | Status | Confirmed retail rule |
 | :--- | :--- | :--- |
-| Exact `StarPowers` (`star_min`, `star_max`, `star_power`) runtime constants and sidereal rotation rate | `Stars.bin` layout and shader formula confirmed; runtime constant values open | `star_min = 0.05`, `star_max = 1.0`, `star_power = 2.0`, point size `1.5 px` at `720p`, slow `15 deg/hour` sidereal rotation around celestial pole. |
-| Exact `CloseCloud*Revs` unit conversion (revolutions per game-day vs per real-hour) | curve values `2.0` / `-1.2686` confirmed; time divisor open | Treat `Revs` as revolutions per game-day (`revs * tod_sec / 86400.0`), yielding gentle continuous drift (~`0.06`–`0.11` rev/min at midday). |
-| Exact lunar phase selection rule across `Moon0..4.xds` | 5 phase textures confirmed; day-counter mapping open | Cycle `Moon0..4.xds` sequentially each time `tod_sec` wraps past `12:00` (noon), starting at `Moon2.xds` (full/gibbous). |
-| Exact `tonemapWeightRange` inner/outer radius and `previousFrameAmount` conversion from `ToneMapeDelay = 0.075` | shader reduction & smoothstep confirmed; exact CPU conversion open | Radial weight `1.0` inside radius `0.25` tapering smoothly to `0.2` at screen edge; exponential smoothing `1 - exp(-dt / (ToneMapeDelay * 10.0))` (~`0.75 s` time constant, snapping on camera cuts). |
-| Exact `fog_density_scale` unit multiplier converting `TimeOfDayA.xml` `FogDensity` (`0.08`..`1.0`) to `exp2` exponent | shader `exp2(-max(0, d - start) * k)` confirmed; scalar factor from XML open | `k = FogDensity * zone_density * 0.0005` (gives ~`50%` fog around `2.7 km` at `FogDensity = 0.5`, matching Colorado hill visibility). |
-| Exact `PostProcessingZones_Safe.xml` fallback when camera lies outside all `152` triangles | 16 zones and fallback LUTs confirmed; out-of-polygon fallback open | Use nearest zone or `TrackSettings.xml` defaults + `ColorGradingLookup[_Night].dds`. |
+| `StarPowers`, point size & sidereal rotation | **Confirmed** | `(0.25, 0.97, 7.0, StarFade)`, `1.0 px` at 720p, `0.03 deg/real-s` around `(cos 10 deg, 0, sin 10 deg)` |
+| `CloseCloud*Revs` & `FarCloud*Speed*` | **Confirmed** | Real-time `dt`, divisor `1 / 3600` (rev/UV cycles per real hour); close init phases Front `0.5`, Back `0.0`; far mask taps averaged `0.5 * (m1 + m2)` |
+| `Moon0..4.xds` lunar phase selection | **Confirmed** | Always `Moon0.xds` (`NUM_MOON_PHASES = 1` constant-folded; `Moon1..4.xds` unused) |
+| `ToneMapeDelay` & `tonemapWeightRange` | **Confirmed** | `0.075` verbatim as current-frame weight (`tau = 0.42725 s`); 1D vertical band `(0.0, 0.0)` exterior, `(0.25, 0.40)` cockpit |
+| `fog_density_scale` unit multiplier | **Confirmed** | Exact **`0.01`**: `exp2(-max(d - FogStart, 0) * FogDensity * zone_density * 0.01)` |
+| `PostProcessingZones_Safe.xml` out-of-polygon fallback | **Confirmed** | Returns `-1` (never nearest polygon), Hermite smoothstep using exiting zone's `LerpTime`, resolves to identity fog (`1.0`) + `TrackSettings.xml` defaults |
 
 ## 9. Tolerances and verification tests
 

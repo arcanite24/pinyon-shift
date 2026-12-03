@@ -800,22 +800,171 @@ pixels a median 1.41 m (13.7 %). Most of it was the near metal barriers
 drawn with the wrong yaw, because the spec's rotation wording was
 ambiguous; `dc76af7` reads the halves by columns and removes it.
 
+## PVS hex-grid lookup, 4-tier LOD, and `MIDDIST` depth (RE-03, confirmed 2026-12-03)
+
+### 1. Camera-to-zone lookup (`Colorado_00.hex` `HEXY`, not `PVSZLookup_00.dat`)
+
+- **`Ribbon_00/PVSZLookup_00.dat` (`11,472` bytes = `1,434 x 8` bytes,
+  big-endian)** is **not** a spatial lookup: it maps `zoneId ->
+  (filenameMapIndex, zoneId)` (`1,434/1,434` verified against
+  `FilenameMap_00.dat`) so `CTrackPVSZoneResource` can request
+  `__R00ZNNNNN.pvsz` streams (`confirmed`). `PVSZoneSpeeds.dat` (`5,736` bytes)
+  stores `1,434` big-endian `f32` streaming speed budgets (`42.07..120.0`).
+- **Spatial lookup lives in `Ribbon_00/Colorado_00.hex` (`34,778` bytes,
+  big-endian, magic `"HEXY"`, version `101`, `confirmed`)**:
+  - Header (`32` bytes): `magic = "HEXY"`, `version = 101`, `hexRadius R =
+    100.0 m`, `originX = -6700.0 m`, `originZ = -6495.1904296875 m`
+    (`-7500 * sqrt(3)/2`, **game frame `+Z`**), `numZones = 1,434`,
+    `gridCols = 91`, `gridRows = 60`.
+  - `grid[gridRows * gridCols]` (`21,840` bytes, `i32`): `grid[row * 91 + col]`
+    is `zoneId` (`0..1433`) or `-1` (empty).
+  - `zoneCoords[1434]` (`11,472` bytes, `(i32 col, i32 row)`): round-trips
+    `1,434/1,434` into `grid`.
+  - `edgeMasks[1434]` (`1,434` bytes, `u8`, `version >= 101`): 6-bit neighbor
+    connectivity mask (`bits 0..5`; default `0x3F` if absent).
+
+Flat-top odd-q hex geometry (`halfR = 0.5*R = 50`, `stepX = 1.5*R = 150`,
+`H = sqrt(3)*R = 173.20508`, `halfH = 0.5*H = 86.60254`). Given camera position
+`(x, z)` in **game frame (`z_game = -z_file`)**:
+
+```text
+dx  = x - originX
+dz  = z - originZ
+col = trunc(dx / (1.5 * R)) - (1 if dx < 0 else 0)
+if (col & 1) != 0:
+    dz = dz - halfH
+row = trunc(dz / H) - (1 if dz < 0 else 0)
+
+# Flat-top left-edge beveled triangles:
+rx = dx - col * (1.5 * R)
+if rx < halfR:
+    tx = rx / halfR
+    rz = dz - row * H
+    if rz < halfH:
+        if (rz / halfH) < (1.0 - tx):
+            col = col - 1
+            if (col & 1) != 0: row = row - 1
+    else:
+        if ((rz - halfH) / halfH) > tx:
+            col = col - 1
+            if (col & 1) == 0: row = row + 1
+```
+
+Hex center: `cx = originX + 1.5 * R * col + R`, `cz = originZ + H * row +
+((col & 1) ? halfH : 0) + halfH`. Neighbor order for bits `0..5` of
+`edgeMasks`: even `col` `(c,r-1), (c-1,r-1), (c-1,r), (c,r+1), (c+1,r),
+(c+1,r-1)`; odd `col` `(c,r-1), (c-1,r), (c-1,r+1), (c,r+1), (c+1,r+1),
+(c+1,r)`. If `grid[row * 91 + col] == -1`, a **4-ring hex BFS** finds the
+first ring containing any valid cell and picks the one minimizing
+`(cx - x)^2 + (cz - z)^2` (else returns `-1`). Streaming maintains up to
+`2 views x 7 zones = 14` active zone slots using `0.8 s` / `1.2 s` camera
+velocity lookahead and boundary hysteresis. Verified on the RI-0.4 camera
+`game = (1999.040, 145.383, +962.878)` -> hex `(57, 42)` -> **Zone `1063`**
+(active ring `[1063, 1036, 1064, 1093]`).
+
+### 2. Exact 11-section `.pvsz` framing and placement fields
+
+All `1,434 / 1,434` `__R00Z*.pvsz` files parse byte-for-byte with zero
+heuristic search across 11 big-endian sections (`confirmed`):
+1. `sec1` visible object IDs (`u32 n1`, `n1 x u32`; bits `0..30` index the
+   `.pvs` object table, bit `31` is a visibility flag);
+2–5. Secondary streaming set (`u16` model IDs, `16`-byte external resource
+   refs, `u32` texture IDs, `u8` texture flags);
+6–9. Primary streaming set (`u16` model IDs, `u32` texture IDs, `u8` texture
+   flags, `16`-byte external resource refs where type `2` = `.pgeo`, `9` = `.fiz`);
+10. `sec6` per-object reflection-visibility bools (`u32 n6 == n1`, `n6 x u8`);
+11. `n7 == n1` placement records:
+    - `+0..+5` (`3 x u16`): `dist0, dist1, dist2` in **Xbox 360 D3D `FLOAT16`**
+      (no Inf/NaN: **`0x7FFF` = `+131,008.0 m`**, `0xBC00` = `-1.0` default
+      sentinel);
+    - `+6..+17` (`3 x f32`): game-frame world position (`(0,0,0)` for
+      world-space models);
+    - `+18..+35` (`9 x u16`): 3×3 column-major rotation (Xbox 360 float16);
+    - `+36..+51` (`4 x f32`): per-instance `float4` vector;
+    - `+52` (`u8`): `hasExtra` (`1` = extra block with `i32` link, `u8
+      routeCount` + route bytes, 32-byte `GameplayID`).
+
+### 3. `.pvs` 18-byte object record, OBB table, and exact 4-tier LOD rule
+
+In `Colorado_00.pvs`, each 18-byte object record contains `u16 renderModelIndex`
+(`+0`), `i16 lodSiblingDelta` (`+2`, signed offset to the higher-detail LOD
+sibling for streaming fallback), and `u32 flags` (`+4`). Immediately after the
+object table sits the `14,560`-entry model OBB table (per-model texture/effect
+lists plus 3 orthonormal axis rows, OBB center, and half-extents in **file
+frame `-Z`**).
+
+1. **Float16 distance unpack & negative defaults (`[20.0, 40.0, 60.0] m`)**:
+   unpack Xbox 360 `FLOAT16` (`(u & 0x7C00) == 0 ? 0 : ...`), replace negative
+   sentinels via `if d0 < 0: d0 = min(20, next_nonneg) else 20`, `if d1 < 0:
+   d1 = max(40, d0)`, `if d2 < 0: d2 = max(60, d1)`, and square `(d0^2, d1^2,
+   d2^2)`.
+2. **Distance metric**: squared Euclidean distance `dist_sq` from camera to the
+   closest point on the model's OBB (`0.0` inside OBB; cubemap views `0..5`
+   and reflection views `6..8` clamp `dist_sq = max(dist_sq, d1^2)`).
+3. **Key `flags` bits**:
+   - `0x00000800` (bit 11) = LOD0, `0x00001000` (bit 12) = LOD1, `0x00002000`
+     (bit 13) = LOD2 (`_NoLOD` sets `0x3800`; `UberLOD` uses `0x7FFF` × 3 =
+     `131,008 m` + bit 11).
+   - **`0x00004000` (bit 14) = cull beyond `dist2`**: when clear, LOD2 remains
+     visible indefinitely past `dist2` (explaining the 48 drawn props beyond
+     `dist2`).
+   - `0x00800000` (bit 23) = shadow-only (`Shadow_Terrain_*`, view 24).
+   - `0x01000000` (bit 24) = cubemap-only (`TERR_CUBE_*`, views `0..5`, never
+     drawn in main view).
+   - `0x80000000` (bit 31) = bypass LOD test.
+4. **4-tier LOD selector** (dormant speed-shrink term is always `0.0` in
+   shipping FH1):
+
+```text
+if (flags & 0x3800) == 0 or (flags & 0x80000000) != 0:
+    return DRAW
+if dist_sq >= d2_sq:
+    draw = ((flags & 0x2000) != 0) and ((flags & 0x4000) == 0)
+elif dist_sq >= d1_sq:
+    draw = (flags & 0x2000) != 0
+elif dist_sq < d0_sq:
+    draw = (flags & 0x0800) != 0
+else:
+    draw = (flags & 0x1000) != 0
+```
+
+Verified on RI-0.4 Zone `1063`: **`73 / 73` (100%)** of drawn world-space
+models (including `19 / 19` `MIDDIST` and `UberLOD`) and **`28 / 28` (100%)**
+of matched `.pvsz` local placements pass this exact test. Kind-7 `.pgeo`
+instances evaluate their 4-float `distances[0..3]` scaled by `1.0` with linear
+crossfade when `fadeWidth != 0` and billboard distance scale `0.5`.
+
+### 4. `MIDDIST` / `UberLOD` depth state and Finley Dam gorge (`Q16`/`Q37`/`Q191`)
+
+- **Zero artificial depth push or polygon offset exists in FH1 (`confirmed`)**:
+  across all `3,974` draws of `freeroam.fh1frame`, `NearTerrain`, `MIDDIST`,
+  and `UberLOD` share bit-for-bit identical reversed-Z depth state, viewport
+  Z scale/offset `(-1.0, 1.0)`, `GREATER_EQUAL` + Z-write ON, single scene
+  projection matrix, and polygon offset **disabled** `(0.0, 0.0)` (only road
+  decals enable polygon offset `(16.0, 1e-5..5e-5)`). `MIDDIST` models within
+  `depthPassRadius` also participate in the 1× depth prepass.
+- **Finley Dam gorge**: `MOUN_DAM_BLDG_MainDam` at game `(6719.6, 172.7,
+  -390.5)` maps to hex `(89, 34)` -> **Zone `1424`**, which contains **`0`
+  `MIDDIST` models** and **excludes all 9 overlapping `UberLOD` patches**
+  (`UberLOD23*`, `UberLOD24*`, `Patch10_CAGE003`), retaining only distant
+  northern-horizon `UberLOD_04A/04B` (`2.4–9.2 km` away). Replacing
+  union-of-all-zones with active-hex-zone lookup + the 4-tier LOD selector +
+  `!(flags & 0x01800000)` eliminates Finley Dam overlap cleanly without any
+  artificial depth push.
+
 ## Open questions and next steps
 
-1. **Placed models (resolved 2026-11-19).** The `.pgeo` and `.pvsz` IDs
-   are object IDs; the [object table](#object-table) names their models,
-   and the `.pvsz` framing is decoded. Still open: the record fields
-   around the position and the LOD each object draws (question 3).
-   `CollObjs.xml`'s `GraphicsName="#N"` is the object's own index, not a
-   render-model number.
+1. **Placed models (resolved 2026-11-19 and 2026-12-03).** The `.pgeo` and
+   `.pvsz` IDs are object IDs, all 11 `.pvsz` sections and placement fields
+   (Xbox 360 float16 `dist0..dist2`, position, rotation, per-instance `float4`,
+   and route/GameplayID extra block) are decoded, and `CollObjs.xml`'s
+   `GraphicsName="#N"` is the object's own index.
 2. **Vertex attributes** after the position (resolved 2026-11-20): see
    [WORLD_MATERIALS.md](WORLD_MATERIALS.md#vertex-layout).
-3. **Which LOD is drawn.** Which placements are shown at all in free
-   roam is answered (route lists, see
-   [Which placements free roam draws](#which-placements-free-roam-draws-engine-question-q4));
-   the camera-to-zone lookup is still open. Models come as `_LOD00`/`_LOD01`/`_LOD02`,
-   `_NoLOD`, `_MIDDIST`, `UberLOD`, `_CUBE`; the choice is the PVS and
-   streaming work.
+3. **Which LOD is drawn (resolved 2026-12-03).** Camera-to-zone spatial lookup
+   (`Colorado_00.hex` `HEXY`), `PVSZLookup_00.dat`, `.pvs` OBB 4-tier LOD
+   selection, kind-7 `.pgeo` LOD/crossfade, and `MIDDIST`/`UberLOD` zero
+   depth-bias / Finley Dam Zone `1424` exclusion are all confirmed above.
 4. **Depth check** for the RI-0.4 gate. The engine now draws the sector
    at the dumped camera (shift-engine `d55ed64`): near features land
    within a median 1 px of the capture, but far terrain and the skyline

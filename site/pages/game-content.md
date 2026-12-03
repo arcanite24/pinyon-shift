@@ -45,6 +45,8 @@ order by c.Year;
 
 ## Cars
 
+Vehicle damage splits mechanical degradation (`EDamageDifficulty`: `0 = Cosmetic`, `1 = Limited` with `0.5` severity scaling, `2 = Simulation` with full degradation and `+150 RPM` over-rev wear) from visual deformation, scrapes, glass shatter, and 8-family part detachment (`bumperF/R`, `mirrorL/R`, `wing`, `exhaust*`). Mechanical collision impacts map through 7 axis-aligned 3D falloff boxes and the 11-row `List_DamageModDef` table into a 21-channel state ([VEHICLE_DAMAGE.md](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/specs/VEHICLE_DAMAGE.md)).
+
 {{findings:content/Cars}}
 
 ## Upgrades, colours and liveries

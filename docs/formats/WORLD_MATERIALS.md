@@ -1160,42 +1160,150 @@ same scenario cut after the first stop) gave the dumps for the
 GuardRail coverage with placed models (COLLISION); its first launch
 timed out before free roam and was relaunched once.
 
+## Exact terrain, road, decal, and additive shader equations (RE-08, confirmed 2026-12-03)
+
+Full constant-table and microcode analysis of `H_BLND1*`, `H_BLND2*`,
+`H_BLND2B*`, `H_BLND3*`, `H_ROAD*`, `H_VBLND*`, and `ADD_DIFF_OPAC_RGBA`
+resolves Open Questions #3 and #5 below (`confirmed`):
+
+### Shared track lighting, AO, lightmap, and deferred headlights
+
+- **Ambient occlusion (`AO_Sampler`, slot 5)**:
+  `aoFactor = 0.05 + 0.95 * AO.g` (or `1.0` when unbound). **Confirmed**:
+  `aoFactor` multiplies **both** direct sun diffuse and hemisphere ambient
+  (`lerp(groundColor, skyColor, 0.5 + 0.5 * N_y)`), and does **not** multiply
+  specular, `Light_Map`, or deferred headlights.
+- **Baked night lightmap (`Light_MapSampler`, slot 7)**:
+  `I_lm = Light_Map.rgb * max(EmissiveSwitchOnThreshold.y, c360_3.w)` is added
+  to the **diffuse irradiance sum before albedo multiplication** (not
+  post-albedo).
+- **Deferred headlights (`bEnableDeferredLightContribution`, `ShadowMaskSamp`
+  slot 13)**: when enabled, `I_hl = -log2(max(mask.gba, 2^-8)) *
+  HeadLightParams2.x * saturate(dot(N, normalize(HeadLightParams1.xyz -
+  worldPos)))` adds into diffuse irradiance.
+- **Quadratic vertex-alpha darkening**: all opaque `H_BLND*`, `H_ROAD*`
+  (including `_BLEND_`), and non-decal `H_VBLND*` shaders multiply blended
+  albedo by **`COLOR0.a^2`**:
+
+```text
+I_diff   = sunColor.rgb * saturate(dot(N, sunDir)) * aoFactor * shadow
+         + lerp(groundColor.rgb, skyColor.rgb, 0.5 + 0.5 * N.y) * aoFactor
+         + I_lm + I_hl
+C_spec   = sunColor.rgb * pow(saturate(dot(N, H)), sunColor.w) * specMask * TimeGain.w * shadow
+C_lit    = (A_blend * COLOR0.a * COLOR0.a) * I_diff + C_spec
+out.rgb  = sqrt(abs(C_lit * fog.w + fog.rgb))
+```
+
+  where `specMask` uses equal-weight luma `luma_13(c) = dot(c, (0.33, 0.33, 0.33))`.
+
+### `H_BLND1*`, `H_BLND2*`, `H_BLND2B*`, and `H_BLND3*`
+
+- **Pixel constants**: `c360_0.xy` / `.zw` = `Blend_A` / `Blend_B` UV0 tiling;
+  `c360_1.xy` / `.zw` = `Blend_C` UV0 / `Splat` UV1 tiling; `c360_3.z` =
+  normal-map strength (`NM1` only), `c360_3.w` = daytime `Light_Map` floor;
+  `c360_5.xyz` = per-layer specular scale (`A`, `B`, `C`).
+- **Blend weights**:
+  - `H_BLND2*`: `w_AB = saturate(Splat.r)`.
+  - `H_BLND2B*`: `w_AB = saturate(Splat.g)`.
+  - `H_BLND3*`: `w_AB = saturate(Splat.r)`, **`w_C = saturate(Splat.g) * Blend_C.a`**.
+  - Sequential two-stage blend: `A_AB = lerp(A, B, w_AB)`,
+    `A_blend = lerp(A_AB, C, w_C)`; specular blends identically through
+    `specMask = max(0, 0.1 * s_blend)`.
+- **Stripped normal maps (negative finding)**: variants named `_NORM1` or
+  `_NORM2` (without `NM1` or `MASK`) do **not** bind or sample any normal map
+  and shade with the interpolated vertex normal. Only `H_BLND2_SPEC_NM1_AO`
+  and `H_BLND3_SPEC_NM1_AO` sample `NormalMapSampler` (`s3`) on `uv_A` with
+  `k_nm = c360_3.z * (1 - saturate(Splat.r)) * (1 - saturate(Splat.g))`
+  (omitting the `Splat.g` factor on `H_BLND2_SPEC_NM1_AO`).
+- **`_FU` variants**: use a 32-byte vertex layout with a dedicated `TEXCOORD2`
+  stream and sample `AO` (`s5`) and `Light_Map` (`s7`) at unscaled `UV2`.
+
+### `H_ROAD*` (roads, noise modulation, and `_BLEND_` skirts)
+
+- **Pixel constants**: `c360_0` = `Blend_A`/`B` UV0 tiling; `c360_1` =
+  `Blend_C`/`Noise` UV0 tiling; `c360_2.xy` = `Modulate` UV1 tiling;
+  `c360_3.z` = normal strength (`*NORM1*`), `c360_3.w` = `Light_Map` floor;
+  `c360_4` = `(COLOR0.r contrast, Noise.r weight, COLOR0.g contrast, Noise.g
+  weight)`; `c360_5.xyz` = per-layer spec scale (omitted on `_BLEND_`).
+  `AO` (`s5`) and `Light_Map` (`s7`) always sample unscaled `UV2`.
+- **Blend weights**:
+
+```text
+w_AB  = saturate(0.5 + c360_4.x * (COLOR0.r - 0.5) + c360_4.y * (Noise.r - 0.5))
+w_C   = saturate(0.5 + c360_4.z * (COLOR0.g - 0.5) + c360_4.w * (Noise.g - 0.5))
+A_raw = lerp(lerp(A.rgb, B.rgb, w_AB), C.rgb, w_C)
+```
+
+- **`*MODULATE*`**: multiplies `A_raw` by
+  `lerp(1, Modulate.rgb, saturate(COLOR0.b))` and `specMask` by
+  `lerp(1, Modulate.g, saturate(COLOR0.b))`.
+- **`H_ROAD_*_BLEND_*`**: fades road-edge skirts with
+  `out.a = (1 - saturate(COLOR0.b)) * (1 - smoothstep(100.0, 200.0, dist))`
+  and uses `specMask = max(0, 0.1 * luma_13(A_blend))`.
+
+### `H_VBLND*` and `ADD_DIFF_OPAC_RGBA`
+
+- **`H_VBLND*`**: base variants use `w_AB = saturate(0.5 + c360_4.x *
+  (COLOR0.r - 0.5))` with `COLOR0.a^2` darkening (and no normal map unless
+  `MASK` is present); `*MASK*` adds `+ c360_4.y * (Noise.r - 0.5)` and
+  `Modulate` via `COLOR0.b`; `H_VBLND_NORM_MASK*` blends `NormalMap.xy` and
+  `NormalMapB.xy` by `w_AB` before unpacking; `*OVLY_MASK*` overlays `Blend_C`
+  with `w_C = saturate(0.5 + c360_4.z*(COLOR0.g - 0.5) + c360_4.w*(Noise.g -
+  0.5)) * Blend_C.a`; `H_VBLND_OPAC_AO_LM` outputs `out.a = (1 - w_AB) *
+  Blend_A.a`.
+- **`H_VBLND_DECAL*_LM`**: omits `COLOR0.a^2` darkening, adds
+  `COLOR0.rgb * EmissiveSwitchOnThreshold.y` into diffuse irradiance, and
+  outputs `out.a = saturate(0.5 + c360_4.x * (COLOR0.a - 0.5)) * Blend_A.a`
+  (or `- c360_4.y * (Noise.r - 0.5)` on `H_VBLND_DECAL_MASK_BIAS_LM`).
+- **`ADD_DIFF_OPAC_RGBA`**: additive scrolling effect (no fog, no shadows):
+  `scroll = sign(q) * frac(|q|)` with `q = TimeGain.x / c360_0.xy`,
+  `T = saturate(lerp(sunColor.rgb, luma_709(sunColor.rgb), 0.5) +
+  luma_709(ambColor.rgb))`, `out = (sqrt(|D * opacity.a * COLOR0.rgb * T|), 1)`.
+
+### Unbundled type-1 texture records (1,327 records, confirmed)
+
+All 1,327 type-1 records absent from `.bundle` archives have `flag = 1`. Only
+59 distinct records are ever referenced by any Colorado `.rmb.bin` material
+(666 slot bindings: 298 `Light_Map`, 287 `AO`, 81 `AOMap`), and **0** appear
+in live `freeroam.fh1frame` draws. At startup the engine allocates three
+procedural 32×32 `A8R8G8B8` fallback textures (solid black linear, solid black
+sRGB, solid white linear). Missing/unbundled type-1 handles resolve to `NULL`
+during track model fixup, and the GPU sampler binder unconditionally
+substitutes **solid black (`0x00000000`)** (exact for `Light_Map`; a
+clean-room renderer inspecting unplaced assets should substitute solid white
+for missing `AO`/`AOMap`).
+
 ## Open questions
 
 1. The 98 models without a `uvOffsetScale` write (road decals, trees).
 2. Which `uvOffsetScale` a submesh takes when the order is not file
    order (one model of the frame).
-3. Record types 1 and 3: answered 2026-11-20, they live in the
-   `.bundle` members ([Small textures](#small-textures-bundle)). Still
-   open: what the game binds for the 1,327 type-1 records in no bundle
-   (666 `AO`, `AOMap` and `Light_Map` slot uses), the 24
-   bundle entries that read past their payload, and whether the
-   type-3 magenta is data.
+3. Record types 1 and 3: answered 2026-11-20 for bundled records and
+   2026-12-03 for the 1,327 unbundled type-1 records (solid black fallback in
+   the sampler binder; only 59 distinct records referenced in Colorado and 0
+   drawn in `freeroam.fh1frame`). Still open: the 24 bundle entries that read
+   past their payload, and whether the type-3 magenta is data.
 4. The 3 six-face CAFF textures per track (resource kind 2): face order
    and untiling ([CAFF `.bin`](#caff-bin)).
-5. The pixel constants' meaning beyond the terrain tilings; the
-   `Blend_C` weight on near terrain and the road weights; whether the
-   sun term takes the AO factor. Testing the terrain reading against
-   the reference frame's pixels would settle it.
+5. Terrain/road pixel constants, `Blend_C` weight, road weights, and AO on
+   sun+ambient: **answered 2026-12-03** above (`confirmed` from `.fxobj`
+   microcode).
 6. `Light_Map` night lighting: answered in
    [SKY_AND_TOD.md](../specs/SKY_AND_TOD.md#6-night-world-lighting-light_map-emissive-props-and-street-light-glows)
-   (confirmed additive sRGB DXT1 night illumination scaled by
-   `max(EmissiveSwitchOnThreshold.y, c3.w)` in linear HDR before fog and
-   `sqrt` encode; zero in full daylight unless `c3.w > 0`).
+   and corrected 2026-12-03 above (added to **diffuse irradiance before albedo
+   multiplication**, scaled by `max(EmissiveSwitchOnThreshold.y, c360_3.w)`).
 7. A HUD-free reference image.
-8. The tree billboards (answered for kind-7 tiles, see
-   [Tree billboards](#tree-billboards-engine-question-q38)): where the
-   grass and other vegetation quads' records come from, the sprites'
-   lighting in detail, and their render state.
-9. Which `MIDDIST` level and `UberLOD` patch the game draws for a
-   camera (WORLD_GEOMETRY open question 3).
+8. Grass, vegetation quads, and tree billboards: **answered 2026-12-03** in
+   [GRASS_AND_VEGETATION.md](../specs/GRASS_AND_VEGETATION.md) (zero
+   grass-shell shaders; `.pgeo` kind-2 `CProceduralVegetation` 16-byte GPU
+   quads + kind-7 `CProceduralModels` 40-byte billboards + 3D tree wind).
+   Water (`LAKE_ANIM_NORM_OPAC_REFL_3`) is specified in
+   [WATER_SHADERS.md](../specs/WATER_SHADERS.md).
+9. Which `MIDDIST` level and `UberLOD` patch the game draws for a camera:
+   **answered 2026-12-03** in [WORLD_GEOMETRY.md](WORLD_GEOMETRY.md#pvs-hex-grid-lookup-4-tier-lod-and-middist-depth-re-03-confirmed-2026-12-03).
 10. The sky (`realtimesky.zip`): answered in
     [SKY_AND_TOD.md](../specs/SKY_AND_TOD.md#3-procedural-real-time-sky-realtimeskyzip)
-    (6 ordered sub-passes: atmosphere gradient + elliptical sun haze +
-    `SkyDither.xds`, headerless 9,096-star `Stars.bin`, Sun/`Moon0..4.xds`
-    billboard disc, 2 scrolling far cloud layers, 2 rotating close lit
-    cloud layers, and sky horizon fog skirt; remaining runtime constants
-    tracked in `SKY_AND_TOD.md` Section 8).
+    (all 6 runtime constants and `Q110` luminance parity confirmed 2026-12-03).
 11. Which placements the game shows (event props): answered 2026-11-20
     for free roam (route lists on `.pvsz` records and switchable kind-7
     tiles; route 0 is free roam), see WORLD_GEOMETRY.md,

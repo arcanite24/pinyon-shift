@@ -225,6 +225,44 @@ FEV1 file layout (little-endian, all integers unsigned unless noted)
                "sett" subchunk holding two 1.0 floats)
 ```
 
+### FEV1 envelope curves, frequency mapping, and sound-instance fades (confirmed)
+
+1. **`Envelope` `curve_shape` (stored verbatim on-disk as a bitmask on the
+   RIGHT endpoint `p1` of each segment `(x0, y0) -> (x1, y1)`, with
+   `t = (x - x0) / (x1 - x0)` in `[0, 1]`)**:
+
+| `curve_shape` | Name | Exact Formula | Base-disc point count |
+| :---: | --- | --- | ---: |
+| `0x01` | Cubic Bezier S-curve (Smoothstep) | `y0 + (y1 - y0) * (3*t^2 - 2*t^3)` | `5,525` |
+| `0x02` | Linear | `y0 + t * (y1 - y0)` | `852` |
+| `0x04` | Exponential (concave-up) | `y_base + \|y1 - y0\| * (1025^u - 1) / 1024` (`y_base = y0, u = t` if `y1 > y0`; else `y_base = y1, u = 1 - t`) | `148` |
+| `0x08` | Inverted Cubic (fast edges) | `y_base + \|y1 - y0\| * (0.5 - 4*(u - 0.5)^3)` (`y_base = y0, u = 1 - t` if `y1 > y0`; else `y_base = y1, u = t`) | `0` |
+
+2. **`Envelope` `mapping_flags`**:
+   - `0` (Linear, `1,650` disc envelopes): `param = min + env_y * (max - min)`.
+   - Non-zero (`1`, Exponential, `240` disc envelopes): for frequency DSP
+     parameters (Lowpass, ITLowpass, Highpass, ParamEQ, LowpassSimple param 0,
+     and SFXReverb params 12/14):
+     `param = exp(ln(min) + env_y * (ln(max) - ln(min))) = min * (max / min)^env_y`.
+
+3. **`SoundInstance` `fadein_type` and `fadeout_type` (`0..7`)**:
+   Evaluated over normalized fade-in progress `t in [0, 1]` and fade-out
+   progress `s in [0, 1]`. Exponential types `3..7` evaluate
+   `g(u) = 1 - (b^u - 1) / (b - 1)` with `u = 1 - t` for fade-in and `u = s`
+   for fade-out (note types `6` and `7` swap bases between fade-in and
+   fade-out; all 34 base-disc `.fev` files use only types `0`, `1`, `2`, `4`):
+
+| Type | Name (midpoint at `u = 0.5`) | Fade-In `g_in(t)` | Fade-Out `g_out(s)` | Disc count (in/out) |
+| :---: | --- | --- | --- | :---: |
+| `0` | Cubic Smoothstep (`0.500`) | `3*t^2 - 2*t^3` | `1 - (3*s^2 - 2*s^3)` | `66 / 66` |
+| `1` | Linear (`0.500`) | `t` | `1 - s` | `22 / 22` |
+| `2` | Sqrt equal-power (`0.7071`) | `sqrt(t)` | `sqrt(1 - s)` | `84 / 84` |
+| `3` | Exp steep (`b = 361.0`, `0.950`) | `1 - (361^(1-t) - 1) / 360` | `1 - (361^s - 1) / 360` | `0 / 0` |
+| `4` | Exp -3 dB (`b = 5.8284302`, `0.7071`) | `1 - (5.8284302^(1-t) - 1) / 4.8284302` | `1 - (5.8284302^s - 1) / 4.8284302` | `27 / 27` |
+| `5` | Exp gentle (`b = 2.1512699`, `0.5946`) | `1 - (2.1512699^(1-t) - 1) / 1.1512699` | `1 - (2.1512699^s - 1) / 1.1512699` | `0 / 0` |
+| `6` | Swapped (`b_in = 1.4515001`, `b_out = 31.996099`) | `1 - (1.4515001^(1-t) - 1) / 0.4515001` | `1 - (31.996099^s - 1) / 30.996099` | `0 / 0` |
+| `7` | Swapped (`b_in = 31.996099`, `b_out = 1.4515001`) | `1 - (31.996099^(1-t) - 1) / 30.996099` | `1 - (1.4515001^s - 1) / 0.4515001` | `0 / 0` |
+
 Event paths addressed by game code have the form
 `<project>/<group>[/<subgroup>...]/<event>` (matched case-insensitively).
 Parameter names must also be matched case-insensitively: several car
@@ -289,7 +327,7 @@ Every `.fev` file on the base disc parses completely to the trailing
 
 - **Surface mapping (`cars/Tires/Tires.xml`)**: 42 `SurfaceMap` entries
   map each physics surface name (from `surfaceTypes.xml`,
-  [SPEC-COLLISION](COLLISION.md)) to a `LOD1` event group (5 groups:
+  [FORMAT-COLLISION](../formats/COLLISION.md)) to a `LOD1` event group (5 groups:
   `OnRoad` 32, `OffRoad` 5, `Grass` 2, `Brick` 2, `Trackway` 1), a `LOD2`
   event group (5 groups; note the case variation
   `Tires/Tires/LOD2/Offroad` on `Grass` entries, so group lookup must be
@@ -329,13 +367,24 @@ Every `.fev` file on the base disc parses completely to the trailing
 
 - **Event**: `Wind/Wind/Wind` (continuous 3D loop on the focus car).
 - **Parameters**:
-  - `Speed` (`0..275`, vehicle speed in mph),
-  - `TopSpeedPercent` (`0..1`, `Speed / car_top_speed_mph`),
+  - `Speed` (`0..275`, `|vel_m_s| * 2.2369001` mph; drives Volume Env 0 and
+    Pitch Env 1),
+  - `TopSpeedPercent` (`0..1`, `Speed_mph / car_top_speed_mph`),
   - `BoostCarWindAudio` (`0` or `1`, set during high-speed / airborne
     boost states),
   - `3dpandist` (`0..110`, listener distance in metres),
   - `MusicActive` (`0` or `1`, `1` while radio music is playing so wind
     ducks slightly under music).
+  - (`Drag` is updated in game code but has no consuming envelopes in
+    `Wind.fev`.)
+- **High-pass filter curve (confirmed)**: authored directly in `Wind.fev`
+  Layer 0 Envelope 5 (`FMOD Highpass`, `Q = 1.0`, `10..22000 Hz`,
+  `mapping_flags = 1` exponential `fc = 10.0 * 2200.0^env_y`), driven by
+  `TopSpeedPercent`. Sweeps **exponentially down** from **`500.6 Hz`** at rest
+  (`TopSpeedPercent = 0.0, y = 0.50852`) to **`54.8 Hz`** at high speed
+  (`TopSpeedPercent = 0.97489, y = 0.22141`, linear segment in `y`), keeping
+  low-speed wind thin while opening up deep low-frequency rumble near top
+  speed.
 - **Mix category**: `CarWind`.
 
 ### Transmission and shifts (`Transmissions.fev`)
@@ -434,11 +483,23 @@ Every `.fev` file on the base disc parses completely to the trailing
     interval between distinct impact triggers.
   - Impact speeds are converted from m/s to mph by multiplying by
     `2.2369` and clamped to `299` mph.
-- **Parameters**: `RelativeVelocity` (`0..300` mph), `CarSpeedMph`
-  (`0..200` mph), `MomentumDiff` (`0..0.01`, normalized momentum transfer
-  delta), `AIOnlyCollision` (`0` or `1`, `1` when neither colliding car is
-  the focus car), `BreakState` (`0` or `1`, prop fracture state), `Time`
-  (`0..5` s), `(distance)` (`0..120` m).
+- **Parameters (confirmed)**:
+  - `RelativeVelocity` (`0..300` mph, `|rel_vel_m_s| * 2.2369001`),
+  - `CarSpeedMph` (`0..200` mph),
+  - **`MomentumDiff` (`0..299` in physics units = `100 N·s`)**: **no
+    audio-side divisor exists**. Car-vs-world collisions pass mean contact
+    impulse `sum(J) / N` (or the larger cached `> 5 g` `m * dv` within
+    `< 300 ms`), body-vs-body collisions pass total normal impulse `sum(J)`,
+    and the audio handler clamps `|vec3|` directly to `[0.0, 299.0]`. Because
+    FH1 physics stores mass in **`100 kg` units**, an SI-unit engine converts
+    by exact **`/ 100.0`**:
+    `MomentumDiff = clamp(|J_SI_Ns| / 100.0, 0.0, 299.0)`. Full-car events
+    author `0..300`; the 8 events in `Collisions.fev` authored over `0..0.01`
+    are exclusively light detached `CarPart*` debris (`0.1..0.5 kg`) striking
+    `Asphalt` or `Dirt` (`0.2..1.0 N·s -> 0.002..0.01`).
+  - `AIOnlyCollision` (`0` or `1`, `1` when neither colliding car is the
+    focus car), `BreakState` (`0` or `1`, prop fracture state), `Time`
+    (`0..5` s), `(distance)` (`0..120` m).
 - **Glass breaks (`collisions/Glass.fev`)**: 5 events fired on vehicle
   glass fracture — `REARWINDOW_SHATTER`, `WINDSHIELD_SMASH`,
   `SIDEWINDOW_SHATTER`, `TAILLIGHT_SHATTER`, `LEXAN_SMASH` (single
@@ -458,9 +519,13 @@ engine need not wire a horn control.
 
 - **Event**: `Suspension/Suspension/BottomOut` (4 independent per-wheel
   cues at the wheel hubs).
-- **Trigger and parameter (confirmed)**: fires on a wheel when its
-  suspension bottom-out impulse `Force` (`0..0.07`) is non-zero and that
-  wheel's cue is not already playing; scaled by `_ET.xml`
+- **Trigger and parameter (confirmed — not a force, zero divisor)**:
+  despite the FMOD parameter name `Force`, this value is **raw suspension +
+  tyre bottom-out penetration depth in metres** (excess travel past full bump
+  plus max tyre deflection, clamped `[0.0, 1.0]` with zero scaling). It fires
+  on a wheel whenever `penetration_m != 0.0` and that wheel's cue is not
+  already playing; `Suspension.fev`'s `0..0.07` range corresponds to `0..7 cm`
+  of bottom-out over-travel. Scaled by `_ET.xml`
   `VolumeAdjustments/SuspensionVolume`.
 - **Mix category**: `Suspension`.
 
@@ -631,12 +696,16 @@ gain(c) = clamp( product over g in 0..8 of matrix[g][c],  0.0,  1.0 )
 `AudioMixerSnapshots.xml` ends with a `<DynamicsData>` block read at
 startup:
 
-- **`CrashData` (`threshold`, `drop`)**: on each audio update, compare the
-  focus car's speed in mph against the previous update. When
-  `prev_speed_mph > threshold` (`50` mph) and
-  `prev_speed_mph - speed_mph > drop` (`10` mph in one update), fire the
-  `Impact/Crash` snapshot and latch it so it cannot re-trigger until the
-  car's speed rises above `5` mph again.
+- **`CrashData` (`threshold`, `drop`)**: on each audio update (skipped while
+  paused/muted), convert focus car speed `curr_mph = speed_m_s * 2.2369001`.
+  When `prev_mph > threshold` (`50` mph) and `prev_mph - curr_mph > drop`
+  (`10` mph in one update), fire the `Impact/Crash` snapshot and set the
+  crash latch byte to `1`; when the latch byte is non-zero and
+  `curr_mph > 5.0` mph, clear the latch byte to `0`. **Confirmed shipped
+  bug**: the crash latch byte is never tested in the trigger guard before
+  firing `Impact/Crash` (unlike `TopSpeedData`, whose latch byte is tested),
+  so consecutive `> 10` mph per-tick drops while remaining above `50` mph can
+  re-trigger `Impact/Crash`.
 - **`TopSpeedData` (`threshold`)**: when
   `speed_mph > threshold * car_top_speed_mph` (`0.70` × top speed,
   defaulting to `140` mph when unknown), select `Speed/TopSpeed`;
@@ -745,12 +814,14 @@ Point  Distance                        Linear gain
   outward so distant cars remain audible:
 
 ```text
-s = 1.0 + clamp((fov_rad - fov_ref) * (-1.88679), 0.0, 1.0) * listenerRolloffScalar
+s = 1.0 + clamp((fov_rad - 0.78) * (-1.8867925), 0.0, 1.0) * listenerRolloffScalar
 ```
 
-  where `listenerRolloffScalar` is `0.45` (for both focus and non-focus
-  cars) and `1.88679` is `1 / 0.53` rad⁻¹. Outside replay (or when
-  `lockRolloffToCamFOV = 0`), `s = 1.0`.
+  where `fov_ref = 0.78 rad` (`44.69 deg`, **confirmed**),
+  `listenerRolloffScalar` is `0.45` (for both focus and non-focus cars), and
+  `-1.8867925` is `-1 / 0.53` rad⁻¹ (zooming from `0.78 rad` down to
+  `0.25 rad` ramps `s` linearly from `1.0` to `1.45`). Outside replay (or
+  when `lockRolloffToCamFOV = 0`), `s = 1.0`.
 - **3D attribute clamps and Doppler (confirmed)**: every 3D emitter
   clamps its world-space position components to `[-20000, 20000]` m and
   velocity components to `[-300, 300]` m/s before passing them to the 3D
@@ -793,12 +864,14 @@ s = 1.0 + clamp((fov_rad - fov_ref) * (-1.88679), 0.0, 1.0) * listenerRolloffSca
 
 | Unknown | Confidence of the rule given | Do meanwhile |
 | --- | --- | --- |
-| Exact `SoundInstance` `fadein_type` / `fadeout_type` and `Envelope` `curve_shape` enum encodings for non-linear FMOD curve handles | probable (linear + S-curve / log handles) | interpolate linearly between envelope points; smooth parameter changes over ~10 ms |
-| Exact normalization divisor for `CollisionData` `MomentumDiff` (`0..0.01`) and `Suspension` `Force` (`0..0.07`) | probable (scaled impulse in N·s / car mass) | scale contact normal impulse into `[0, 0.01]` and suspension bottom-out impulse into `[0, 0.07]` |
 | Exact `ColoradoRibbon_00.xml` runtime emitter-placement algorithm for distant ambient splines | open | place nearest point on each ribbon spline within emitter `maxDist` |
 | Exact `UIInGame` parameter feeds for `Fame_Progress`, `ScreenIndex`, `LoadingScreenIndex` | probable from names | pass `0..1` progress and 0-based screen index |
-| Exact `fov_ref` radians constant in replay FOV rolloff scaling | probable (`~0.87 rad` / `50 deg` default replay FOV) | use the replay camera's unzoomed reference FOV; `s = 1.0` in all drive cameras |
 | `AudioEngineConfig.xml` `game*` levels outside free roam (menus / split-screen) | negative in free roam, untested in menus | omit from the free-roam and race mix |
+
+*(Previously open `SoundInstance` fade curves, `Envelope` `curve_shape` /
+`mapping_flags`, `CollisionData` `MomentumDiff` units, `Suspension` `Force`
+penetration depth, `CrashData` `> 5` mph re-arm latch bug, `Wind.fev` HPF
+curve, and replay `fov_ref = 0.78 rad` are now confirmed above.)*
 
 ## Tolerances
 

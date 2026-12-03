@@ -850,7 +850,7 @@ tables do not apply).
 | What | Impact on M1 | Rule meanwhile |
 | --- | --- | --- |
 | the remaining kind-5 header records and the node block (the 32-byte lamp-point array at `+340` is decoded in [CAR_LAMPS.md](../specs/CAR_LAMPS.md#4-lamp-glow-sprites-carbin-lamp-points)) | none | skip by the draw-list scan; keep bytes for a write |
-| the 28-, 4-, 12-, 5-, 36- and 56-byte fields of parts and sub-sections | none known | keep as bytes |
+| the 28-byte part metadata block (`mass`, `center_of_mass`, `detach_damage_threshold`), 4-byte `k_10_11_11` exterior damage tail (`buffer_id` before `count` words), and `permutations`/`shorts` glass shatter shard meshes are now decoded in [VEHICLE_DAMAGE.md](../specs/VEHICLE_DAMAGE.md); the remaining 4-, 12-, 5-, 36- and 56-byte fields of parts and sub-sections remain open | none known | keep remaining fields as bytes |
 | `CarTrackOffsets`, `WheelNormOffsets` and `WheelExceptions` (no measured car has rows) and one rim whose header bounds are ±FLT_MAX | a few cars' wheels may sit off | the rule under [Wheels](#wheels); log the car |
 | metallic finish; the stripe blend at intermediate alpha and the stripe constant of a car without an exception | colours right, finish approximate | flat paint; stripes as under [Paint](#paint) |
 | back-face culling for glass and the cockpit | visual | cull opaque techniques, draw transparent ones two-sided |

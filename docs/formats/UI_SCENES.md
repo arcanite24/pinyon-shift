@@ -232,17 +232,161 @@ From `tools/re/uiscenes.py stats --scene …`:
 | animations and transitions | BGF tracks and animations, started by contracts | none (static) |
 | gauges, minimap, car and live images | custom renderer controls | screen specs |
 
+## Runtime layout, cropping, slides, and projection (RE-05, confirmed 2026-12-03)
+
+### 1. `SUPER_STACKER` and `SUPER_STACKER_LINKAGE` (C++ contracts)
+
+All stacking runs in C++ (`CSuperStackerCtrl` and `CSuperStackerLinkageCtrl`;
+the five small Lua files in `UI.zip/Behaviors/UI4/` are unrelated event/text
+stubs). `SUPER_STACKER` is a **horizontal (X-axis) text-delta reflow and
+background-bar scaler**, not a vertical list stacker:
+
+- **Initialization**: binds up to 20 ordered elements (`ELEMENT_0..19`,
+  `NUM_ELEMENTS`), up to 10 scalers (`SCALER_0..9`, `NUM_SCALERS`),
+  `ALIGNMENT` (`0` = center, `1` = left, `2` = right), and `POSITION_TEXT`
+  (bool). For each text element, records `initial_width = w0 * scale.x`, where
+  `w0` is the FBF v1008 pixel box width (or measured placeholder text width
+  when `w0 < 0`).
+- **Pass 1 (`MeasureDeltas`)**: walks `i = 0..NUM_ELEMENTS - 1`, recording
+  `cumulative_delta[i] = running_delta`; for each text element adds
+  `delta_i = MeasureText().w * scale.x - initial_width` to `running_delta`
+  (clearing a text string yields `delta_i = -initial_width`, collapsing its
+  authored width). Stores `total_delta = cumulative_delta[N] = running_delta`.
+- **Pass 2 (`ApplyLayout`)**:
+  1. `align_offset = (ALIGNMENT == 0) ? -0.5 * total_delta : (ALIGNMENT == 1 ? 0.0 : -total_delta)`.
+  2. Shifts each element `i` to `x = initial_x + cumulative_delta[i] +
+     align_offset`. When `POSITION_TEXT != 0` on a text element, adds `0.5 *
+     span_i` (`horzalign == 1` center) or `span_i` (`horzalign == 2` right)
+     where `span_i = cumulative_delta[i + 1] - cumulative_delta[i]`.
+  3. Resizes each scaler `j` spanning `[first_element .. last_element]`
+     (`span_d = end_d - start_d`, `start_d = cumulative_delta[first]`,
+     `end_d = (last == -1) ? total_delta : cumulative_delta[last + 1]`):
+
+```text
+Mode 0 (geometry scale):
+  x       = initial_x + start_d + 0.5 * span_d + align_offset
+  scale.x = (initial_scale_x * size + span_d) / size
+
+Mode 1 (UVMAGIC — crop via tex0.u_offset, no geometry scale):
+  u_step = span_d / ((initial_scale_x * size) / tex0.u_scale)
+  if initial_u_offset >= 0:
+      tex0.u_offset = clamp(initial_u_offset - u_step, 0.0, 1.0)
+      x = initial_x + start_d + align_offset
+  else:
+      tex0.u_offset = clamp(initial_u_offset + u_step, -1.0, 0.0)
+      x = initial_x + start_d + align_offset + span_d
+
+Mode 2 (geometry scale + proportional U preservation):
+  x             = initial_x + start_d + 0.5 * span_d + align_offset
+  new_scale_x   = (initial_scale_x * size + span_d) / size
+  tex0.u_scale  = initial_u_scale * new_scale_x
+  tex0.u_offset = (initial_u_offset / initial_u_scale) * tex0.u_scale
+```
+
+- **`SUPER_STACKER_LINKAGE`**: coordinates up to 8 linked stackers
+  (`STACKER_0..7`, `_GAP`, `_CENTER_INDEX`, `_RIGHT_INDEX`), suppressing their
+  standalone updates. After running `MeasureDeltas` on all linked stackers, it
+  computes `max_delta = max_k(total_delta_k - gap_k)`, adds `0.5 * slack`
+  (`slack = max_delta - cumulative_delta_k[N]`) to `[center_index ..
+  right_index - 1]` and `+1.0 * slack` to `[right_index .. N]`, sets
+  `total_delta_k = max_delta`, and runs `ApplyLayout`.
+- **Vertical list sizing (`SIZE%u`, `Q187`)**: driven by `CMenuCtrl` (not
+  `SUPER_STACKER`). When `BOOLEAN_FIRE_SIZE_EVENTS` is true, `SetDataSource`
+  computes `n = min(data_count, max_visible_slots)` and fires event `"SIZE%u"`
+  (scrubbing `925_PAUSE_MENU` `Option_List` `Slide1` via `SIZE0..SIZE7`).
+
+### 2. `BigPane01` geometry, BGF node sync, and two-texture crop
+
+- **Not a 9-slice mesh (`confirmed`)**: `BigPane01`'s FBF 96-byte geometry
+  record (`vertex_count`, `subset_count`, AABB `[-50, +50]^2`, 32-byte VB
+  header with 32-byte `float3 pos / float3 normal / float2 uv` vertices, and
+  36-byte IB subset headers) is a standard 18-vertex / 48-index unit quad
+  scaled `(10.24, 5.12)` to `1024 x 512` px.
+- **BGF node property sync (`confirmed`)**: BGF item properties (`position`,
+  `rotation`, `scale`, `pivot`, `opacity * 0.01`) overwrite stale BSG values
+  at load/update. In `H_SPONSOR_CHALLENGE_STATUS`, `Sponsor_Back` and
+  `Progress_Back` share stale BSG `pos.x = -388, pivot.x = 0`, whereas BGF
+  sets `pivot.x = +388` and `pos.x = -484` / `-100`.
+- **FBF texture 52-byte tail (`confirmed`)**: after the 7 UV floats
+  (`rotationuv`, `positionu`, `positionv`, `scaleu`, `scalev`, `pivotu`,
+  `pivotv`) and mapping mode word (`0` = UV, `1` = screen-projected), words
+  `8..10` are `D3DTSS_COLOROP` (`4` = `MODULATE`), `COLORARG1` (`2` =
+  `TEXTURE`), `COLORARG2` (`1` = `CURRENT`), and words `11..12` are Xbox 360
+  0-based `D3DSAMP_ADDRESSU` / `ADDRESSV` (`0` = `WRAP`, `1` = `MIRROR`,
+  `2` = `CLAMP`, with `BORDERCOLOR = 0`).
+- **Two-texture crop (`confirmed`)**: when `textures.size() == 2 &&
+  tex0.address_u != 0 && tex0.address_v != 0 && tex1.u_offset == 0 &&
+  tex1.v_offset == 0`, the renderer pre-crops the quad horizontally in local
+  space (`s = 1 - |u0|`, `tx = -50 * u0`, `M_world' = Scale(s, 1, 1) *
+  Translate(tx, 0, 0) * M_world`) and adjusts both textures' U transforms
+  (`u_scale' = u_scale * s`, `u_offset' = |u_offset / s|`). Vertically,
+  `tex0`'s `CLAMP` addressing clamps `v > 1 - v0` onto the 0-alpha rim of
+  `BIGPANE01.TGA`, leaving only the visible sub-rectangle
+  `W = 100 * scale.x * (1 - |u0|)` by `H = 100 * scale.y * (1 - |v0|)` (matching
+  `27_sponsor_challenges` measured rects within 1–3 px).
+
+### 3. BGF slide flags (`+0x38` / `+0x3C`), `GotoSlide`, and visibility (`Q183`/`Q184`/`Q188`)
+
+1. **5-bit BGF slide `flags` byte (`confirmed`)**:
+   - **Bits `0..1` (`flags & 3`)**: `loop_count` (`0` = infinite, `1..3` =
+     finite repeats stopping at `loop_count * duration`).
+   - **Bit `2` (`flags & 4`, time-manager slot `+0x3C`)**: `paused` (`1` =
+     starts paused / scrubbed via `GotoTime`).
+   - **Bit `3` (`flags & 8`, time-manager slot `+0x38`)**: **`ping_pong`**
+     (odd cycles reverse `duration - (raw_t % duration)`, and **suppresses
+     returning `completed = 1`**; thus retail's ubiquitous `flags = 9` =
+     `loop_count=1, ping_pong=1` plays once `0 -> dur`, clamps at `dur` where
+     odd cycle 1 gives `dur - 0 = dur`, holds at the end frame, and never
+     fires play-through).
+   - **Bit `4` (`flags & 16`, time-manager slot `+0x38`)**: `play_through`
+     (sets element flag `0x4000`; when a non-ping-pong finite slide finishes
+     with `0x4000` set, the time manager fires `COMMAND_GOTONEXTSLIDE`, e.g.,
+     `flags = 17`).
+2. **`GotoSlide(component, slide_idx)` (`Q184`, `confirmed`)**: rejects
+   `slide_idx < 1`; runs (1) `PrepareDynamicCurves(target)` to capture current
+   values before reset, (2) `ApplySlide(master_slide_0)` — copying each track's
+   `active` byte (typically `0`) into element flag `0x2000`, resetting shared
+   properties, and disabling curves/actions, (3) `ApplySlide(target)` — setting
+   `0x2000 = track.active`, configuring time flags, overwriting properties,
+   and enabling curves/actions, and (4) `SetTime(0)`. An element omitted by
+   `target` retains the Master Slide's `0x2000` flag.
+3. **Active tree & initial slide (`Q188`, `confirmed`)**: an element is active
+   (`0x1000`, copied to BSG visibility) iff its parent is active,
+   `timeoffset <= t <= endtime`, and `(flags & 0x2000) != 0`. Whenever a
+   component (`flags & 1`) transitions `0x1000: 0 -> 1` (including scene
+   load), Anark unconditionally calls `GotoSlide(component, 1, false)`. BGF
+   attribute hash `0x03BF5F8` is `endtime` (ms), never an initial slide.
+
+### 4. Camera projection, text-box fields, and BGF attribute hashes (`confirmed`)
+
+- **Projection**: 263 of 296 retail BGF cameras set `orthographic = 1`
+  (33 perspective with `fov = 60 deg`, `clipnear = 10`, `clipfar = 5000`);
+  origin at viewport center, Y up, right-handed Z negated to left-handed D3D,
+  and orthographic projection includes a D3D9 half-pixel offset (`-1 / (r - l)`
+  in X, `+1 / (t - b)` in Y).
+- **FBF text box fields**: the two leading floats are `boxwidth` and
+  `boxheight` viewport fractions (`int(vp_w * boxwidth)`, `int(vp_h *
+  boxheight)`); the 8 words after font name are `size`, `horzalign`
+  (`0/1/2 = L/C/R`), `vertalign` (`0/1/2 = T/M/B`), `renderstyle`, `leading`,
+  `tracking`, `horzscroll`, `vertscroll`; followed by `u8 wordwrap`, v1008
+  `f32` pixel wrap width (`-1.0` default in v1006/1007), and optional 59-byte
+  shadow/outline block.
+- **BGF attribute hash**: `h = (h + int8(c)) * 65599` (32-bit, matched on low
+  27 bits `h & 0x07FFFFFF`), mapping `position.x/y/z`, `pivot.x/y/z`,
+  `scale.x/y/z`, `opacity`, `timeoffset`/`endtime`, `orthographic`/`fov`/
+  `clipnear`/`clipfar`, and texture/text attributes.
+
 ## Unknowns and what to do
 
 | Unknown | Interim |
 | --- | --- |
-| projection, origin and y direction (probable: centre, y up, orthographic) | as probable; confirm with the oracle frames |
-| BGF attribute hashes and property meanings | not used |
-| 96-byte geometry records and GPU data (1,613 non-quad models) | draw their bounds |
-| text box fields after alignment; the two leading floats | ignore (the floats are scaled by the renderer and are not ignorable; meaning open, see [UI_SCREENS.md](../specs/UI_SCREENS.md)) |
 | material and light bodies beyond the colour | white, opaque |
 | 525 unresolved BGF node references (149 in `036B_D_POPUP`) | skip the item |
 | 1,707 texture paths with no member | draw untextured |
+
+*(Previously open projection, BGF node/slide/attribute semantics, 96-byte
+geometry records, 52-byte texture tail, `BigPane01` crop, `SUPER_STACKER`,
+and text-box fields are now confirmed above.)*
 
 ## Tolerances
 
