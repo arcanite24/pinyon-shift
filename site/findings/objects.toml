@@ -65,8 +65,8 @@ name = """time-of-day object"""
 what = """The world's `+232` is the time-of-day object (`sub_82486CF0` returns it). Its float at `+10488` is seconds since midnight, advanced each frame by `sub_825CB718`, which also lights the scene from it. A set byte at `+10505` means a script holds the time, and the title's setters (`sub_82943D00`, `sub_8290D2A8`) then leave it alone. In free roam the clock ran at 28 game seconds per real second (a 51-minute day); the seed's daytime free roam sits around 40,000-50,000 s, and holding `+10488` at 79,200 (22:00) every frame renders free roam at night."""
 how = """`FirstTimeCareer.xml` gives time as `hr * 60 * 60`; a route scan for values in the seconds range rising steadily (five copies at 46,729 s; poking them to 79,200 turned free roam to night), then xrefs from the 86,400.0 constant at `0x8200E704` back to its users. Earlier scans for a rising day fraction or hour count found nothing."""
 confidence = """confirmed"""
-note = """The object is on the heap, so its address differs between runs."""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4; config/mod/fh1-symbols.toml time_of_day.*; src/pinyon_shift_runtime_hooks.cpp PinyonShiftHoldTimeOfDay; docs/NATIVE_PORT_BACKLOG.md NP-8.5; docs/native-renderer/FH1_RENDER_TEST_AUTOMATION.md"""
+note = """The object is on the heap, so its address differs between runs. The `28` game s/real s rate measured above is the midday (`08:30`-`16:59`) segment of `TimeOfDayA.xml`'s non-uniform `TimeSpeed` schedule; across all 24 hours a full day takes `1,827.9 s` (`30.46` real minutes; see `docs/specs/SKY_AND_TOD.md`)."""
+source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4; config/mod/fh1-symbols.toml time_of_day.*; src/pinyon_shift_runtime_hooks.cpp PinyonShiftHoldTimeOfDay; docs/NATIVE_PORT_BACKLOG.md NP-8.5; docs/native-renderer/FH1_RENDER_TEST_AUTOMATION.md; docs/specs/SKY_AND_TOD.md"""
 
 [[finding]]
 group = """Time of day"""

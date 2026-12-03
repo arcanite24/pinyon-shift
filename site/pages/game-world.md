@@ -99,6 +99,6 @@ Free-roam traffic drives on the road graph in the loose `colorado.nav`, not on t
 
 ## Time and weather
 
-The world has a full day cycle driven by one float, seconds since midnight. There is no weather: the only wet strings are tyre friction scales and the sky has one cloud set.
+The world has a full 24-hour cycle driven by one float, seconds since midnight, stepping through `TimeOfDayA.xml` / `TimeOfDayB.xml`'s non-uniform `TimeSpeed` curve for a `30.46`-minute real day (`3.0` real minutes of night, `18.2` minutes midday; see [Rendering](game-rendering.md#sky-time-of-day-and-fog) and [SKY_AND_TOD.md](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/specs/SKY_AND_TOD.md)). There is no weather: the only wet strings are tyre friction scales and the sky has one cloud set.
 
 {{findings:world/Time and weather}}

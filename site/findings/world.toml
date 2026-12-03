@@ -703,4 +703,5 @@ what = """The retail executable contains no `GodRay`, `LensFlare`, or `LensDirt`
 how = """Case-insensitive string scan of `default.base.bin` and inspection of `TrackSettings.xml` and `dynamicpost.zip`."""
 confidence = """confirmed"""
 negative = true
-source = """docs/specs/VFX_AND_PARTICLES.md"""
+note = """Screen-space sun shafts do exist under `TimeOfDay.xml` `<lightrays>` (`LightRaysColour` / `LightRaysIntensity` in `TimeOfDayA.xml`, two 8-tap radial blur passes) rather than a `GodRay` class, and bloom sums 5 mip levels (`Weight0..Weight4`); see `docs/specs/SKY_AND_TOD.md` Section 5."""
+source = """docs/specs/VFX_AND_PARTICLES.md; docs/specs/SKY_AND_TOD.md"""

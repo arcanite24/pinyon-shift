@@ -818,8 +818,11 @@ tables do not apply).
 
 - **Lamps.** Lamp parts are ordinary parts (`headlightL`, `taillightR`)
   drawn with lamp techniques; the lit state belongs to the effect. For
-  M1 draw them unlit (lamps off, as in the showroom). The lamp points
-  in the header place glows and are not needed.
+  M1 draw them unlit (lamps off, as in the showroom). The exterior
+  `.carbin` 32-byte lamp-point array, ten live lamp channels, passive vs
+  emissive cover techniques, additive glow sprites, projected road
+  headlight beams, and cockpit gauge/steering-wheel animation are
+  specified in [CAR_LAMPS.md](../specs/CAR_LAMPS.md).
 - **Glass.** Draw the transparent lists after the opaque ones, back to
   front by part. `window` is tinted and see-through; the tint is the
   effect's (probable). Glass draws take no paint and no body-atlas
@@ -846,7 +849,7 @@ tables do not apply).
 
 | What | Impact on M1 | Rule meanwhile |
 | --- | --- | --- |
-| lamp-point bytes, the kind-5 records and the node block | none | skip by the draw-list scan; keep bytes for a write |
+| the remaining kind-5 header records and the node block (the 32-byte lamp-point array at `+340` is decoded in [CAR_LAMPS.md](../specs/CAR_LAMPS.md#4-lamp-glow-sprites-carbin-lamp-points)) | none | skip by the draw-list scan; keep bytes for a write |
 | the 28-, 4-, 12-, 5-, 36- and 56-byte fields of parts and sub-sections | none known | keep as bytes |
 | `CarTrackOffsets`, `WheelNormOffsets` and `WheelExceptions` (no measured car has rows) and one rim whose header bounds are ±FLT_MAX | a few cars' wheels may sit off | the rule under [Wheels](#wheels); log the car |
 | metallic finish; the stripe blend at intermediate alpha and the stripe constant of a car without an exception | colours right, finish approximate | flat paint; stripes as under [Paint](#paint) |

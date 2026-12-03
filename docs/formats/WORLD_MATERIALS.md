@@ -1177,8 +1177,11 @@ timed out before free roam and was relaunched once.
    `Blend_C` weight on near terrain and the road weights; whether the
    sun term takes the AO factor. Testing the terrain reading against
    the reference frame's pixels would settle it.
-6. Whether `Light_Map` is night lighting (a night dump would settle
-   it; by day the terrain shaders switch it off).
+6. `Light_Map` night lighting: answered in
+   [SKY_AND_TOD.md](../specs/SKY_AND_TOD.md#6-night-world-lighting-light_map-emissive-props-and-street-light-glows)
+   (confirmed additive sRGB DXT1 night illumination scaled by
+   `max(EmissiveSwitchOnThreshold.y, c3.w)` in linear HDR before fog and
+   `sqrt` encode; zero in full daylight unless `c3.w > 0`).
 7. A HUD-free reference image.
 8. The tree billboards (answered for kind-7 tiles, see
    [Tree billboards](#tree-billboards-engine-question-q38)): where the
@@ -1186,8 +1189,13 @@ timed out before free roam and was relaunched once.
    lighting in detail, and their render state.
 9. Which `MIDDIST` level and `UberLOD` patch the game draws for a
    camera (WORLD_GEOMETRY open question 3).
-10. The sky: the draw that paints it and its parameters
-    (`realtimesky.zip`).
+10. The sky (`realtimesky.zip`): answered in
+    [SKY_AND_TOD.md](../specs/SKY_AND_TOD.md#3-procedural-real-time-sky-realtimeskyzip)
+    (6 ordered sub-passes: atmosphere gradient + elliptical sun haze +
+    `SkyDither.xds`, headerless 9,096-star `Stars.bin`, Sun/`Moon0..4.xds`
+    billboard disc, 2 scrolling far cloud layers, 2 rotating close lit
+    cloud layers, and sky horizon fog skirt; remaining runtime constants
+    tracked in `SKY_AND_TOD.md` Section 8).
 11. Which placements the game shows (event props): answered 2026-11-20
     for free roam (route lists on `.pvsz` records and switchable kind-7
     tiles; route 0 is free roam), see WORLD_GEOMETRY.md,

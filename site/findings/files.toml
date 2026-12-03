@@ -535,9 +535,9 @@ base = """shaders/track/*.fx (constant tables), RI-0.4 free-roam frame"""
 name = """Scenery lighting inputs: sun, sky and ground colours, fog; Light_Map is not a multiply"""
 what = """The track pixel shaders take sunDir, sunColor, skyColor, groundColor and ambColor; the vertex shaders FogConsts, FogColor, FogConsts2 and FogColor2. At the daytime frame's colour draws read, sunDir is (0.3848, 0.8754, 0.2926) in the game frame (z negated in the file frame), sunColor (0.9695, 0.8358, 0.584, w 20), skyColor (0.1687, 0.2229, 0.2746), groundColor (0.1788, 0.1729, 0.1024). At a world-space draw the track vertex shader's WorldMatrix and WorldInvTransMatrix are diag(1, 1, -1), so normals reach the pixel shader in the game frame (local-space models add their placement). The shaders that sample Light_Map also read EmissiveSwitchOnThreshold and TimeGain; 9,661 of 17,386 Light_Map slots name an all-zero texture and every lightmap the frame bound from its file (104) was all zero on lit surfaces; the non-zero ones decoded (8) are gamma DXT1 atlases, mostly black with bright patches such as rows of windows. So Light_Map is light added at night (lamps), not a multiply on the day lighting (probable). The terrain shaders multiply it by max(EmissiveSwitchOnThreshold.y, material c3.w), 0 by day (world-terrain-shading)."""
 how = """Constant tables of the track effects; vertex and pixel constants at the frame's colour-pass draws (world-materials.py check-dump and a constant read of single draws); decodes of non-zero Light_Map textures. 2026-11-20."""
-confidence = """probable"""
-note = """The constant values are confirmed for this frame; the Light_Map reading is probable and a night dump would settle it. How the shaders combine these inputs is not decoded."""
-source = """docs/formats/WORLD_MATERIALS.md#minimal-recipe-first-pass"""
+confidence = """confirmed"""
+note = """The constant values are confirmed for this frame; `docs/specs/SKY_AND_TOD.md` Section 6 confirms `Light_Map` is additive night lighting scaled by `max(EmissiveSwitchOnThreshold.y, c3.w)` in linear HDR before fog and `sqrt` encode, and Section 4 specifies the per-vertex `WORLD_FOG_VS` equations."""
+source = """docs/formats/WORLD_MATERIALS.md #minimal-recipe-first-pass; docs/specs/SKY_AND_TOD.md"""
 
 [[finding]]
 group = """Textures and models"""
