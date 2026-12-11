@@ -224,6 +224,41 @@ class StartupConfigTests(unittest.TestCase):
             again = subprocess.run([str(self.exe), str(path)], capture_output=True, text=True)
             self.assertEqual((again.returncode, again.stdout), (0, '1 0 0'))
 
+    def test_windows_paths_become_valid_strings(self):
+        # The settings overlay saved these Windows paths with bare
+        # backslashes, which TOML reads as escapes, so the whole file was
+        # ignored and keybinds and other settings reset every start (#1088).
+        log = r'C:\Users\player\AppData\Local\PinyonShift\source\0.9.5\.local\preview\logs\runtime.log'
+        mappings = r'\\server\share\preview\config\controller_mappings.txt'
+        for newline in ('\n', '\r\n'):
+            data = newline.join((f'pinyon_shift_config_schema = {self.schema}',
+                                 'keybind_rstick_down = "C"', f'log_file = "{log}"',
+                                 f'hid_user_mappings_file = "{mappings}"  # mappings',
+                                 "user_name = 'Neri'", '')).encode()
+            with self.assertRaises(tomllib.TOMLDecodeError):
+                tomllib.loads(data.decode())
+            path, result = self.run_gate(data)
+            self.assertEqual((result.returncode, result.stdout), (0, '1 0 1'))
+            self.assertEqual(Path(str(path) + '.windowspaths.bak').read_bytes(), data)
+            repaired = tomllib.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(repaired['log_file'], log.replace('\\', '/'))
+            self.assertEqual(repaired['hid_user_mappings_file'], mappings.replace('\\', '/'))
+            self.assertEqual(repaired['keybind_rstick_down'], 'C')
+            self.assertEqual(repaired['user_name'], 'Neri')
+            self.assertIn(b'  # mappings' + newline.encode(), path.read_bytes())
+            again = subprocess.run([str(self.exe), str(path)], capture_output=True, text=True)
+            self.assertEqual((again.returncode, again.stdout), (0, '1 0 0'))
+
+    def test_valid_paths_stay_untouched(self):
+        data = '\n'.join((f'pinyon_shift_config_schema = {self.schema}',
+                          'log_file = "C:/Users/player/logs/runtime.log"',
+                          r"hid_user_mappings_file = 'C:\Users\player\controller_mappings.txt'",
+                          '')).encode()
+        path, result = self.run_gate(data)
+        self.assertEqual((result.returncode, result.stdout), (0, '1 0 0'))
+        self.assertEqual(path.read_bytes(), data)
+        self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_empty_schema_less_config_matches_first_launch(self):
         fresh, _ = self.run_gate(None)
         path, result = self.run_gate(b'')
