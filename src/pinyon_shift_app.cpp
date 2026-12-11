@@ -173,6 +173,18 @@ std::filesystem::path LongHostPath(std::filesystem::path path) {
   return path;
 }
 
+// A path for a string setting. The SDK saves string settings into
+// pinyon_shift.toml without escaping them, and a backslash there starts a
+// TOML escape, so the next start could not read the file (#1088). Windows
+// takes '/' as a separator too.
+std::string ConfigPath(const std::filesystem::path& path) {
+  std::string text = rex::path_to_utf8(path);
+#if REX_PLATFORM_WIN32
+  std::replace(text.begin(), text.end(), '\\', '/');
+#endif
+  return text;
+}
+
 // Schema 22 added the renderer choice (fh1_renderer) and schema 23 made the
 // native renderer its default. Schema 24 retires the choice: the native
 // renderer is the only renderer, so migration drops fh1_renderer and the other
@@ -344,6 +356,38 @@ bool EnsureSupportedConfig(const std::filesystem::path& path, bool& created,
                                  backup_error);
       const std::string repaired =
           std::regex_replace(config_text, bare_frame_generation, "$1$2\"$3\"");
+      if (backup_error || !pinyon_shift::config::WriteAtomically(path, repaired)) {
+        return false;
+      }
+      config_text = repaired;
+      migrated = true;
+    }
+  }
+  // The settings overlay saved the log and controller mapping paths as
+  // `log_file = "C:\Users\..."` on Windows. In a TOML string a backslash
+  // starts an escape (`\U` wants eight hex digits), so the SDK rejected
+  // the whole file and every setting, keybinds included, reset at each
+  // start (#1088). Windows takes '/' as a separator too: use it.
+  {
+    const std::regex windows_path(
+        R"((^|\n)(\s*(?:log_file|hid_user_mappings_file)\s*=\s*")([^"\r\n]*\\[^"\r\n]*)(?="))");
+    if (std::regex_search(config_text, windows_path)) {
+      std::filesystem::path backup = path;
+      backup += ".windowspaths.bak";
+      std::error_code backup_error;
+      std::filesystem::copy_file(path, backup, std::filesystem::copy_options::overwrite_existing,
+                                 backup_error);
+      std::string repaired;
+      auto rest = config_text.cbegin();
+      for (std::sregex_iterator it(config_text.begin(), config_text.end(), windows_path), end;
+           it != end; ++it) {
+        const auto& match = *it;
+        std::string value = match[3].str();
+        std::replace(value.begin(), value.end(), '\\', '/');
+        repaired.append(rest, match[3].first).append(value);
+        rest = match[3].second;
+      }
+      repaired.append(rest, config_text.cend());
       if (backup_error || !pinyon_shift::config::WriteAtomically(path, repaired)) {
         return false;
       }
@@ -858,12 +902,12 @@ void PinyonShiftApp::OnConfigurePaths(rex::PathConfig& paths) {
   config_created_ = config_created;
   g_user_data_root = paths.user_data_root;
   if (REXCVAR_GET(log_file).empty()) {
-    REXCVAR_SET(log_file, rex::path_to_utf8(state_root / "logs" / "runtime.log"));
+    REXCVAR_SET(log_file, ConfigPath(state_root / "logs" / "runtime.log"));
   }
   // Controllers the player mapped in CONTROLS > MAP CONTROLLER (#432).
   if (REXCVAR_GET(hid_user_mappings_file).empty()) {
     REXCVAR_SET(hid_user_mappings_file,
-                rex::path_to_utf8(paths.config_path.parent_path() / "controller_mappings.txt"));
+                ConfigPath(paths.config_path.parent_path() / "controller_mappings.txt"));
   }
 
   diagnostics::RecordEvent(
