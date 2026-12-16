@@ -12,8 +12,8 @@ says how each role is enforced (RF-8, set up by RI-0.7 on 2026-11-19).
 | | Specification | Implementation |
 | --- | --- | --- |
 | Works in | `pinyon-shift` (this repository) | `shift-engine` (provisional name) |
-| May use | Ghidra and its MCP server, the generated translation under `.local/generated*`, the running recompilation, traces, frame dumps, the player's files | The specs in `docs/specs/`, the format specs in `docs/formats/`, `site/findings`, the project's own tools and documentation, oracle outputs (traces, images, numbers), public references |
-| Must not use | — | Ghidra, the MCP tools, disassembly, generated code, decompiler output |
+| May use | Ghidra / Zword and their MCP servers, the generated translation under `.local/generated*`, the running recompilation, traces, frame dumps, the player's files | The specs in `docs/specs/`, the format specs in `docs/formats/`, `site/findings`, the project's own tools and documentation, oracle outputs (traces, images, numbers), public references |
+| Must not use | — | Ghidra, Zword, the RE MCP tools, disassembly, generated code, decompiler output |
 | Writes | findings, struct layouts, specs: prose, tables, equations, diagrams | engine code and tests |
 | Must not write | code, pseudocode, disassembly, decompiler output, game data | guest addresses, generated-code names, game data |
 
@@ -35,9 +35,9 @@ laid out.
   (`sub_8xxxxxxx`), guest code addresses and generated-code idioms in
   source files.
 - **Agents get the tools of one role.** A specification session runs in
-  this repository with the Ghidra MCP server. An implementation session
+  this repository with the Ghidra and/or Zword MCP servers. An implementation session
   runs in `shift-engine`. That repository's `.claude/settings.json` denies
-  the Ghidra MCP tools and reads of `horizon1-recomp/.local/generated*`. A
+  the Ghidra/Zword MCP tools and reads of `horizon1-recomp/.local/generated*`. A
   session never changes role. Work that needs both roles is two sessions,
   joined by a spec.
 - **Provenance.** Each engine commit that implements behaviour names the

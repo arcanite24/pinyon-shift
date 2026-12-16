@@ -738,11 +738,26 @@ function(pinyon_shift_add_host_objects target_name)
         "${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/imgui"
         "${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/tomlplusplus/include"
         "${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/renderdoc"
+        "${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/vulkan-headers/include"
         "${PINYON_SHIFT_SDK_SOURCE_DIR}")
     target_link_libraries(pinyon_shift_host PRIVATE rex::runtime rex::gpu-fh1)
     target_compile_definitions(pinyon_shift_host PRIVATE
         PINYON_SHIFT_VERSION="${PINYON_SHIFT_VERSION}"
         REXGLUE_BUILD_CONFIG="$<CONFIG>")
+    if(PINYON_SHIFT_HAS_FORZATECH_RENDER)
+        target_include_directories(pinyon_shift_host PRIVATE
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_render/include")
+        target_compile_definitions(pinyon_shift_host PRIVATE
+            PINYON_SHIFT_HAS_FORZATECH_RENDER=1
+            PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL="${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}")
+    endif()
+    if(PINYON_SHIFT_HAS_FORZATECH_AUDIO)
+        target_include_directories(pinyon_shift_host PRIVATE
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_audio/include")
+        target_compile_definitions(pinyon_shift_host PRIVATE
+            PINYON_SHIFT_HAS_FORZATECH_AUDIO=1
+            PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL="${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}")
+    endif()
     rexglue_apply_target_settings(pinyon_shift_host)
     if(target_name)
         target_link_libraries(${target_name} PRIVATE pinyon_shift_host)

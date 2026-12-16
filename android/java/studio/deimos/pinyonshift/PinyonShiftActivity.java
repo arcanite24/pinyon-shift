@@ -274,8 +274,12 @@ public class PinyonShiftActivity extends SDLActivity {
 
     // Adreno 7xx and 8xx: Mesa Turnip Gen8 V37 (measured on the Adreno 740
     // and 830 against the system driver, and on the 740 against newer Turnip
-    // builds). Others keep the system's.
+    // builds). On AYN Thor (Qualcomm 0676.53 firmware), bundled Turnip can
+    // wedge the GPU until reboot, so keep the system Vulkan driver there.
     private static String recommendedDriver(String adreno) {
+        if (Build.MODEL != null && Build.MODEL.toLowerCase(Locale.ROOT).contains("thor")) {
+            return null;
+        }
         return adreno.startsWith("7") || adreno.startsWith("8") ? "turnip-gen8-v37" : null;
     }
 

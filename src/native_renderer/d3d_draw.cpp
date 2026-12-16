@@ -10,6 +10,7 @@
 #include "native_renderer/d3d_draw.h"
 
 #include "native_renderer/d3d_census.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 
 #include <atomic>
 #include <cstdint>
@@ -511,6 +512,10 @@ using d3d_draw_impl::t_pending;
 // entry 1. True: the DL-2.1 slice replaced the call, which returns at once.
 bool PinyonShiftD3dCensusDraw1(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4,
                                PPCRegister& r5, PPCRegister& r6, uint64_t& lr) {
+  if (pinyon_shift::native_renderer::forzatech_bridge::ShouldSkipDirect3dDraw(
+          r3.u32, d3d_draw_impl::Memory()->virtual_membase())) {
+    return true;
+  }
   pinyon_shift::native_renderer::D3dCensusDrawEntry(1, r1.u32, r3.u32, uint32_t(lr));
   const uint32_t slice = rex::system::d3d_draw::GetSliceMode();
   return slice && d3d_draw_impl::SliceCall(1, slice, r3.u32, r4.u32, r5.u32, 0, r6.u32);
@@ -522,6 +527,10 @@ bool PinyonShiftD3dCensusDraw1(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4
 // returns at once.
 bool PinyonShiftD3dCensusDraw0(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4,
                                PPCRegister& r5, PPCRegister& r6, PPCRegister& r7, uint64_t& lr) {
+  if (pinyon_shift::native_renderer::forzatech_bridge::ShouldSkipDirect3dDraw(
+          r3.u32, d3d_draw_impl::Memory()->virtual_membase())) {
+    return true;
+  }
   pinyon_shift::native_renderer::D3dCensusDrawEntry(0, r1.u32, r3.u32, uint32_t(lr));
   if (const uint32_t slice = rex::system::d3d_draw::GetSliceMode()) {
     d3d_draw_impl::t_pending.active = false;

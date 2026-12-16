@@ -64,6 +64,16 @@ Ghidra rejects a project path with an element that starts with a dot, so on Wind
 claude mcp add ghidra -s local -- python tools/re/ghidra-mcp.py
 ```
 
+### Zword workspace and MCP
+
+[Zword](https://github.com/sai2fast/zword) is available alongside Ghidra as a second local decompiler and MCP server for comparison. Because Zword's PowerPC loader reads ELF rather than Xbox 360 PE (`0x01F2`) or XEX directly, `tools/re/zword-workspace.py` wraps the unpacked PE (`base.bin` or TU4 `default.bin`) in a 64-bit big-endian PowerPC ELF (`EM_PPC64`, ELFv2) carrying the same ShiftGlue function starts, `kb.py symbols` names and `classes.json` vtables, and imports it into a private store under `%USERPROFILE%\PinyonZword\fh1` (an owner-private directory outside `AppData`, matching Zword's Windows ACL check). Like Ghidra's stock PowerPC language, Zword decodes standard PowerPC64 and VMX (AltiVec) but not Xbox 360 VMX128 extensions, marking unrecognized vector instructions as `partial`.
+
+```sh
+python -I tools/re/zword-workspace.py
+python -I tools/re/zword-workspace.py --tu4
+claude mcp add zword -s local -- python tools/re/zword-mcp.py
+```
+
 ### Who issues a draw
 
 The guest stack can't name callers: the generated code keeps saved registers and the return address in host locals, so the return-address slots of guest frames are never written. Two methods work instead.

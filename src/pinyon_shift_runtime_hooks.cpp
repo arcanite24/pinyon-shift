@@ -63,6 +63,7 @@
 #include "dev_options.h"
 #include "dlc_token_unlocks.h"
 #include "hud_toggle.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "dlc_treasure_map.h"
 #include "ui/music.h"
 #include "dlc/rally_progress.h"
@@ -906,8 +907,9 @@ void PinyonShiftCompleteOpeningMovie(PPCRegister& r3, PPCRegister& r30,
   // Only boot splash intros are skipped. Completing every XMedia stream also
   // ended the title's PressStart.wmv loop, leaving zeroed (green) or stale
   // (noisy) video planes behind the Press Start and single-player menus.
-  const bool skip = OpeningMovieSkipRequested() &&
-                    g_opening_movie_is_splash.load(std::memory_order_acquire);
+  const bool skip = (OpeningMovieSkipRequested() &&
+                     g_opening_movie_is_splash.load(std::memory_order_acquire)) ||
+                    pinyon_shift::native_renderer::forzatech_bridge::ConsumeNativeFmvFinished();
   if (skip) {
     // This is the XMedia facade's normal end-of-stream result. Returning it
     // through the title's own wrapper runs the ordinary movie-finished event
@@ -966,6 +968,8 @@ void PinyonShiftObserveGuestFileOpen(std::string_view guest_path) {
   }
   const bool splash = path.find("splash_intros") != std::string::npos;
   g_opening_movie_is_splash.store(splash, std::memory_order_release);
+  pinyon_shift::native_renderer::forzatech_bridge::ObserveMovieOpened(
+      path, OpeningMovieSkipRequested() && splash);
   pinyon_shift::fh1_render_test::ObserveMovieOpened(path);
   if (OpeningMovieSkipRequested()) {
     pinyon_shift::diagnostics::RecordEvent(
@@ -4155,6 +4159,10 @@ void PinyonShiftTraceUiPauseOwnerInit(PPCRegister& r1, PPCRegister& r3,
 // Action 17 uses an existing stock dispatch path during this probe.
 void PinyonShiftUiCompanionPauseModel(PPCContext& context, uint8_t* base,
                                      PPCRegister& r3) {
+  if (PinyonShiftGuestRangeReadable(r3.u32, 420) &&
+      LoadGuestU32(r3.u32) == kPauseMenuVtable) {
+    pinyon_shift::native_renderer::forzatech_bridge::SetPauseMenuOpen(true);
+  }
   if (UiExperimentModeValue() != UiExperimentMode::kSceneCompanions ||
       !pinyon_shift::fh1_render_test::Enabled() ||
       pinyon_shift::platform::EnvironmentVariable(
@@ -4337,6 +4345,7 @@ static void TraceUiCompanionPauseLifetime(std::string_view phase, uint32_t owner
 }
 
 void PinyonShiftUiCompanionPauseDestroy(PPCRegister& r3) {
+  pinyon_shift::native_renderer::forzatech_bridge::SetPauseMenuOpen(false);
   if (UiExperimentModeValue() == UiExperimentMode::kSceneCompanions &&
       pinyon_shift::fh1_render_test::Enabled() && g_ui_companion_owner == r3.u32) {
     const auto status = g_ui_companion_api.SceneClosing(g_ui_companion_scene);
@@ -8322,6 +8331,7 @@ static void UpdateMapView() {
   const bool game_recent = game != 0 && frame - game <= 2;
   const bool map_recent = map != 0 && frame - map <= 3;
   const bool game_gone = game == 0 || frame - game > 30;
+  pinyon_shift::native_renderer::forzatech_bridge::SetMapViewActive(map_recent && !game_recent);
   // The map's view keeps running in free roam once opened, so only the
   // gameplay view decides; the map just makes the switch immediate.
   const bool now_narrow = narrow ? !game_recent
@@ -8330,6 +8340,7 @@ static void UpdateMapView() {
   narrow = now_narrow;
   g_narrow_view.store(narrow, std::memory_order_relaxed);
   g_narrow_view_for_feedback.store(narrow, std::memory_order_relaxed);
+  pinyon_shift::native_renderer::forzatech_bridge::SetNarrowView(narrow);
   const bool open = narrow;
   std::function<void(bool)> callback;
   {
@@ -8344,8 +8355,13 @@ void PinyonShiftSetMapViewCallback(std::function<void(bool open)> callback) {
   g_map_view_callback = std::move(callback);
 }
 
+bool PinyonShiftIsNarrowView() {
+  return g_narrow_view.load(std::memory_order_relaxed);
+}
+
 void PinyonShiftSetViewportAspectScale(float scale) {
   g_viewport_aspect_scale.store(scale, std::memory_order_relaxed);
+  pinyon_shift::native_renderer::forzatech_bridge::SetViewportAspectScale(scale);
 }
 
 void PinyonShiftCameraFieldOfView(PPCRegister& f1) {

@@ -53,4 +53,24 @@ void ShowFatalError(std::string_view title, std::string_view text);
 // window's native handle), when the platform reports one.
 std::optional<uint32_t> DisplayRefreshRate(void* native_window);
 
+// Applies process-level OS scheduler and allocator tuning:
+// - Windows: disables Windows 11 EcoQoS (when `disable_eco_qos` is true) and
+//   requests 1 ms multimedia timer granularity.
+// - Android: tunes Scudo decay (`mallopt(M_DECAY_TIME, 1)`) and initializes
+//   dynamic ADPF (`APerformanceHintManager`) when running on API 31+.
+void ApplyProcessPerformancePolicy(bool disable_eco_qos);
+
+// Releases idle allocator pages on Android (`M_PURGE_ALL`) at scene/load
+// boundaries; no-op on other platforms.
+void PurgeHostAllocator();
+
+// On Android API 31+, reports actual frame work duration (excluding swapchain
+// acquire/present waits) to ADPF; no-op elsewhere.
+void ReportAndroidFrameWorkDurationNs(int64_t work_duration_ns, int64_t target_duration_ns);
+
+// On Android 8-core SoCs, pins latency-critical threads to big+prime cores
+// (CPU 3..7, nice -4) and background streaming workers to CPU 0..6 (nice +4,
+// keeping prime CPU 7 clear); no-op elsewhere.
+void ApplyAndroidThreadQoS(bool latency_critical);
+
 }  // namespace pinyon_shift::platform

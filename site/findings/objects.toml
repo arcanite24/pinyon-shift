@@ -692,14 +692,53 @@ source = """docs/specs/CAR_PHYSICS.md"""
 
 [[finding]]
 group = """Car dynamics"""
-base = """sub_825A1CB0"""
-v4 = """open"""
+base = """sub_825A1CB0, 0x832E6A18, sub_8257BF98, sub_825A37E0, 0x832FEE6C"""
+v4 = """sub_82618C10, 0x833D4628, sub_825F1EC8, sub_8261AD28, 0x833ED9FC"""
 name = """RacingLine3DRibbonRenderer"""
-what = """`CRaceLineRenderer` supporting Off (`0`), Braking Only (`1`), and Full (`2`): queries spline window target speed (`sub_82475810`) and colors the 3D ribbon over `+/- 5.0 m/s` around `v_target` (Green RGB `44,147,44` -> Yellow `192,164,52` -> Red `192,39,52`), hiding `dv > 0` segments via alpha attenuation in Braking Only."""
-how = """Binary trace, `.rdata` xref (`0x820220A8..C0`), and generated code reading of `sub_825A1CB0`."""
+what = """`CRaceLineRenderer` singleton at `[0x832E6A18]` (v4 `[0x833D4628]`, vtable `0x82021FE0` / v4 `0x820295F0`) supporting Off (`0`), Braking Only (`1`), and Full (`2`) at `+52` (`+56` enabled/override, also gated by `CRacingLineEnable` component index at `0x832FEE6C` / v4 `0x833ED9FC`). Queries spline window target speed (`sub_82475810`) and populates an `80`-byte `SRaceLineNode` vector at `+36..+40` (world pos `+0`, tangent `+16`, lateral half-width vector `+32`, surface normal `+48`, packed 32-bit braking-heat color `+64`: Green RGB `44,147,44` -> Yellow `192,164,52` -> Red `192,39,52`), hiding `dv > 0` segments via alpha attenuation in Braking Only."""
+how = """Binary trace, `.rdata` xref (`0x820220A8..C0`), and generated code reading of `sub_825A1CB0` / v4 `sub_82618C10`, `sub_8257BF98` / v4 `sub_825F1EC8`, and `sub_825A37E0` / v4 `sub_8261AD28`."""
 confidence = """confirmed"""
-note = """Exact ribbon lateral half-width in meters and draw-distance node-window bounds are probable."""
-source = """docs/specs/CAR_PHYSICS.md"""
+source = """docs/specs/CAR_PHYSICS.md; src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
+
+[[finding]]
+group = """Vehicles, camera and crowd"""
+base = """sub_824E2180, sub_824CB808, sub_824A3558, sub_82DBF908, sub_82DD7678"""
+v4 = """sub_82550920, sub_82539928, sub_825100C8, sub_82E817D8, sub_82E99BB8"""
+name = """CarModelIdentityAndPresentation"""
+what = """On every `CCar*` in `world+128..132` (player, festival AI, and traffic alike), the embedded `1,316`-byte spawn/setup block starts at `car + 11856` (`+0x2E50`): `u32 Data_Car.Id` is at `car + 11856` (original ID backed up at `car + 12568` on placeholder fallback), and the car's `.carbin` stem `MediaName` is an MSVC `std::string` (`28` B: inline `char[16]` when `capacity < 16` else `char*` at `+0`, `u32 len` at `+16`, `u32 cap` at `+20`) at `car + 12388` (`+0x3064`, copied at `+12416`), all unchanged in v4. `car + 11668` (`+0x2D94`) holds `ICarPresentation*`; when its vtable is `CCarPresentationDeferred` (`0x82241404`, v4 `0x8225461C`), `[iface + 4]` is the real `CCarPresentation*` (`0x822429C4`, v4 `0x82255C04`), which holds `CCarModel*` at `+5648` in base and `+5676` (`+28` B shift) in v4."""
+how = """Generated code reading of `sub_824E2180` -> `sub_82550920`, `sub_824A3558` -> `sub_825100C8`, `sub_82DBF908` -> `sub_82E817D8`, and `sub_82DD7678` -> `sub_82E99BB8` across base and v4."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
+
+[[finding]]
+group = """Vehicles, camera and crowd"""
+base = """sub_82BDF380, sub_824D6D88, sub_824D11B0, sub_82540A80, sub_82548E78, sub_82C9A280, sub_82C8A800, sub_82C855C8, sub_82C0F3B8"""
+v4 = """sub_82C9E6D8, sub_825453F8, sub_8253F6D0, sub_825B08F8, sub_825B9190, sub_82D5B378, sub_82D4B538, sub_82D46310, sub_82994BB8"""
+name = """CarUpgradesAndPaintRegions"""
+what = """Inside `CCar` (unchanged in v4): `car + 11864..12043` holds `45` big-endian `s32` upgrade IDs (`-1` stock): `WheelStyle` (`+11868`), `CarBody` (`+11880`), `RearWing` (`+11908`), `RimSizeFront/Rear` (`+11912/+11916`), `FrontBumper` (`+12008`), `RearBumper` (`+12012`), `Hood` (`+12016`), `SideSkirts` (`+12020`), and `TireWidthFront/Rear` (`+12024/+12028`); tuning ride height floats sit at `car + 12116` (front) and `car + 12160` (rear). Live paint per region (`0` body, `1` hood, `2` wing, `3` mirrors, `4` rims, `5` calipers, `6` tint) follows `livery_res = [car + 12292]` (also `[pres + 2800]`) -> `livery_data = [livery_res + 148]` -> `region_ptr = [livery_data + 56 + 4*region]`, holding `u8 has_primary` (`+8`), `u8 has_secondary` (`+9`), packed ARGB primary (`+12`) and secondary (`+16`), shader params (`+24..+35`), and `u32 finish` (`+36`: `0` Normal, `1` Metallic, `2` Carbon/Normal, `3` Matte)."""
+how = """Generated code reading of upgrade, tuning, and livery region accessors across base and v4."""
+confidence = """confirmed"""
+source = """docs/specs/AUTOSHOW_PAINT.md; docs/specs/GARAGE_UPGRADES.md; src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
+
+[[finding]]
+group = """Vehicles, camera and crowd"""
+base = """sub_82DD8898, sub_82D9DBF0, sub_82D99460, sub_82D6ADD0, sub_82DD7350, sub_82D933C8, sub_82DAB540, sub_824386A0"""
+v4 = """sub_82E9AE98, sub_82E5FDF8, sub_82E5B810, sub_82F12410, sub_82E99890, sub_82E55678, sub_82E6D288, sub_82468648"""
+name = """CarBakedLiveryAndDamageBuffers"""
+what = """Baked custom vinyl liveries live in a `52`-byte `SBakedLiveryTextures` block at `car_model + 928` (and `livery_res + 316`): `+0..+3` valid flags and `+4/+8/+12/+16` `CTextureResource*` for pristine LOD1-5, pristine LOD0, damage LOD1-5, and damage LOD0 (`livery_res + 1432` `u8 needs_rebake`, `pres + 5107` `u8 pending_apply`, `car_model + 985` `u8 baked_active`). Each `CTextureResource*` resolves via `[tex_res + 168]` (`CTexture*`) -> `[ctex + 4]` (`D3DBaseTexture*`) -> `+28` (`u32[6] GPUTEXTURE_FETCH_CONSTANT`). The `32,000`-byte `10x10x10` `float[1000][8]` damage voxel buffer is directly addressed by `[pres + 5228]` (AABB `car_model + 32672 / 32688`, dirty flag `pres + 5248`), while `glassdamageAmount[40]` and part detachment are built from the `8`-byte entry vector `car_model + 32844..32848` (`[entry+0]` `part_state*`: `+30` `u8 detached`, `+256` `f32 part_dmg`, `+260` `s32 glassdamageAmountIndex`)."""
+how = """Generated code reading of livery bind, damage voxel update, and shader constant upload routines across base and v4."""
+confidence = """confirmed"""
+source = """docs/specs/VEHICLE_DAMAGE.md; src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
+
+[[finding]]
+group = """Vehicles, camera and crowd"""
+base = """sub_825F4370, sub_824D4BA0, sub_824AF898, sub_824939E8, sub_829A57C0, sub_829A5DD8, sub_829A6020"""
+v4 = """sub_826985E8, sub_825432C0, sub_8251CAC0, sub_824C3A78, sub_82A59DD8, sub_82A5A3F0, sub_82A5A638"""
+name = """RaceCheckpointsAndSmashablePool"""
+what = """Active race gates live on `tracker = [car + 11744]` (`CCheckpointTracker*`, unchanged in v4): `+20..+24` is an `SCheckpoint` vector (`stride 96`: `+0` center, `+16` left post, `+32` right post, `+48` indicator, `+64` indicator B, `+80` progress fraction) and `+36` is `s32 next_gate_index`. World smashables live on `coll_mgr = [[0x832FE790] + 72]` (v4 `[[0x833ECF6C] + 72]`, `CWorldCollObjMan*`): `[coll_mgr + 49320]` is a `u16*` placement map (`0xFFFF` intact static scenery, `0..383` active dynamic slot), `coll_mgr + 49184` is the `384`-bit (`u32[12]`) occupied-slot bitmask, and `coll_mgr + 32 + 128*slot` holds the `384`-slot `CWorldCollObj` pool."""
+how = """Generated code reading of `CCheckpointTracker` and `CWorldCollObjMan` builders and queries across base and v4."""
+confidence = """confirmed"""
+source = """site/findings/world.toml; src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
 
 [[finding]]
 group = """Car dynamics"""

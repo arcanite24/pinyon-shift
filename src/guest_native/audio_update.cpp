@@ -42,7 +42,7 @@
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
 
-REXCVAR_DEFINE_UINT32(pinyon_shift_audio_update_interval, 2, "Pinyon Shift",
+REXCVAR_DEFINE_UINT32(pinyon_shift_audio_update_interval, 4, "Pinyon Shift",
                       "Run the game's per-frame audio updates (car audio models, the audio "
                       "engine update and two others) on up to one frame in N, carrying the "
                       "skipped frames' time, and only as far as they stay at 30 Hz or more "
@@ -150,8 +150,14 @@ bool Gate(PPCContext& ctx, uint8_t* base) {
     const float dt = LoadF32(base, ctx.r4.u32 + 4);
     if (dt > 0.0f && dt < 1.0f) state.frame_time = dt;
   }
-  const uint32_t interval = Interval();
-  const bool on = interval > 1 && (REXCVAR_GET(pinyon_shift_audio_update_mask) >> kIndex) & 1;
+  const bool native_audio = IsNativeAudioEngineActive();
+  // While shift_forzatech_audio.dll owns driving playback, throttle all 4
+  // CAudioThread updates (including car_models, which hosts the pose hook)
+  // to 1-in-32 (~4.5 Hz at 144 fps) so guest CAudioThread idles near ~0% CPU
+  // while pose observers and event listeners stay live.
+  const uint32_t interval = native_audio ? 32u : Interval();
+  const bool on =
+      interval > 1 && (native_audio || ((REXCVAR_GET(pinyon_shift_audio_update_mask) >> kIndex) & 1));
   if (!on && state.carrying == 0) return false;
   Entry* e = Find(kIndex, object, on);
   if (e == nullptr) return false;
