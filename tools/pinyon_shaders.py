@@ -77,7 +77,14 @@ def build_key(build: Path) -> str:
 
 def stored(cache: Path) -> list[Path]:
     folder = cache / "shaders" / "shareable"
-    return sorted(folder.glob("*.vk.xpso")) if folder.is_dir() else []
+    xpso = sorted(folder.glob("*.vk.xpso")) if folder.is_dir() else []
+    if xpso:
+        return xpso
+    aot_file = folder / AOT_FILE
+    shader_root = cache / "shaders"
+    if aot_file.is_file() and shader_root.is_dir():
+        return sorted(shader_root.glob("*.vkpipelinecache.*.bin"))
+    return []
 
 
 @contextlib.contextmanager
@@ -109,14 +116,28 @@ def route_completed(state: Path) -> bool:
     return completions == 1
 
 
-def keep_storage(route_state: Path, state: Path) -> int:
+def precompile_completed(state: Path) -> dict | None:
+    found = None
+    for log in (state / "logs").glob("*.jsonl"):
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                entry = json.loads(line)
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(entry, dict) and entry.get("event") == "fh1.aot_precompile.complete":
+                found = entry
+    return found
+
+
+def keep_storage(route_state: Path, state: Path, replace_driver_cache: bool = False) -> int:
     copied = 0
     for relative, patterns in STORAGE:
         source, destination = route_state / relative, state / relative
+        replace = replace_driver_cache and relative == "cache/shaders"
         for pattern in patterns:
             for file in sorted(source.glob(pattern)) if source.is_dir() else []:
                 target = destination / file.name
-                if not file.is_file() or target.exists():
+                if not file.is_file() or (not replace and target.exists()):
                     continue
                 destination.mkdir(parents=True, exist_ok=True)
                 temporary = target.with_name(f"{target.name}.{uuid.uuid4().hex}.tmp")
@@ -162,17 +183,19 @@ def prepare_aot(state: Path, game: Path, build: Path, as_json: bool) -> str:
     return f"{result['pipelines']} pipelines from {result['shaders']} shaders"
 
 
-def prepare(state: Path, game: Path, build: Path, as_json: bool) -> dict:
+def prepare(state: Path, game: Path, build: Path, as_json: bool,
+            legacy_route: bool = False) -> dict:
     """Returns {"shaders": "ready" | "prepared" | "skipped", "message", "aot"}."""
     common.require_game_closed("preparing graphics")
     with preparation_lock(state / "cache"):
         pipelines = prepare_aot(state, game, build, as_json)
-    result = prepare_route(state, game, build, as_json)
+    result = prepare_route(state, game, build, as_json, legacy_route=legacy_route)
     result["aot"] = pipelines
     return result
 
 
-def prepare_route(state: Path, game: Path, build: Path, as_json: bool) -> dict:
+def prepare_route(state: Path, game: Path, build: Path, as_json: bool,
+                  legacy_route: bool = False) -> dict:
     cache = state / "cache"
     skipped = cache / SKIPPED
     key = build_key(build)
@@ -198,9 +221,9 @@ def prepare_route(state: Path, game: Path, build: Path, as_json: bool) -> dict:
         update = state / "title-update-v4"
         if update.is_dir():
             shutil.copytree(update, route_state / "title-update-v4")
-        # The route's start builds the ahead-of-time pipelines too, so the
-        # driver keeps them and the player's first start finds them compiled.
+        # The ahead-of-time pipeline list built from this disc and DLC.
         pipelines = cache / "shaders" / "shareable" / AOT_FILE
+        use_aot_precompile = (not legacy_route) and pipelines.is_file()
         if pipelines.is_file():
             (route_state / "cache" / "shaders" / "shareable").mkdir(parents=True)
             shutil.copyfile(pipelines, route_state / "cache" / "shaders" / "shareable" / AOT_FILE)
@@ -211,22 +234,45 @@ def prepare_route(state: Path, game: Path, build: Path, as_json: bool) -> dict:
             event(100, message, as_json)
             return {"shaders": "skipped", "message": message}
 
-        event(0, "Preparing Vulkan shaders: playing the opening once, hidden. This takes a few "
-                 "minutes, once.", as_json)
-        command = [common.python_executable(), str(common.ROOT / "tools" / "pinyon.py"), "launch",
-                   "--state-root", str(route_state), "--game-root", str(game),
-                   "--build-directory", str(build), "--render-test-script", str(ROUTE),
-                   "--render-test-output", str(work / "output"), "--include-opening-movies",
-                   "--hidden", "--timeout", str(ROUTE_TIMEOUT), "--json"]
+        if use_aot_precompile:
+            event(0, "Preparing Vulkan shaders: compiling ahead-of-time pipelines into the "
+                     "driver cache.", as_json)
+            command = [common.python_executable(), str(common.ROOT / "tools" / "pinyon.py"),
+                       "launch", "--state-root", str(route_state), "--game-root", str(game),
+                       "--build-directory", str(build), "--skip-shader-preparation",
+                       "--hidden", "--timeout", str(ROUTE_TIMEOUT), "--json", "--",
+                       "--pinyon_shift_precompile_aot_shaders=true"]
+        else:
+            event(0, "Preparing Vulkan shaders: playing the opening once, hidden. This takes a few "
+                     "minutes, once.", as_json)
+            command = [common.python_executable(), str(common.ROOT / "tools" / "pinyon.py"),
+                       "launch", "--state-root", str(route_state), "--game-root", str(game),
+                       "--build-directory", str(build), "--render-test-script", str(ROUTE),
+                       "--render-test-output", str(work / "output"), "--include-opening-movies",
+                       "--hidden", "--timeout", str(ROUTE_TIMEOUT), "--json"]
         try:
             completed = subprocess.run(command, capture_output=True, text=True, errors="replace")
         except OSError as error:
-            return skip(f"the preparation route did not start ({error}).")
+            return skip(f"shader preparation did not start ({error}).")
         lines = [line for line in completed.stdout.splitlines() if line.startswith("{")]
         try:
             result = json.loads(lines[-1]).get("result") if lines else None
         except ValueError:
             result = None
+        if use_aot_precompile:
+            done = precompile_completed(route_state)
+            if result != "normal-exit" or not done:
+                return skip(f"ahead-of-time precompilation did not complete (result {result}).")
+            copied = keep_storage(route_state, state, replace_driver_cache=True)
+            if not stored(cache):
+                return skip("ahead-of-time precompilation wrote no Vulkan driver pipeline cache.")
+            shutil.rmtree(work, ignore_errors=True)
+            message = (f"Vulkan shaders are prepared ahead-of-time ({done.get('pipelines', 0)} "
+                       f"pipelines in {done.get('elapsed_ms', 0)} ms, {copied} cache files kept).")
+            event(100, message, as_json)
+            return {"shaders": "prepared", "message": message, "copied": copied,
+                    "mode": "aot-precompile", "pipelines": done.get("pipelines", 0),
+                    "elapsed_ms": done.get("elapsed_ms", 0)}
         if result != "normal-exit" or not route_completed(route_state):
             return skip(f"the preparation route did not complete (result {result}).")
         copied = keep_storage(route_state, state)
@@ -247,7 +293,7 @@ def run(args: argparse.Namespace) -> dict:
         pipelines = prepare_aot(state, game, build, args.json)
         event(100, f"Ahead-of-time Vulkan pipelines: {pipelines}.", args.json)
         return {"aot": pipelines}
-    return prepare(state, game, build, args.json)
+    return prepare(state, game, build, args.json, legacy_route=args.legacy_route)
 
 
 def add_parser(commands) -> None:
@@ -258,6 +304,8 @@ def add_parser(commands) -> None:
     parser.add_argument("--build-directory", type=Path)
     parser.add_argument("--pipelines-only", action="store_true",
                         help="only write the ahead-of-time pipeline list")
+    parser.add_argument("--legacy-route", action="store_true",
+                        help="run the legacy hidden opening route instead of pure-AOT precompile")
     parser.add_argument("--json", action="store_true")
 
 

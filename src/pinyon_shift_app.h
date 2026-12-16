@@ -3,6 +3,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include <rex/kernel/xam/ui_provider.h>
 #include <rex/rex_app.h>
@@ -132,4 +133,6 @@ class PinyonShiftApp final : public rex::ReXApp {
   std::string enabled_mods_;
   // The settings file the in-game settings screen edits.
   std::unique_ptr<pinyon_shift::config::HostConfig> host_config_;
+  // Worker awaiting Vulkan AOT pipeline precompilation before exiting.
+  std::thread aot_precompile_thread_;
 };

@@ -51,7 +51,8 @@ One FMA3 run hitched (p99 42 ms) and is left out of its row. The last row is wha
 
 ## First visits and hitches
 
-Shader preparation covers a short route, so a new area or event can still
+Shader preparation precompiles the ahead-of-time pipeline catalog directly into
+`VkPipelineCache`, though an uncatalogued area or event can still
 request pipelines it has never reached. The desktop renderer requests a
 frame's new pipelines in parallel and waits at submission replay. A warm
 route and a first visit must be measured separately; a recurring night-race

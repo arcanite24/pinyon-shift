@@ -118,6 +118,10 @@ REXCVAR_DEFINE_BOOL(pinyon_shift_hor_plus, false, "Display",
                     "Ultrawide: widen the horizontal field of view to the window's aspect "
                     "(Hor+), shown stretched from the 16:9 image; the HUD stretches with it")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_precompile_aot_shaders, false, "Pinyon Shift",
+                    "Compile <title>.fbo.aot.xpso ahead-of-time into the Vulkan driver "
+                    "pipeline cache and exit cleanly without booting the game")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pinyon_shift_windows_hdr, false, "Display",
                     "Windows: turn HDR on for the game's display while the game runs, and "
                     "back off when it closes (a display already in HDR is left on)")
@@ -756,15 +760,18 @@ void PinyonShiftApp::OnConfigurePaths(rex::PathConfig& paths) {
   host_config_ = std::make_unique<pinyon_shift::config::HostConfig>(paths.config_path);
   // A restore the player scheduled in the settings screen, before the title
   // can open the files.
-  pinyon_shift::SaveBackups::ApplyPendingRestore(paths.user_data_root,
-                                                 state_root / "backups" / "saves");
+  const bool aot_precompile_only = REXCVAR_GET(pinyon_shift_precompile_aot_shaders);
+  if (!aot_precompile_only) {
+    pinyon_shift::SaveBackups::ApplyPendingRestore(paths.user_data_root,
+                                                   state_root / "backups" / "saves");
+  }
   // Save sync, also before the title reads its saves and the runtime its
   // achievement unlocks: a save another device continued from this one's
   // is put in place, and every device's unlocks are merged. It works on the
   // player's own save (<state>/user), never a modded profile. The settings
   // file is loaded only after this, so its values are read here when the
   // command line did not set them.
-  {
+  if (!aot_precompile_only) {
     const auto setting = [&](const char* name, std::string value) {
       if (rex::cvar::GetFlagSource(name) == rex::cvar::Source::kDefault) {
         if (auto text = pinyon_shift::config::ReadFile(paths.config_path)) {
@@ -794,7 +801,7 @@ void PinyonShiftApp::OnConfigurePaths(rex::PathConfig& paths) {
       sync_startup_ = save_sync_->Startup();
     }
   }
-  if (REXCVAR_GET(pinyon_shift_repair_car_cards)) {
+  if (!aot_precompile_only && REXCVAR_GET(pinyon_shift_repair_car_cards)) {
     const size_t repaired = pinyon_shift::save::QuarantineStripedCarCards(
         paths.user_data_root, state_root / "backups" / "car-cards");
     if (repaired) {
@@ -997,6 +1004,11 @@ void PinyonShiftApp::OnPreSetup(rex::RuntimeConfig& config) {
     rex::cvar::SetFlagByName("gpu_backend", "vulkan");
     pinyon_shift::diagnostics::RecordEvent("config.gpu_backend_defaulted",
                                            {{"from", "any"}, {"to", "vulkan"}});
+  }
+  if (REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) {
+    rex::cvar::SetFlagByName("vulkan_aot_pipelines", "true");
+    rex::cvar::SetFlagByName("vulkan_aot_prewarm_threads", "-1");
+    rex::cvar::SetFlagByName("store_shaders", "true");
   }
 #if defined(_WIN32)
   // D11-2.1: a PC whose GPU has no Vulkan 1.3 driver but does have Direct3D
@@ -1630,7 +1642,7 @@ void PinyonShiftApp::OnPostSetup() {
       runtime() ? runtime()->graphics_system() : nullptr);
   pinyon_shift::native_renderer::InstallShaderCapture(
       runtime() ? runtime()->graphics_system() : nullptr);
-  {
+  if (!REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) {
     pinyon_shift::native_renderer::forzatech_bridge::MountConfig ft_mount;
     ft_mount.game_root = game_data_root();
     const auto& state_root = pinyon_shift::diagnostics::StateRoot();
@@ -1956,6 +1968,30 @@ void PinyonShiftApp::OnPostLaunchModule(rex::system::XThread* thread) {
   rex::cs_scheduler::Actor scheduled(rex::cs_scheduler::kMain);
   const std::string thread_id = thread ? std::to_string(thread->thread_id()) : "none";
   pinyon_shift::diagnostics::RecordEvent("guest.thread.prepared", {{"thread_id", thread_id}});
+  if (REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) {
+    auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
+    aot_precompile_thread_ = std::thread([this, graphics] {
+      const auto started = std::chrono::steady_clock::now();
+      const uint64_t pipelines = graphics ? graphics->WaitForShaderStoragePrewarm() : 0;
+      const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now() - started)
+                                  .count();
+      REXLOG_INFO("AOT shader precompilation finished: {} pipelines in {} ms", pipelines,
+                  elapsed_ms);
+      pinyon_shift::diagnostics::RecordEvent(
+          "fh1.aot_precompile.complete",
+          {{"pipelines", std::to_string(pipelines)}, {"elapsed_ms", std::to_string(elapsed_ms)}});
+      app_context().CallInUIThreadDeferred([this] {
+        if (window()) {
+          if (OnWindowCloseRequested()) window()->RequestClose();
+        } else {
+          OnWindowCloseRequested();
+          app_context().QuitFromUIThread();
+        }
+      });
+    });
+    return;
+  }
   pinyon_shift::native_renderer::ApplySceneSize();
   pinyon_shift::fh1_render_test::Start(
       runtime() ? runtime()->graphics_system() : nullptr, &app_context(),
@@ -1963,6 +1999,7 @@ void PinyonShiftApp::OnPostLaunchModule(rex::system::XThread* thread) {
 }
 
 bool PinyonShiftApp::ShouldStartModuleThread() {
+  if (REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) return false;
 #if !defined(__ANDROID__)
   if (REXCVAR_GET(fh1_frame_inspector_replay)) return false;
 #endif
@@ -2025,6 +2062,9 @@ void PinyonShiftApp::PostToast(std::string heading, std::string title, std::stri
 }
 
 void PinyonShiftApp::OnShutdown() {
+  if (aot_precompile_thread_.joinable()) {
+    aot_precompile_thread_.join();
+  }
   pinyon_shift::cvar_cycle::Stop();
 #if !defined(__ANDROID__)
   rex::ui::UnregisterBind("bind_frame_inspector");
