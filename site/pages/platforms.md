@@ -134,7 +134,7 @@ so visible fullscreen output and native Space behavior remain unqualified.
 
 **Startup.** MoltenVK passes every stored pipeline to the Metal compiler again at each start, so creating them before the title ran gave a black screen of about 20 s (732 pipelines in 21.6 s on 9 threads). The title now starts at once and the stored pipelines are created behind it.
 
-**Waits.** The GPU commands thread yields for up to 2 ms in WAIT_REG_MEM before it sleeps, as on Windows. macOS short sleeps overshoot under load: with 100 µs sleeps a free-roam drive had 187 frames over 25 ms and a p99 of 41.8 ms, against 23 frames and 19.8 ms with the yield. The slow frames that remain follow CPU load from other apps. When the guest audio thread falls behind, it kicks the XMA decoder up to 20 times as often, so a busy Mac shows bursts of slow frames that an idle one doesn't.
+**Waits.** On macOS, the GPU commands thread still yields for up to 2 ms in WAIT_REG_MEM before it sleeps (unlike Windows, which uses a 25 µs yield + 100 µs high-resolution timer above 61 Hz). macOS short sleeps overshoot under load: with 100 µs sleeps a free-roam drive had 187 frames over 25 ms and a p99 of 41.8 ms, against 23 frames and 19.8 ms with the yield. The slow frames that remain follow CPU load from other apps. When the guest audio thread falls behind, it kicks the XMA decoder up to 20 times as often, so a busy Mac shows bursts of slow frames that an idle one doesn't.
 
 **Distribution.** The launcher bundle is ad-hoc signed and not notarized, so players approve its first start in System Settings.
 

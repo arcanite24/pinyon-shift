@@ -37,12 +37,21 @@
 
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
+#include "pinyon_shift_runtime_hooks.h"
 
 REXCVAR_DEFINE_UINT32(pinyon_shift_ui_update_interval,
                       REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID ? 2 : 1, "Pinyon Shift",
                       "Run the user interface update on one frame in N, carrying the "
                       "skipped frames' time; custom renderer controls such as the minimap "
                       "still draw every frame (#1071; 1 = every frame)")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_UINT32(pinyon_shift_ui_update_max_hz,
+                      REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID ? 30 : 60, "Pinyon Shift",
+                      "Cap CUserInterface4 per-frame update rate in Hz when running at high "
+                      "frame rates (0 = uncapped; e.g. 60 runs UI at 60 Hz when driving at "
+                      "120 fps without affecting 60 fps or 30 fps play)")
+    .range(0, 240)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 #if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4
@@ -59,7 +68,11 @@ namespace {
 constexpr bool kV4 = pinyon_shift::fh1::kTitleUpdateV4;
 
 uint32_t Interval() { return REXCVAR_GET(pinyon_shift_ui_update_interval); }
-bool Enabled() { return Interval() > 1; }
+uint32_t MaxHz() { return REXCVAR_GET(pinyon_shift_ui_update_max_hz); }
+bool Enabled() {
+  return Interval() > 1 || MaxHz() > 0 ||
+         pinyon_shift::native_renderer::forzatech_bridge::IsNativeFullBypassActive();
+}
 
 // Only the simulation thread runs the update and the controls' submissions.
 constexpr size_t kMaxControls = 16;
@@ -89,13 +102,36 @@ bool UiUpdateNative(PPCContext& ctx, uint8_t* base) {
     state = State{};
     state.ui_object = ctx.r3.u32;
   }
-  if (state.control_count != 0 && state.skipped + 1 < Interval()) {
+  const uint32_t explicit_interval = Interval();
+  const uint32_t max_hz = MaxHz();
+  const double dt = ctx.f1.f64;
+  const bool stage4_hud =
+      pinyon_shift::native_renderer::forzatech_bridge::IsNativeFullBypassActive();
+  // Determine whether this frame should skip the full UI4 tree walk:
+  // during Stage 4 native driving HUD bypass, throttle UI4 updates to ~20 Hz
+  // (keeping button input and modal transitions responsive while skipping
+  // minimap custom-renderer submissions); otherwise apply explicit interval or
+  // max_hz rate capping.
+  bool should_skip = false;
+  if (stage4_hud && !PinyonShiftIsNarrowView() && dt > 0.0 && dt < 0.05) {
+    should_skip = (state.carried + dt) < 0.05 && state.skipped < 12;
+  } else if (state.control_count != 0) {
+    if (explicit_interval > 1) {
+      should_skip = (state.skipped + 1) < explicit_interval;
+    } else if (max_hz > 0 && !PinyonShiftIsNarrowView() && dt > 0.0 && dt < 0.05) {
+      const double min_period = 0.92 / double(max_hz);
+      should_skip = (state.carried + dt) < min_period && state.skipped < 3;
+    }
+  }
+  if (should_skip) {
     ++state.skipped;
-    state.carried += ctx.f1.f64;
-    for (size_t i = 0; i < state.control_count; ++i) {
-      PPCContext call = ctx;
-      call.r3.u64 = state.controls[i];
-      PINYON_CUSTOM_RENDERER_SUBMIT(call, base);
+    state.carried += dt;
+    if (!stage4_hud) {
+      for (size_t i = 0; i < state.control_count; ++i) {
+        PPCContext call = ctx;
+        call.r3.u64 = state.controls[i];
+        PINYON_CUSTOM_RENDERER_SUBMIT(call, base);
+      }
     }
     return true;  // the rest of the update waits for the next full frame
   }
@@ -114,6 +150,9 @@ bool CustomRendererNative(PPCContext& ctx, uint8_t* /*base*/) {
     bool seen = false;
     for (size_t i = 0; i < state.recording_count; ++i) seen |= state.recording[i] == control;
     if (!seen) state.recording[state.recording_count++] = control;
+  }
+  if (pinyon_shift::native_renderer::forzatech_bridge::IsNativeFullBypassActive()) {
+    return true;  // Stage 4 native minimap owns HUD; skip guest CCustomRendererCtrl submit.
   }
   return false;  // the original submits
 }

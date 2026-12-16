@@ -105,10 +105,49 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/native_renderer/d3d_census.cpp
     src/native_renderer/d3d_draw.cpp
     src/native_renderer/d3d_program.cpp
+    src/native_audio/forzatech_audio_bridge.cpp
+    src/native_renderer/forzatech_bridge/forzatech_bridge.cpp
     src/native_renderer/graphics_hooks.cpp
     src/native_renderer/guest_output_renderer.cpp
     src/native_renderer/shader_capture.cpp
 )
+
+set(PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR "" CACHE PATH
+    "Optional path to a sibling shift-engine checkout providing libs/forzatech_render")
+if(NOT PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../shift-engine/libs/forzatech_render/include/shift/forzatech_render_api.h")
+    get_filename_component(PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR
+        "${CMAKE_CURRENT_SOURCE_DIR}/../shift-engine" ABSOLUTE)
+endif()
+if(PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR AND
+   EXISTS "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_render/include/shift/forzatech_render_api.h")
+    set(PINYON_SHIFT_HAS_FORZATECH_RENDER TRUE)
+    if(WIN32)
+        set(PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_render/shift_forzatech_render.dll")
+    else()
+        set(PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_render/libshift_forzatech_render.so")
+    endif()
+    message(STATUS "ForzaTech native renderer bridge enabled: ${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}")
+else()
+    set(PINYON_SHIFT_HAS_FORZATECH_RENDER FALSE)
+endif()
+
+if(PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR AND
+   EXISTS "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_audio/include/shift/forzatech_audio_api.h")
+    set(PINYON_SHIFT_HAS_FORZATECH_AUDIO TRUE)
+    if(WIN32)
+        set(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_audio/shift_forzatech_audio.dll")
+    else()
+        set(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_audio/libshift_forzatech_audio.so")
+    endif()
+    message(STATUS "ForzaTech native audio bridge enabled: ${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}")
+else()
+    set(PINYON_SHIFT_HAS_FORZATECH_AUDIO FALSE)
+endif()
 
 if(NOT ANDROID)
     list(APPEND PINYON_SHIFT_HOST_SOURCES src/ui/frame_inspector.cpp)
@@ -472,6 +511,11 @@ endif()
 
 if(WIN32)
     target_link_libraries(pinyon_shift PRIVATE bcrypt d3d12 dbghelp dxgi ws2_32 rex::gpu-fh1)
+    set(_pinyon_win_manifest "${CMAKE_CURRENT_SOURCE_DIR}/config/rexglue/pinyon-shift-windows.manifest")
+    target_link_options(pinyon_shift PRIVATE
+        "LINKER:/MANIFEST:EMBED"
+        "LINKER:/MANIFESTINPUT:${_pinyon_win_manifest}")
+    set_property(TARGET pinyon_shift APPEND PROPERTY LINK_DEPENDS "${_pinyon_win_manifest}")
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(pinyon_shift PRIVATE Threads::Threads ${CMAKE_DL_LIBS} rex::gpu-fh1)
@@ -483,6 +527,42 @@ target_include_directories(pinyon_shift PRIVATE
     ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/tomlplusplus/include
     ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/renderdoc
     ${PINYON_SHIFT_SDK_SOURCE_DIR})
+if(PINYON_SHIFT_HAS_FORZATECH_RENDER)
+    target_include_directories(pinyon_shift PRIVATE
+        "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_render/include")
+    target_compile_definitions(pinyon_shift PRIVATE
+        PINYON_SHIFT_HAS_FORZATECH_RENDER=1
+        PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL="${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}")
+    if(EXISTS "${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}")
+        get_filename_component(_pinyon_ft_dll_name "${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}" NAME)
+        add_custom_target(pinyon_shift_stage_forzatech_render ALL
+            COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE=${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}"
+                "-DDESTINATION=$<TARGET_FILE_DIR:pinyon_shift>/${_pinyon_ft_dll_name}"
+                -P "${PINYON_SHIFT_STAGE_FILE_SCRIPT}"
+            DEPENDS pinyon_shift "${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}"
+            COMMENT "Staging ${_pinyon_ft_dll_name} beside pinyon_shift"
+            VERBATIM)
+    endif()
+endif()
+if(PINYON_SHIFT_HAS_FORZATECH_AUDIO)
+    target_include_directories(pinyon_shift PRIVATE
+        "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_audio/include")
+    target_compile_definitions(pinyon_shift PRIVATE
+        PINYON_SHIFT_HAS_FORZATECH_AUDIO=1
+        PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL="${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}")
+    if(EXISTS "${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}")
+        get_filename_component(_pinyon_ft_audio_dll_name "${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}" NAME)
+        add_custom_target(pinyon_shift_stage_forzatech_audio ALL
+            COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE=${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}"
+                "-DDESTINATION=$<TARGET_FILE_DIR:pinyon_shift>/${_pinyon_ft_audio_dll_name}"
+                -P "${PINYON_SHIFT_STAGE_FILE_SCRIPT}"
+            DEPENDS pinyon_shift "${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}"
+            COMMENT "Staging ${_pinyon_ft_audio_dll_name} beside pinyon_shift"
+            VERBATIM)
+    endif()
+endif()
 endif()  # NOT PINYON_SHIFT_HOST_TESTS_ONLY
 
 # Sample mods (NP-7.6): plain C libraries against include/pinyon_mod.h. Not

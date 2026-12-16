@@ -1578,6 +1578,14 @@ address = 0x82B81A30
 name = "PinyonShiftAiTraceDrive"
 registers = ["r3"]
 
+# The faked PI of each race participant (grid order, Q53): r30 the
+# participant entry (60 bytes), r29 its offset in the list, f1 the faked PI
+# before it is stored at entry +20. Read-only.
+[[midasm_hook]]
+address = 0x8260B874
+name = "PinyonShiftAiTraceFakedPi"
+registers = ["r29", "r30", "f1"]
+
 [[midasm_hook]]
 address = 0x826098B8
 name = "PinyonShiftAiTraceEventSkills"

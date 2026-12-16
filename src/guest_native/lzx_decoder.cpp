@@ -26,6 +26,13 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#if defined(__SSE4_1__) || defined(_M_X64) || defined(_M_AMD64)
+#include <smmintrin.h>
+#define PINYON_LZX_SSE41 1
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#define PINYON_LZX_NEON 1
+#endif
 
 #include <rex/perf/counter.h>
 #include <rex/cvar.h>
@@ -143,14 +150,34 @@ void Decode(PPCContext& ctx, const Memory<Flat>& m, const uint8_t* select) {
   const uint64_t end = ctx.r4.u64 + ctx.r5.u64;
   const uint32_t input_end = m.u32(s + 11016);
   const uint32_t window = m.u32(s + 0);
+  const uint32_t mask = m.u32(s + 8);
   Decoder<Flat> d{m, s, m.u32(s + 11012), m.u32(s + 11952),
                   static_cast<int32_t>(m.u8(s + 11956))};
   const uint32_t repeats = s + 12;
+  uint32_t r0 = m.u32(repeats);
+  uint32_t r1 = m.u32(repeats + 4);
+  uint32_t r2 = m.u32(repeats + 8);
+  auto flush_repeats = [&]() {
+    m.store32(repeats, r0);
+    m.store32(repeats + 4, r1);
+    m.store32(repeats + 8, r2);
+  };
+#if defined(PINYON_LZX_SSE41)
+  const __m128i v_select = _mm_loadu_si128(reinterpret_cast<const __m128i*>(select));
+  const __m128i v_iota = _mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+  const __m128i v_sign_flip = _mm_set1_epi8(static_cast<char>(0x80));
+  const __m128i v_select_s = _mm_xor_si128(v_select, v_sign_flip);
+#elif defined(PINYON_LZX_NEON)
+  const uint8x16_t v_select = vld1q_u8(select);
+  static constexpr uint8_t kIota[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+  const uint8x16_t v_iota = vld1q_u8(kIota);
+#endif
 
   while (static_cast<int32_t>(position) < static_cast<int32_t>(end)) {
     int32_t symbol = m.s16(s + 24 + ((d.bits >> 22) << 1));
     symbol = d.Walk(symbol, 0x00200000, s + 3644);
     if (d.input >= input_end) {
+      flush_repeats();
       ctx.r3.u64 = ~0ull;
       return;
     }
@@ -171,9 +198,17 @@ void Decode(PPCContext& ctx, const Memory<Flat>& m, const uint8_t* select) {
     const int32_t slot = Extsb(match >> 3);
     uint32_t offset;
     if (slot <= 2) {
-      const uint32_t r0 = m.u32(repeats);
-      offset = m.u32(repeats + static_cast<uint32_t>(slot) * 4);
-      m.store32(repeats + static_cast<uint32_t>(slot) * 4, r0);
+      if (slot == 0) {
+        offset = r0;
+      } else if (slot == 1) {
+        offset = r1;
+        r1 = r0;
+        r0 = offset;
+      } else {
+        offset = r2;
+        r2 = r0;
+        r0 = offset;
+      }
     } else {
       const uint32_t slot_base_address = s + static_cast<uint32_t>(slot + 3014) * 4;
       const uint32_t extra = m.u8(s + 12004 + static_cast<uint32_t>(slot));
@@ -196,11 +231,10 @@ void Decode(PPCContext& ctx, const Memory<Flat>& m, const uint8_t* select) {
       } else {
         offset = m.u32(slot_base_address);
       }
-      m.store32(repeats + 8, m.u32(repeats + 4));
-      m.store32(repeats + 4, m.u32(repeats));
+      r2 = r1;
+      r1 = r0;
+      r0 = offset;
     }
-    const uint32_t mask = m.u32(s + 8);
-    m.store32(repeats, offset);
     uint32_t length = static_cast<uint32_t>(length_header + 2);
     uint32_t source = (static_cast<uint32_t>(position) - offset) & mask;
     const uint32_t distance = static_cast<uint32_t>(position) - source;
@@ -215,31 +249,64 @@ void Decode(PPCContext& ctx, const Memory<Flat>& m, const uint8_t* select) {
     uint8_t chunk[16];
     if (static_cast<int32_t>(length) > 16) {
       const uint32_t chunks = ((length - 17) >> 4) + 1;
-      for (uint32_t i = 0; i < chunks; ++i) {
-        m.load16(window + source, chunk);
-        m.store16(window + static_cast<uint32_t>(position), chunk);
-        source += 16;
-        position += 16;
+      if constexpr (Flat) {
+        uint8_t* dst = m.host(window + static_cast<uint32_t>(position));
+        const uint8_t* src = m.host(window + source);
+        for (uint32_t i = 0; i < chunks; ++i) {
+          std::memcpy(dst + i * 16, src + i * 16, 16);
+        }
+        source += chunks * 16;
+        position += chunks * 16;
+      } else {
+        for (uint32_t i = 0; i < chunks; ++i) {
+          m.load16(window + source, chunk);
+          m.store16(window + static_cast<uint32_t>(position), chunk);
+          source += 16;
+          position += 16;
+        }
       }
       length -= chunks * 16;
     }
     // The last 1-16 bytes: a 16-byte store that keeps the destination's own
     // bytes where the select constant says so.
+    const uint32_t shift = (length - 1) & 15;
+#if defined(PINYON_LZX_SSE41)
     uint8_t destination[16];
     m.load16(window + source, chunk);
     m.load16(window + static_cast<uint32_t>(position), destination);
-    const uint32_t shift = (length - 1) & 15;
+    const __m128i v_perm = _mm_add_epi8(_mm_set1_epi8(static_cast<char>(16 - shift)), v_iota);
+    const __m128i v_mask = _mm_cmpgt_epi8(v_select_s, _mm_xor_si128(v_perm, v_sign_flip));
+    const __m128i v_src = _mm_loadu_si128(reinterpret_cast<const __m128i*>(chunk));
+    const __m128i v_dst = _mm_loadu_si128(reinterpret_cast<const __m128i*>(destination));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(destination),
+                     _mm_blendv_epi8(v_dst, v_src, v_mask));
+    m.store16(window + static_cast<uint32_t>(position), destination);
+#elif defined(PINYON_LZX_NEON)
+    uint8_t destination[16];
+    m.load16(window + source, chunk);
+    m.load16(window + static_cast<uint32_t>(position), destination);
+    const uint8x16_t v_perm = vaddq_u8(vdupq_n_u8(static_cast<uint8_t>(16 - shift)), v_iota);
+    const uint8x16_t v_mask = vcgtq_u8(v_select, v_perm);
+    const uint8x16_t v_res = vbslq_u8(v_mask, vld1q_u8(chunk), vld1q_u8(destination));
+    vst1q_u8(destination, v_res);
+    m.store16(window + static_cast<uint32_t>(position), destination);
+#else
+    uint8_t destination[16];
+    m.load16(window + source, chunk);
+    m.load16(window + static_cast<uint32_t>(position), destination);
     for (uint32_t i = 0; i < 16; ++i) {
       const uint8_t permute = static_cast<uint8_t>(16 - shift + i);
       if (select[i] > permute) destination[i] = chunk[i];
     }
     m.store16(window + static_cast<uint32_t>(position), destination);
+#endif
     position += length;
   }
+  flush_repeats();
   m.store8(s + 11956, static_cast<uint32_t>(d.bits_left));
   m.store32(s + 11952, d.bits);
   m.store32(s + 11012, d.input);
-  m.store32(s + 11960, m.u32(s + 8) & static_cast<uint32_t>(position));
+  m.store32(s + 11960, mask & static_cast<uint32_t>(position));
   ctx.r3.u64 = position - end;
 }
 

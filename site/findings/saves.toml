@@ -8,7 +8,7 @@ group = """Save files"""
 base = """ForzaProfile, PlayerDatabase, VersionFlags"""
 v4 = """same"""
 name = """profile directory files"""
-what = """A profile directory holds `ForzaProfile` plus companion `PlayerDatabase`, `VersionFlags`, livery and thumbnail files (12 files in the reference save). `PlayerDatabase` is an encrypted, deflated SQLite database: on the pinned base bus profile its decrypted body has a 12-byte prefix followed by raw DEFLATE (window bits -15), and the three big-endian words are uncompressed size, compressed size, uncompressed size (83,968, 8,202, 83,968). Each car is a `Career_Garage` row naming its livery file and holding its tune in 36 `Tuning_*` columns, and purchased parts are separate rows (122 in the reference save). Without the companions the title loads a fallback Corrado instead of the saved car and does not offer the expected Gauntlet activity."""
+what = """A profile directory holds `ForzaProfile` plus companion `PlayerDatabase`, `VersionFlags`, livery and thumbnail files, plus `GameplayLog` and, on a v4-written save, an empty `NeedsAA` (10 files in the reference save's `user` tree, 21 in `user-modded` (13 thumbnails), counting Pinyon Shift's `rally-progress.toml` and an old backup copy). `PlayerDatabase` is an encrypted, deflated SQLite database: on the pinned base bus profile its decrypted body has a 12-byte prefix followed by raw DEFLATE (window bits -15), and the three big-endian words are uncompressed size, compressed size, uncompressed size (83,968, 8,202, 83,968). Each car is a `Career_Garage` row naming its livery file and holding its tune in 36 `Tuning_*` columns, and purchased parts are separate rows (122 in the pinned bus fixture; 254 in the reference save's `user` tree and 445 in its `user-modded` tree, 2026-11-20). docs/formats/PROFILE.md gives the full layout. Without the companions the title loads a fallback Corrado instead of the saved car and does not offer the expected Gauntlet activity."""
 how = """Experiment: a profile-only fixture against a complete profile copy; save audits; reading a seed save. Native save snapshots before and after an ordinary UDLC RSX purchase confirm that Career_Garage.Id is the garage instance ID and CarId is the Data_Car model ID (instance 13, model 422 in that private fixture)."""
 confidence = """confirmed"""
 source = """docs/DLC_BACKLOG.md Complete saved garage fixture; Selected Rally car disable, save and restoration; Community UDLC (#595); docs/REVERSE_ENGINEERING.md@a72a92a5f215 Custom content"""
@@ -94,13 +94,24 @@ confidence = """probable"""
 note = """The sites are confirmed hooks; their roles are named from register use."""
 source = """config/rexglue/analysis/main-xex.toml M5 save hooks; src/pinyon_shift_runtime_hooks.cpp PinyonShiftTracePersistedProfile*, PinyonShiftTraceFrontEnd*; config/rexglue/analysis-v4/overrides.toml"""
 
+[[finding]]
+group = """Encryption and loading"""
+base = """0x8200D614 (96 bytes), sub_82518BD0, sub_82C66308"""
+v4 = """0x820139E4 (the same 96 bytes)"""
+name = """secure file envelope and key derivation"""
+what = """A secure save file is a 32-byte HMAC-SHA256 digest, a 20-byte header and an AES-128-CBC body padded to 16 bytes with 0xBB (the loader clears the padding after decrypting); `ForzaProfile` and `PlayerDatabase` carry it inside a `cmss` container (tag, big-endian payload length, payload, then zero slack up to a preallocated size) and `Liveries/N.liv` carries it bare. The header's five big-endian words XOR to the plaintext size, and its last 16 bytes are the CBC IV (all 0xBB on every file read). The digest covers header plus cipher text. `sub_82C66308` takes the digest length from a hash selector (0: 20, 1: 32, 2: 48, 3: 64; saves use 1), reads digest and header, checks the HMAC, then calls `XeKeysAesCbcUsingKey`; the obscure and de-obscure steps cancel, so the AES key is the title's derived key and a save is not tied to a console. The callers derive both keys from 96 bytes of read-only data at the base address (an unrelated message string's bytes) and the profile owner's 64-bit XUID x (big-endian bytes): key[i] = (table[w + i] XOR x[(i - s) mod 8]) + 2i mod 256. `sub_82518BD0` (the profile) uses AES window 32, shift 2, and HMAC window 32 x row, shift 4, with the row from its save object (+268): row 0 on the base-written reference save, row 2 on the v4-written one. `PlayerDatabase` uses HMAC window 48, shift 1 and AES window 80, shift 5 on both builds. The v4 image holds the same bytes at its own address."""
+how = """Reading the decrypt function, its call sites and the profile's key setup in the generated code; the `PlayerDatabase` windows were then found by searching the 96 bytes for the window and shift whose derived key verifies the digest (its key-setup caller is not identified); then decrypting private copies of both reference trees offline (2026-11-20): every digest verified with the derived HMAC key, and the plaintext bodies decode with tools/fh1-profile.py (round trip identical) and inflate to SQLite. tools/re/profile-export.py reads the 96 bytes from the player's own decoded image, so no key material is in the repository. Livery files did not verify with any window of this run or of a second string run tried, with the XUID or a zero id."""
+confidence = """confirmed"""
+note = """The row selector's source is probable (it moves with the save version; VersionFlags reads 2 on the v4 save). The livery key is open."""
+source = """docs/formats/PROFILE.md Container and encryption; tools/re/profile-export.py"""
+
 # --- Profile values -------------------------------------------------------
 
 [[finding]]
 group = """Profile values"""
 v4 = """same"""
 name = """ForzaProfile body layout"""
-what = """The decrypted `ForzaProfile` body opens with a self-describing section: a big-endian field count, then per field `[u32 name length][name][u32 0x20][u32 0][u8 type][value]`. Types are 0x00 bool, 0x01 u8, 0x03 u32, 0x04 u64, 0x07 i32, 0x09 float and 0x0F struct (its own count and fields). Player values are under `Main`: `Main/Credits` (u32), `Main/XP`, `Main/Level`, `Main/WristbandLevel` and `Main/TotalWinnings`. Class-serialised states and 0xBB padding follow."""
+what = """The decrypted `ForzaProfile` body opens with a self-describing section: a big-endian field count, then per field `[u32 name length][name][u32 0x20][u32 0][u8 type][value]`. Types are 0x00 bool, 0x01 u8, 0x03 u32, 0x04 u64, 0x07 i32, 0x09 float and 0x0F struct (its own count and fields). Player values are under `Main`: `Main/Credits` (u32), `Main/XP`, `Main/Level`, `Main/WristbandLevel` and `Main/TotalWinnings`. Class-serialised states follow (docs/formats/PROFILE.md); a save-trace snapshot also carries the cipher's 0xBB padding after them."""
 note = """The archived 20,419-byte achievement-survey loaded profile also contains Main/TractionControl and Main/StabilityControl, both type 0x01 (u8) with value 1. MR-0 private-state Windows runs set both to 1 versus both to 0 through the after-decrypt hook, with per-field applied-value logs. Neither stationary five-second brake/throttle run produces visible tyre smoke. This establishes their encoding and the failed particle recipe, not each field's driving effect or why smoke is absent."""
 how = """Decoding decrypted bodies at the save hooks; `tools/fh1-profile.py` decodes, edits and round-trips every captured profile byte for byte, and field edits survive the title's later saves."""
 confidence = """confirmed"""
@@ -175,11 +186,12 @@ source = """docs/DLC_BACKLOG.md DLC-7, DLC-5; src/dlc_token_unlocks.cpp"""
 
 [[finding]]
 group = """Profile values"""
+base = """sub_8252FEB0, sub_8252FF50, 0x82012B44"""
 name = """upgrade discount on the reference save"""
-what = """Upgrade prices on the reference save show an 85% discount: a 10,000-credit Rally tyre costs 1,500, and the Rally suspension and transmission cost 930 each. Race winnings are recorded per car as well as added to credits."""
-how = """Purchases and save audits on the reference save."""
+what = """Upgrade prices on the reference save showed an 85% discount when it had 85 signs: a 10,000-credit Rally tyre cost 1,500, and the Rally suspension and transmission cost 930 each. `sub_8252FEB0` reads `Main/UpgradeDiscount` (string `0x82012B44`) from the profile and scales it by 0.01; `sub_8252FF50(price)` returns the price unchanged when that is 0, else (1 - d) x price + 0.5 truncated, in single precision (six call sites). With all 100 signs the field reads 100, so upgrades cost nothing. Race winnings are recorded per car as well as added to credits."""
+how = """Purchases and save audits on the reference save; reading the two functions in Ghidra; the field read from the reference save's decrypted body (2026-11-20, 100 signs, value 100)."""
 confidence = """confirmed"""
-note = """Confirmed for the observed prices. `Main/UpgradeDiscount` holds the percentage (see "achievement progress fields"); whether it stops at 85 once every sign is found is not established."""
+note = """The field equals the found-sign count on both saves read (85 and 100); its one write site is in the discount sign smash's notify path (`0x828C0E50`), not read in detail (a count or an increment). Whether every caller is an upgrade price, and so whether car prices are discounted, is not checked."""
 source = """docs/DLC_BACKLOG.md Rally upgrade definitions and tyre purchase; Base-disc Rally tyre conversions; Rally audio update ownership"""
 
 [[finding]]
@@ -198,6 +210,45 @@ how = """Listing every field of decoded profile bodies from two saves."""
 confidence = """confirmed"""
 negative = true
 source = """docs/ACHIEVEMENTS_UI_BACKLOG.md AC-0.2"""
+
+[[finding]]
+group = """Profile values"""
+base = """ForzaProfile class-serialised tail"""
+v4 = """second block (Horizon Rally)"""
+name = """class-serialised tail blocks"""
+what = """After the self-describing fields the profile body is a list of blocks, each a big-endian version word (2) and a record count, followed by that many records of the usual form (name, class name, version, payload size, payload). The base-written reference save has one block of 30 records: `CareerState` (CCareerState), `Player0` (CPlayerState v13), `Colorado` and `ColoradoDirt` (CHorizonLocationState v2, 191 and 23 children), `DialoguesState`, `SponsorshipState`, three CSkillsFreeRoamChallengeState, one CDistanceDrivenChallengeState and 20 CBasicChallengeState (one byte each). The v4-written save adds `CCarChallengeState` (v4, the 1000 Club) to the first block (31 records) and a second block of 4 for Horizon Rally: `ColoradoDirt` (38 children: activities, average-speed and speed-camera states), `Player0` (Rally::CPlayerState v8), `RallyAIState` and `User` (Rally::CRallyDriverState). The blocks run to the end of the plaintext (size n); the 0xBB bytes after them in save-trace snapshots are the cipher's padding."""
+how = """Walking the decrypted bodies of both reference trees (2026-11-20); every record and block length adds up to the body's end."""
+confidence = """confirmed"""
+source = """docs/formats/PROFILE.md The class-serialised tail"""
+
+[[finding]]
+group = """Profile values"""
+v4 = """CCarChallengeState version 4"""
+name = """1000 Club record"""
+what = """The 1000 Club state is a big-endian car count, then per car its Data_Car id, a challenge count (5 or 6) and that many challenges, each a 32-bit key, two flag bytes and a length-prefixed blob, then 4 trailing bytes. Challenges are in the car's `carchallenges_<car>.xml` order (all 9 cars' counts match their files). The key hashes the challenge's definition, not its title: identical definitions on different cars share a key (3 pairs), same-titled challenges with other targets do not. The blob is the saved count of each `save_progress` node, 8 bytes per node (16 on the one saved group), present on exactly the 7 challenges that have one. Flag B is the online confirmation: the confirmation step finds the challenge by key and sets B, on a stored car's record only when its A is set (A is completed), on the current car's challenge without that test. The v4 reference save holds 9 cars (all garage cars, of 37 eligible) and 49 challenges, 8 with A and 9 with B; the one with B but not A shares its key with a challenge another car completed, probably the current-car path of a delayed offline commit (this profile was played with cheats and the local-commit probe)."""
+how = """Parsing the v4 reference save's record (2026-11-20) against the challenge files; reading the v4 confirmation routine in the generated translation."""
+confidence = """probable"""
+note = """The key's algorithm, when a car record is created and the trailing bytes (all ones on the save) are open."""
+source = """docs/formats/PROFILE.md 1000 Club; docs/specs/V4_CONTENT.md The profile record; docs/TITLE_UPDATE_V4_BACKLOG.md TU-7"""
+
+[[finding]]
+group = """Profile values"""
+base = """124 Main fields"""
+v4 = """134 Main fields"""
+name = """v4-only profile fields"""
+what = """A v4-written profile has the base fields plus `Main/CoDriver`, `FastTravelAnywhere`, `HighestOnlineXPGifted`, `NumOnlineRallyWins`, `NumRallies`, `NumRallyStages`, `NumRallyVictories`, `RallyWinnings`, `RallyWristbandLevel`, `RallyXP`, `Options/CarChallenges`, `MultiplayerRallyIcons`, `SinglePlayerRallyIcons`, `SplitTimes` and `ControllerAdvancedOptions/RumbleScaledDown`; no field is removed. The `PlayerDatabase` schema is the same 19 tables on both builds. Seven top-level 64-bit values `V0` to `V6` follow the option structs and are identical on both trees; their meaning is open."""
+how = """Field lists of the two reference trees' decrypted bodies compared (2026-11-20)."""
+confidence = """confirmed"""
+source = """docs/formats/PROFILE.md The self-describing fields"""
+
+[[finding]]
+group = """Profile values"""
+name = """DLC ownership is not in the profile"""
+what = """The profile holds no ownership flag per DLC pack (`Main/IsVip` reads 0 with the VIP pack installed). Ownership is the installed content: one folder per package under `user/0000000000000000/4D5309C9/00000002`, used whichever profile tree is played (`user-modded` has none), with a matching `Headers/00000002/<id>.header`. The reference state has 22 packages there (21 official, among them the Rally and 1000 Club expansions, plus the community UDLC pack) and none under `Disabled`. The profile refers to DLC only indirectly: garage rows whose `CarId` is a DLC car, `ContentSeen` rows and, on v4, the Rally and 1000 Club records."""
+how = """Listing the reference state's content tree and the launcher's import records; field lists of both decrypted bodies (2026-11-20)."""
+confidence = """confirmed"""
+negative = true
+source = """docs/formats/PROFILE.md DLC; docs/DLC_BACKLOG.md"""
 
 # --- Career progress ------------------------------------------------------
 
@@ -221,3 +272,22 @@ how = """Hooks at `0x828E292C`/`0x828E2930` and `0x828D7ED4`; save restore exper
 confidence = """confirmed"""
 note = """The v4 addresses are the hook sites."""
 source = """src/pinyon_shift_runtime_hooks.cpp PinyonShiftRestoreCareerEligibility, PinyonShiftPersistPostViperCheckpoint; config/rexglue/analysis/main-xex.toml career hooks"""
+
+[[finding]]
+group = """Profile values"""
+name = """collectible records in the profile"""
+what = """The class-serialised tail holds a record `Colorado` (class `CHorizonLocationState`, version 2) whose payload is a count (191) and child records of the same form as every tail record: name, class name (each a big-endian length and ASCII), version, payload size, payload. Among them: 100 `CFlyerState` (version 1, 2 bytes: revealed by the Treasure Map, found), 9 `CBarnFindState` (version 3, 15 bytes: revealed, discovered, collected, f32 total distance driven at discovery, f32 total distance driven when the rumour started, u32 status), 10 `CGasStationState`, 30 `CMissionState`, the speed camera and zone states, `CRoadDiscovery` and `CFirstTimeCareerState`. In memory the barn record's status is at `+56` (see CActivityBarnFind), so the serialised bytes map to `+40`, `+44`, `+45`, `+48`, `+52`, `+56`."""
+how = """Decoded with `tools/re/collectibles.py profile` from three decrypted bodies: the achievement-survey save (85 signs found, 5 rumours started), a later save of the same player (Treasure Map bought: every revealed byte 1) and the reference save (2026-11-20: 100 of 100 signs, 6 barn finds found with status 2, one rumour at status 5, two at status 3), which also matched the live census of the map-marker cheat."""
+confidence = """confirmed"""
+note = """The distance unit is that of `Main/TotalDistanceDriven` (probable metres). Found barns read status 2, not the 0 or 1 the state functions set during discovery."""
+source = """docs/specs/FREEROAM_COLLECTIBLES.md Profile record; tools/re/collectibles.py"""
+
+[[finding]]
+group = """Profile values"""
+base = """ForzaProfile class-serialised tail, Player0 (CPlayerState v13)"""
+name = """popularity points in the player state"""
+what = """The probable home of the popularity points is the last 32-bit float of the `Player0` record (CPlayerState, version 13, 51-byte payload) in the first tail block: 33,649.07 and 37,561.42 on the two exported saves, both inside rank 245's band of `Fame.xml`. `Main/MaxSkillsScore` and `Main/MaxSkillsCarOrdinal` hold the best banked chain and its car (17,515 in 633; 25,850 in 1392); `Main/XP` is the wristband points."""
+how = """Reading both exported profile bodies (shift-engine out/profile) field by field and the record's payload (2026-11-21)."""
+confidence = """guess"""
+note = """Not yet checked against the rank the game shows for the same save, and the rest of the payload (a position and orientation, flags) is not decoded."""
+source = """docs/specs/SKILLS_POPULARITY.md#the-save"""

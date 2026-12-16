@@ -14,6 +14,12 @@
 #include <cstdint>
 #include <cstring>
 
+#if defined(__SSE4_1__) || defined(__AVX2__)
+#include <immintrin.h>
+#elif defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 namespace pinyon_shift::guest_native::fmod_dsp {
 
 // ---- Peaking EQ -----------------------------------------------------------
@@ -93,6 +99,166 @@ inline float FlushTiny(float v) { return std::fabs(v) < 1e-20f ? 0.0f : v; }
 template <int C>
 inline void RunBiquadsBE(const BiquadNorm& c, BiquadHistory* h, const uint8_t* in, uint8_t* out,
                          size_t frames) {
+#if defined(__AVX2__) && defined(__FMA__)
+  if constexpr (C == 6 || C == 8) {
+    const __m256i bswap = _mm256_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 3,
+                                           2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+    const __m256 vb0 = _mm256_set1_ps(c.b0);
+    const __m256 vb1 = _mm256_set1_ps(c.b1);
+    const __m256 vb2 = _mm256_set1_ps(c.b2);
+    const __m256 va1 = _mm256_set1_ps(c.a1);
+    const __m256 va2 = _mm256_set1_ps(c.a2);
+    alignas(32) float sx1[8]{}, sx2[8]{}, sy1[8]{}, sy2[8]{};
+    for (int ch = 0; ch < C; ++ch) {
+      sx1[ch] = h[ch].x1, sx2[ch] = h[ch].x2, sy1[ch] = h[ch].y1, sy2[ch] = h[ch].y2;
+    }
+    __m256 x1 = _mm256_load_ps(sx1), x2 = _mm256_load_ps(sx2);
+    __m256 y1 = _mm256_load_ps(sy1), y2 = _mm256_load_ps(sy2);
+    for (size_t f = 0; f < frames; ++f) {
+      __m256i raw;
+      if constexpr (C == 8) {
+        raw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(in + f * 32));
+      } else {
+        const __m128i lo = _mm_loadu_si128(reinterpret_cast<const __m128i*>(in + f * 24));
+        const __m128i hi = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(in + f * 24 + 16));
+        raw = _mm256_set_m128i(hi, lo);
+      }
+      const __m256 x0 = _mm256_castsi256_ps(_mm256_shuffle_epi8(raw, bswap));
+      __m256 acc = _mm256_add_ps(_mm256_mul_ps(vb0, x0), _mm256_mul_ps(vb1, x1));
+      acc = _mm256_add_ps(acc, _mm256_mul_ps(vb2, x2));
+      acc = _mm256_sub_ps(acc, _mm256_mul_ps(va2, y2));
+      const __m256 y0 = _mm256_sub_ps(acc, _mm256_mul_ps(va1, y1));
+      x2 = x1, x1 = x0, y2 = y1, y1 = y0;
+      const __m256i swapped = _mm256_shuffle_epi8(_mm256_castps_si256(y0), bswap);
+      if constexpr (C == 8) {
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + f * 32), swapped);
+      } else {
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + f * 24), _mm256_castsi256_si128(swapped));
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(out + f * 24 + 16),
+                         _mm256_extracti128_si256(swapped, 1));
+      }
+    }
+    _mm256_store_ps(sx1, x1), _mm256_store_ps(sx2, x2);
+    _mm256_store_ps(sy1, y1), _mm256_store_ps(sy2, y2);
+    for (int ch = 0; ch < C; ++ch) {
+      h[ch] = {FlushTiny(sx1[ch]), FlushTiny(sx2[ch]), FlushTiny(sy1[ch]), FlushTiny(sy2[ch])};
+    }
+    return;
+  }
+#endif
+#if defined(__SSE4_1__)
+  if constexpr (C == 2 || C == 6 || C == 8) {
+    const __m128i bswap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+    const __m128 vb0 = _mm_set1_ps(c.b0);
+    const __m128 vb1 = _mm_set1_ps(c.b1);
+    const __m128 vb2 = _mm_set1_ps(c.b2);
+    const __m128 va1 = _mm_set1_ps(c.a1);
+    const __m128 va2 = _mm_set1_ps(c.a2);
+    auto step4 = [&](__m128 x0, __m128& x1, __m128& x2, __m128& y1, __m128& y2) -> __m128 {
+      __m128 acc = _mm_add_ps(_mm_mul_ps(vb0, x0), _mm_mul_ps(vb1, x1));
+      acc = _mm_add_ps(acc, _mm_mul_ps(vb2, x2));
+      acc = _mm_sub_ps(acc, _mm_mul_ps(va2, y2));
+      const __m128 y0 = _mm_sub_ps(acc, _mm_mul_ps(va1, y1));
+      x2 = x1, x1 = x0, y2 = y1, y1 = y0;
+      return y0;
+    };
+    alignas(16) float sx1[8]{}, sx2[8]{}, sy1[8]{}, sy2[8]{};
+    for (int ch = 0; ch < C; ++ch) {
+      sx1[ch] = h[ch].x1, sx2[ch] = h[ch].x2, sy1[ch] = h[ch].y1, sy2[ch] = h[ch].y2;
+    }
+    __m128 x1_0 = _mm_load_ps(sx1), x2_0 = _mm_load_ps(sx2);
+    __m128 y1_0 = _mm_load_ps(sy1), y2_0 = _mm_load_ps(sy2);
+    if constexpr (C == 2) {
+      for (size_t f = 0; f < frames; ++f) {
+        const __m128i raw = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(in + f * 8));
+        const __m128 x0 = _mm_castsi128_ps(_mm_shuffle_epi8(raw, bswap));
+        const __m128 y0 = step4(x0, x1_0, x2_0, y1_0, y2_0);
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(out + f * 8),
+                         _mm_shuffle_epi8(_mm_castps_si128(y0), bswap));
+      }
+      _mm_store_ps(sx1, x1_0), _mm_store_ps(sx2, x2_0);
+      _mm_store_ps(sy1, y1_0), _mm_store_ps(sy2, y2_0);
+    } else {
+      __m128 x1_1 = _mm_load_ps(sx1 + 4), x2_1 = _mm_load_ps(sx2 + 4);
+      __m128 y1_1 = _mm_load_ps(sy1 + 4), y2_1 = _mm_load_ps(sy2 + 4);
+      constexpr size_t kBytes = size_t(C) * 4u;
+      for (size_t f = 0; f < frames; ++f) {
+        const __m128i r0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(in + f * kBytes));
+        const __m128i r1 =
+            (C == 8) ? _mm_loadu_si128(reinterpret_cast<const __m128i*>(in + f * kBytes + 16))
+                     : _mm_loadl_epi64(reinterpret_cast<const __m128i*>(in + f * kBytes + 16));
+        const __m128 y0_0 =
+            step4(_mm_castsi128_ps(_mm_shuffle_epi8(r0, bswap)), x1_0, x2_0, y1_0, y2_0);
+        const __m128 y0_1 =
+            step4(_mm_castsi128_ps(_mm_shuffle_epi8(r1, bswap)), x1_1, x2_1, y1_1, y2_1);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + f * kBytes),
+                         _mm_shuffle_epi8(_mm_castps_si128(y0_0), bswap));
+        if constexpr (C == 8) {
+          _mm_storeu_si128(reinterpret_cast<__m128i*>(out + f * kBytes + 16),
+                           _mm_shuffle_epi8(_mm_castps_si128(y0_1), bswap));
+        } else {
+          _mm_storel_epi64(reinterpret_cast<__m128i*>(out + f * kBytes + 16),
+                           _mm_shuffle_epi8(_mm_castps_si128(y0_1), bswap));
+        }
+      }
+      _mm_store_ps(sx1, x1_0), _mm_store_ps(sx2, x2_0);
+      _mm_store_ps(sy1, y1_0), _mm_store_ps(sy2, y2_0);
+      _mm_store_ps(sx1 + 4, x1_1), _mm_store_ps(sx2 + 4, x2_1);
+      _mm_store_ps(sy1 + 4, y1_1), _mm_store_ps(sy2 + 4, y2_1);
+    }
+    for (int ch = 0; ch < C; ++ch) {
+      h[ch] = {FlushTiny(sx1[ch]), FlushTiny(sx2[ch]), FlushTiny(sy1[ch]), FlushTiny(sy2[ch])};
+    }
+    return;
+  }
+#elif defined(__ARM_NEON) || defined(__aarch64__)
+  if constexpr (C == 6 || C == 8) {
+    const float32x4_t vb0 = vdupq_n_f32(c.b0), vb1 = vdupq_n_f32(c.b1), vb2 = vdupq_n_f32(c.b2);
+    const float32x4_t va1 = vdupq_n_f32(c.a1), va2 = vdupq_n_f32(c.a2);
+    auto step4 = [&](float32x4_t x0, float32x4_t& x1, float32x4_t& x2, float32x4_t& y1,
+                     float32x4_t& y2) -> float32x4_t {
+      float32x4_t acc = vaddq_f32(vmulq_f32(vb0, x0), vmulq_f32(vb1, x1));
+      acc = vaddq_f32(acc, vmulq_f32(vb2, x2));
+      acc = vsubq_f32(acc, vmulq_f32(va2, y2));
+      const float32x4_t y0 = vsubq_f32(acc, vmulq_f32(va1, y1));
+      x2 = x1, x1 = x0, y2 = y1, y1 = y0;
+      return y0;
+    };
+    float sx1[8]{}, sx2[8]{}, sy1[8]{}, sy2[8]{};
+    for (int ch = 0; ch < C; ++ch) {
+      sx1[ch] = h[ch].x1, sx2[ch] = h[ch].x2, sy1[ch] = h[ch].y1, sy2[ch] = h[ch].y2;
+    }
+    float32x4_t x1_0 = vld1q_f32(sx1), x2_0 = vld1q_f32(sx2);
+    float32x4_t y1_0 = vld1q_f32(sy1), y2_0 = vld1q_f32(sy2);
+    float32x4_t x1_1 = vld1q_f32(sx1 + 4), x2_1 = vld1q_f32(sx2 + 4);
+    float32x4_t y1_1 = vld1q_f32(sy1 + 4), y2_1 = vld1q_f32(sy2 + 4);
+    constexpr size_t kBytes = size_t(C) * 4u;
+    for (size_t f = 0; f < frames; ++f) {
+      const uint8x16_t r0 = vrev32q_u8(vld1q_u8(in + f * kBytes));
+      uint8x16_t r1 = vdupq_n_u8(0);
+      if constexpr (C == 8) {
+        r1 = vrev32q_u8(vld1q_u8(in + f * kBytes + 16));
+      } else {
+        r1 = vcombine_u8(vrev32_u8(vld1_u8(in + f * kBytes + 16)), vdup_n_u8(0));
+      }
+      const float32x4_t y0_0 = step4(vreinterpretq_f32_u8(r0), x1_0, x2_0, y1_0, y2_0);
+      const float32x4_t y0_1 = step4(vreinterpretq_f32_u8(r1), x1_1, x2_1, y1_1, y2_1);
+      vst1q_u8(out + f * kBytes, vrev32q_u8(vreinterpretq_u8_f32(y0_0)));
+      if constexpr (C == 8) {
+        vst1q_u8(out + f * kBytes + 16, vrev32q_u8(vreinterpretq_u8_f32(y0_1)));
+      } else {
+        vst1_u8(out + f * kBytes + 16, vget_low_u8(vrev32q_u8(vreinterpretq_u8_f32(y0_1))));
+      }
+    }
+    vst1q_f32(sx1, x1_0), vst1q_f32(sx2, x2_0), vst1q_f32(sy1, y1_0), vst1q_f32(sy2, y2_0);
+    vst1q_f32(sx1 + 4, x1_1), vst1q_f32(sx2 + 4, x2_1), vst1q_f32(sy1 + 4, y1_1),
+        vst1q_f32(sy2 + 4, y2_1);
+    for (int ch = 0; ch < C; ++ch) {
+      h[ch] = {FlushTiny(sx1[ch]), FlushTiny(sx2[ch]), FlushTiny(sy1[ch]), FlushTiny(sy2[ch])};
+    }
+    return;
+  }
+#endif
   float x1[C], x2[C], y1[C], y2[C];
   for (int ch = 0; ch < C; ++ch) x1[ch] = h[ch].x1, x2[ch] = h[ch].x2, y1[ch] = h[ch].y1,
                                  y2[ch] = h[ch].y2;

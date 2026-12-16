@@ -21,8 +21,18 @@ name = """UI4 bootstrap and scene registry"""
 what = """UI4 starts by constructing a 2,820-byte scene registry at `0x824850A4` that holds pointers to scene name strings in the image, attached to its owner through the method at `0x826413C8`. Dispatches for registry, resource and scene setup follow at `0x824850CC`, `0x824850E8` and `0x82485110`, and `0x82485128` sends manager event 302."""
 how = """Trace hooks on each bootstrap dispatch that logged the registry and the names it points at."""
 confidence = """probable"""
-note = """The construction and dispatch order are traced; reading the object as a scene-name registry is an interpretation of its contents."""
+note = """The construction and dispatch order are traced. Static reading 2026-11-21 (SPEC-UI-SCREENS): the constructor `sub_82695AE0` fills 350 slots of (screen-class factory, scene name) pairs at +4/+8 + 8 x slot behind the vtable `0x820403B8`, whose methods are create-by-slot `0x82670FA0` (rejects slot >= 350), create-by-alias `0x82682C90`, scene path for a slot `0x82684F48` and register-alias `0x82692498` (an alias map at +2804). The bootstrap stores it in the global `0x83301F1C` and hands it to the UI manager through manager vtable +224. 147 distinct names (142 with a scene file); 62 of the 205 scene files are named by no slot and referenced nowhere in the base game (image, other scenes, UI.zip Lua and XML); `PRE_CAREER_EVENT_TITLE` has no slot but is listed in the `PreEvent` pack of `ResPack.xml`."""
 source = """src/pinyon_shift_runtime_hooks.cpp PinyonShiftTraceUiSceneRegistry; config/rexglue/analysis/main-xex.toml UI4 bootstrap hooks"""
+
+[[finding]]
+group = """UI system"""
+base = """sub_82473FF8, sub_8254D478, sub_82D68710, sub_82769490, sub_8272E320, sub_8271F880, sub_826EFD80, sub_826C1120, sub_826C0F88, sub_8265A7F0, sub_8272E4B0, sub_82739D00, sub_826E0480, sub_826E8068, sub_828C7638, sub_82799078, sub_827BED50, sub_826A1E18, sub_8276DA40, sub_82780F98, sub_8294F6A0, sub_8294F0E0"""
+name = """UI4 screen openers by slot"""
+what = """`sub_82473FF8` returns the UI screen manager; its vtable methods +76 and +112 open a screen by registry slot (slot in r5, owner in r4). The race-start routine `sub_8272E320` opens slot 85 (`947_HUD`), `sub_8271F880` and `sub_826EFD80` also open it; the pause opener `sub_826C1120` (and `sub_826C0F88`) opens slot 191 (`925_PAUSE_MENU`); `sub_82739D00`, `sub_826E0480` and `sub_826E8068` open 148 (`H_MAP`); `sub_828C7638` opens 346 (`H_BARN_FIND_HUD`); `sub_82799078` and `sub_827BED50` open 274 (`H_POST_RACE_FINISHED`); the popup helper `sub_826A1E18` opens 269 (`H_POST_RACE_RESULTS`, from `sub_8276DA40` and `sub_82780F98`) and the `H_POPUP_MENU` slots 222/223. `sub_82D68710` always returns 0 and `sub_82769490` always returns 1, so the branches that open 174 (`708_PAUSE`, both openers `sub_826C1120` and `sub_826BE9B0`) and 175 (`710_POST_RACE`, `sub_8265A7F0` and `sub_8272E4B0`) are dead in retail, as are the 89 and 176 choices in `sub_8272E320`; `sub_827210E0` opens 89 (`948_HUD_Split_Screen`) without these checks (not read). Screen classes pass their slot to the base screen constructor `sub_8294F0E0` (the button bar class `sub_8294F6A0` passes 345, `BUTTON_BAR_SCENE`). `sub_8254D478` registers a (slot, mode, flags) triple for most slots; its meaning is open."""
+how = """Static: register tracking over the generated code's listing comments for every indirect manager call after `sub_82473FF8`, and branch labels around each opener. No game run."""
+confidence = """probable"""
+note = """Openers of slots 1 (`924_POST_RACE`), 2 (`4_C_INI_PRERACE`), the four `PRE_AND_POST_RACE` slots, the other `H_POST_RACE_*` pages, `H_STREET_RACE_HUB` and `H_MISSIONS_HUB` were not found by slot constant (interim). The dead-branch reading is confirmed from the two constant functions. Other Kinect-era 7xx slots (91-94, 166, 169, 170) have openers without these checks."""
+source = """docs/specs/UI_SCREENS.md"""
 
 [[finding]]
 group = """UI system"""
@@ -145,13 +155,23 @@ source = """src/pinyon_shift_runtime_hooks.cpp record dump and replay comments; 
 
 [[finding]]
 group = """Scene files"""
-base = """sub_82E6E1D8, sub_82E6AE50, sub_82E6B658, sub_82E605F8"""
-name = """FBF native objects"""
-what = """A UI4 scene is a `.bgf` file with companion `.fbf` (native objects and geometry) and `.bsg` (packed nodes and pool) files. The `.fbf` member holds the scene's native objects. The reader `sub_82E6E1D8` expects big-endian version 1008 and an object count, then records of type, ID, length-prefixed name and payload: type 1 frames carry three strings and appearance data, types 2-6 have fixed sizes, and type 7 is a material with owner, texture name and matrix. A geometry count (96 bytes each), extra bytes and a GPU data block follow. The retail pause FBF is 139,862 bytes: 501 objects, 106 geometry records, 3,816 extra bytes and 71,232 GPU bytes. BGF items of kinds 1 and 4-7 reference these object IDs, which resolve across all three files and are independent of the BGF string indexes (kind-5 ID 28 names a material, not a BGF string)."""
-how = """Reader functions identified in the generated code and checked with hooks; `tools/fh1-ui-fbf.py` and strict parsers consume the retail pause members to their last byte; cross-file ID checks."""
+base = """sub_82E6E1D8, sub_82E6AE50, sub_82E6B658, sub_82E605F8, sub_82E641B8, sub_82E5A9D8, sub_82C51410, sub_82E5EC00, sub_82E5EAB8, sub_82E68C08, sub_82E68520, sub_82F22B08"""
+v4 = """sub_82E6AE50 -> sub_82F2CBE0, sub_82E6B658 -> sub_82F2D3E8, sub_82E605F8 -> sub_82F22208, sub_82E641B8 -> sub_82F25FA8, sub_82C51410 -> sub_82D118A8, sub_82E5EC00 -> sub_82F20860, sub_82E68C08 -> sub_82F2A8D0, sub_82E68520 -> sub_82F2A1E8"""
+name = """FBF native objects, BigPane01 two-texture crop, and camera projection"""
+what = """A UI4 scene is a `.bgf` file with companion `.fbf` (native objects and geometry) and `.bsg` (packed nodes and pool) files. `sub_82E6E1D8` reads version 1006-1008 FBF records: kind 1 text (`sub_82E6AE50`, `sub_82E68C08`, `sub_82E68520` — leading floats = `boxwidth`/`boxheight` viewport fractions; 8 words = `size`, `horzalign`, `vertalign`, `renderstyle`, `leading`, `tracking`, `horzscroll`, `vertscroll`; `u8 wordwrap`; v1008 `f32` pixel wrap width `-1.0` default; optional 59 B shadow block), kind 4 model, kind 5 material, kind 7 texture (`sub_82E6B658` -> `sub_82C51410`: 52-byte tail has 7 UV floats, mapping mode, `D3DTSS_COLOROP`/`ARG1`/`ARG2`, and Xbox 360 0-based `D3DSAMP_ADDRESSU`/`ADDRESSV` `0=WRAP, 2=CLAMP`), and 96-byte geometry records (`sub_82E605F8`: `vertex_count`, `subset_count`, AABB, 32 B VB header stride 32 `pos/norm/uv`, 36 B IB subset headers). `BigPane01` is a plain 18-vertex / 48-index `[-50, +50]^2` quad (not 9-slice) scaled `(10.24, 5.12)`; when `textures.size() == 2 && tex0.address_u != 0 && tex0.address_v != 0 && tex1.u_offset == 0 && tex1.v_offset == 0`, `sub_82E641B8` pre-scales/translates X locally (`1 - |u0|`, `-50*u0`) and updates U matrices (`sub_82E5A9D8`), while `tex0` `CLAMP` crops V against `BIGPANE01.TGA`'s 0-alpha rim, and `sub_82F22B08` overwrites stale BSG `position`/`pivot` from BGF properties. `sub_82E5EC00`/`sub_82E5EAB8` build projection: 263/296 BGF cameras are orthographic (center origin, Y up, Z negated, D3D9 half-pixel offset `-1/(r-l)` X, `+1/(t-b)` Y), 33 perspective (`fov=60`, `near=10`, `far=5000`)."""
+how = """Generated PPC trace of `CRenderEngineForza` and `CFixedFunctionRendererX360`, strict FBF/BGF/BSG parsing across all 230 retail scenes, and `H_SPONSOR_CHALLENGE_STATUS` rect check (matching within 1-3 px)."""
 confidence = """confirmed"""
-note = """Confirmed for the pause scene; other scenes not checked."""
-source = """docs/UI_API_PLAN.md; tools/fh1-ui-fbf.py; docs/DLC_BACKLOG.md 2026-10-06: native pause companion contract"""
+source = """docs/formats/UI_SCENES.md; tools/fh1-ui-fbf.py; tools/re/uiscenes.py"""
+
+[[finding]]
+group = """Scene files"""
+base = """sub_82F284A8, sub_82F2B230, sub_82F2B408, sub_82F2A7B8, sub_82F2A6B0, sub_82F2F228, sub_82F2D748, sub_82F2D8A8, sub_82F2D918, sub_82F2B920, sub_82F2ABB0, sub_82F2ABC8, sub_82F32388, sub_82F2FE00, sub_82F24B68"""
+v4 = """sub_82F284A8 -> sub_82FE9650, sub_82F2B230 -> sub_82FEC4B0, sub_82F2B408 -> sub_82FEC688, sub_82F2A7B8 -> sub_82FEB9A0, sub_82F2A6B0 -> sub_82FEB898, sub_82F2F228 -> sub_82FF02C8, sub_82F2D8A8 -> sub_82FEEC10, sub_82F32388 -> sub_82FF3418, sub_82F2FE00 -> sub_82FF0EE8, sub_82F24B68 -> sub_82FE5C58"""
+name = """BGF slide flags (+0x38/+0x3C), GotoSlide Master/Target order, and initial slide 1"""
+what = """`Anark4::LoadSlides` (`sub_82F284A8`) -> `AddSlide` (`sub_82F2B230`) stores the 5-bit BGF slide `flags` byte, which `ApplySlide` (`sub_82F2B408`) passes to Time Manager (`VT 0x822754E8`) slots 14 (`+0x38`, `sub_82F2D8A8` -> `sub_82F2B920`) and 15 (`+0x3C`, `sub_82F2D918` -> `sub_82F2ABB0`). Exact bit meanings in `TimeContext::Update` (`sub_82F2ABC8`): bits `0..1` = `loop_count` (`0` infinite, `1..3` finite), bit `2` (`+0x3C`) = `paused`, bit `3` (`+0x38`) = `ping_pong` (reverses odd cycles `dur - (t % dur)` and suppresses `completed = 1`, making `flags = 9` play once and hold at `dur` without play-through), bit `4` (`+0x38`) = `play_through` (element flag `0x4000` -> `sub_82F2D748` fires `COMMAND_GOTONEXTSLIDE` on completion, e.g. `flags = 17`). `GotoSlide` (`sub_82F2F228`) runs `PrepareDynamicCurves` (`sub_82F2A6B0`), applies Master Slide `0` (`sub_82F2B408`/`sub_82F2A7B8`, writing `active` into `0x2000`, resetting values/curves), applies target slide on top, and resets time to `0`. `UpdateActiveTree` (`sub_82F32388`, synced to BSG `+8` by `sub_82F24B68`) activates (`0x1000`) iff parent active, `timeoffset <= t <= endtime` (`sub_82F2FE00`; BGF hash `0x03BF5F8` is `endtime`), and `0x2000 != 0`; any component (`flags & 1`) transitioning `0x1000: 0 -> 1` unconditionally calls `GotoSlide(component, 1, false)`."""
+how = """Generated PPC trace of `Anark4::SlideManager`, `TimeManager`, `TimeContext`, and `ElementManager` cross-checked against retail BGF slide tables."""
+confidence = """confirmed"""
+source = """docs/formats/UI_SCENES.md"""
 
 [[finding]]
 group = """Scene files"""
@@ -160,8 +180,19 @@ name = """BSG scene graph"""
 what = """The `.bsg` member is a big-endian scene graph read by `82F27210` through `82F279C8`. A 48-byte header (`FGBkranA` tag, then node count, pool count and node bytes at +32) precedes 96-byte nodes, each with a parent node index (parents precede children), a native object ID and its local Y position as a float at +16. A pool of 5-byte records (object ID and a kind byte) follows. The retail pause BSG has 241 nodes and 260 pool records, 24,488 bytes, and its nodes and pool together hold exactly the FBF's 501 object IDs."""
 how = """Parsing the retail pause BSG with `fh1-ui-fbf.py --bsg` and checking it against the reader hooks; the pause rows' Y positions form a regular step."""
 confidence = """probable"""
-note = """Layout confirmed for the pause scene; fields beyond parent, ID and Y are not traced. docs/UI_API_PLAN.md calls the header 32 bytes; the parser's 48 (tag block plus the 16 count bytes) is what adds up to the file length."""
+note = """Layout confirmed for the pause scene and parsed for all 205 scenes (2026-11-21); from the data, position x/y/z at +12, rotation in radians at +24, scale at +36, bounds at +60/+72 and opacity at +84 (probable, FORMAT-UISCENES); fields beyond parent, ID and Y are not traced. docs/UI_API_PLAN.md calls the header 32 bytes; the parser's 48 (tag block plus the 16 count bytes) is what adds up to the file length."""
 source = """tools/fh1-ui-fbf.py parse_bsg; docs/UI_API_PLAN.md"""
+
+[[finding]]
+group = """Scene files"""
+base = """media/UI.zip Scenes/ui4, media/ui/textures/Horizon.zip, media/ui/Textures.zip"""
+v4 = """same"""
+name = """UI scene census and static layout"""
+what = '''All 230 BGF and 205 BSG parse, and 204 of 205 FBF; in 204 scenes the BSG ids equal the FBF ids. FBF object kinds: 0 group, 1 text box (font name, pixel size, alignment word, box width in 1008), 2 camera (translation 0, 0, 600 in 259 of 267), 3 layer, 4 model (geometry index), 5 material, 6 light, 7 texture (owner material, path, 4x4 texture matrix). BGF item kinds: 1 and 7 nodes (7 = wrapper), 2 camera, 3 light, 4 text, 5 material, 6 texture, 8 contract or behaviour; 70,905 node references resolve and 525 do not. No scene holds a string-table id (`_&N` or `IDS_`): text content is bound at run time. 15,020 of 16,633 models are unit quads (bounds +-50). Texture paths `GAME:\MEDIA\UI\TEXTURES\HORIZON\...` resolve in `Horizon.zip` (10,800), other `UI4\...` paths in `Textures.zip` (2,301); 1,707 resolve nowhere. Only five small Lua behaviours ship. Coordinates: pixels of the 1280x720 canvas, origin centre, y up (probable: pause rows step -53 in y downward).'''
+how = """Static census `tools/re/uiscenes.py stats` over every scene with the existing strict parsers; the barn-find, HUD and pause scenes read by hand."""
+confidence = """probable"""
+note = """No frame comparison yet; projection, BGF property meanings and the 96-byte geometry records are open."""
+source = """docs/formats/UI_SCENES.md; tools/re/uiscenes.py"""
 
 # --------------------------------------------------------------- Pause menu
 
@@ -218,12 +249,13 @@ source = """src/pinyon_shift_runtime_hooks.cpp PinyonShiftUiCompanionPauseInputM
 
 [[finding]]
 group = """Pause menu"""
-base = """0x8281BBA8, 0x8281BF4C, 8224B790"""
-name = """pause owner init and scaler bindings"""
-what = """The pause owner's init at `0x8281BBA8` sets up scaler bindings and `0x8281BF4C` binds them; an optional navigation interface uses vtable `8224B790`. Adding a pause row is blocked here: the animation loader registers a cloned owner's scaler bindings in this init."""
-how = """Hooks during pause open; row insertion attempts."""
-confidence = """probable"""
-source = """config/rexglue/analysis/main-xex.toml pause owner hooks; docs/NATIVE_PORT_BACKLOG.md NP-11.3"""
+base = """sub_8281BBA8, sub_82814BE8, sub_8281E348, sub_82814C90, sub_8281BFB8, sub_82814DE0, sub_82817460, sub_8281C3B0, sub_8280E0B0, 0x820708A4, 0x8207096C"""
+v4 = """sub_82814BE8 -> sub_828CA878, sub_8281E348 -> sub_828D1E08, sub_82814C90 -> sub_828CA920, sub_82814DE0 -> sub_828CAA70, sub_82817460 -> sub_828CC188, sub_8281C3B0 -> sub_828CFEB0, sub_8280E0B0 -> sub_828B52F8"""
+name = """SUPER_STACKER, SUPER_STACKER_LINKAGE, and CMenuCtrl SIZE%u events"""
+what = """`CSuperStackerCtrl` (vt `0x820708A4`, init `sub_8281BBA8`, bind `sub_82814BE8`, update `sub_8281E348`, updated via `sub_82E751D0`) implements horizontal (X-axis) text-delta reflow over up to 20 elements (`ELEMENT_0..19`, `sub_82814C90`) and up to 10 background scalers (`SCALER_0..9`, `sub_8281BFB8`) with center/left/right alignment (`0/1/2`), optional `POSITION_TEXT`, and 3 scaler modes: Mode 0 (geometry `scale.x` + centered X shift), Mode 1/`UVMAGIC` (clamped `tex0.u_offset` crop without scaling geometry), and Mode 2 (geometry scale + proportional `tex0.u_scale`/`u_offset`). `CSuperStackerLinkageCtrl` (vt `0x8207096C`, `sub_82814DE0`/`sub_82817460`/`sub_8281C3B0`) coordinates up to 8 linked stackers, setting `stacker+889 = 1`, taking `max_delta = max_k(total_delta_k - gap_k)`, and distributing `0.5 * slack` to `[center..right-1]` and `+1.0 * slack` to `[right..N]`. Vertical `Option_List` height in `925_PAUSE_MENU` is driven separately by `CMenuCtrl::SetDataSource` (`sub_8280E0B0`), which checks `BOOLEAN_FIRE_SIZE_EVENTS` and fires `"SIZE%u"` with `min(data_count, max_visible_slots)`."""
+how = """Generated PPC trace of `CSuperStackerCtrl`, `CSuperStackerLinkageCtrl`, and `CMenuCtrl`; string xrefs for `ELEMENT_%d`/`SCALER_%d`/`STACKER_%d`/`SIZE%u`."""
+confidence = """confirmed"""
+source = """docs/formats/UI_SCENES.md; docs/NATIVE_PORT_BACKLOG.md NP-11.3"""
 
 [[finding]]
 group = """Pause menu"""
@@ -338,11 +370,20 @@ group = """Strings and fonts"""
 base = """media/ui/Fonts.zip, media/ui/fonts"""
 v4 = """same"""
 name = """UI fonts"""
-what = """The UI uses FontCompiler CAFF assets (version `21.11.05.0034`) and vector fonts (`.dt`, asset type `vfont`, version `12.07.06.0035`, data section at `0x190`). Vector glyphs are triangle meshes in em units with half-float positions and a per-vertex coverage parameter that the title's VectorFont shader pair turns into coverage, drawn one draw call per glyph. `fontmap.xml` maps font names to targets, with per-language fallback adjusters and `_sd` variants for standard-definition output. Font E is used for pause items, B for the help bar and A for body text."""
-how = """Archive listing and `tools/inspect-fh1-ui.py` parsing the fonts and fontmap; frame captures."""
+what = """The UI uses FontCompiler CAFF assets (version `21.11.05.0034`) and vector fonts (`.dt`, asset type `vfont`, version `12.07.06.0035`, data section at `0x190`). Vector glyphs are triangle meshes in em units with half-float positions and a per-vertex coverage parameter that the title's VectorFont shader pair turns into coverage, drawn one draw call per glyph. `fontmap.xml` maps font names to targets, with per-language fallback adjusters and `_sd` variants for standard-definition output. Font E is used for pause items, B for the help bar and A for body text. Layout (2026-11-21): a character-set block at data +0x340 (glyph count, default character U+25A1 that no font has), a code-point table of (u16 code, u16 glyph) at +0x36C whose size is the largest code point + 1, so slot = code point for all 2,421 glyphs of the 16 fonts, a 72-byte metrics block (buffer sizes, space width, design size 14, baseline offset, Windows/typographic/Mac ascents and descents, EM size) and 40-byte records (code, advance, first vertex byte, vertex count, first index, triangle count, horizontal offset; words +8, +32, +36 constant). Records follow the character list, not code-point order. No kerning (the logs give 0 kerns). Each `*ru` font is a strict superset of its Latin font (237 identical glyphs plus U+0401..U+0451). `Horizon_C` maps to `A`, and `DG6` has no file."""
+how = """Archive listing and `tools/inspect-fh1-ui.py` parsing the fonts and fontmap; frame captures; 2026-11-21 census `tools/re/fonts.py stats` against the FontCompiler logs beside each font."""
 confidence = """confirmed"""
-note = """The vfont glyph encoding is probable."""
-source = """docs/UI_ASSETS.md; tools/inspect-fh1-ui.py parse_vfont, parse_fontmap"""
+note = """The glyph encoding is confirmed by structure over all 16 files and by the frame match; the record words at +8, +32 and +36 and the collision probe are unknown."""
+source = """docs/UI_ASSETS.md; docs/formats/FONTS.md; tools/inspect-fh1-ui.py parse_vfont, parse_fontmap; tools/re/fonts.py"""
+
+[[finding]]
+group = """Strings and fonts"""
+base = """sub_82C53960, 0x82229A00, 0x82229598"""
+name = """font name to file"""
+what = """`sub_82C53960` turns a font target into a file stem: a name equal to one of the eight CJK bitmap names (`CHTB`, `CHSB`, `JPB`, `KORB` and the `H` forms, strings from `0x82229598`) is kept as a bitmap font (kind 2); any other name is formatted with `%s_vector` (`0x82229A00`) as a vector font (kind 1); a null name gives kind 3. The `_AA` suffix and the Cyrillic `ru` choice are added elsewhere, not found. The text renderer's style tag names `colour`, `font_pop` and `font` sit beside these strings as UTF-16 literals."""
+how = """Generated code of the function (string compares and the format call); string listing."""
+confidence = """probable"""
+source = """docs/formats/FONTS.md; docs/formats/STRINGTABLES.md"""
 
 [[finding]]
 group = """Strings and fonts"""
@@ -418,6 +459,16 @@ confidence = """confirmed"""
 note = """Which animation ran fast for the player is still open."""
 source = """docs/NATIVE_PORT_BACKLOG.md NP-3.7"""
 
+[[finding]]
+group = """Movies and camera shots"""
+base = """sub_82653300 (idle orbit)"""
+name = """Autoshow showroom camera phases"""
+what = """After A on a car the showroom camera runs three phases. A sweep in from a low floor-level view takes about 180 route frames; from about 200 to 640 frames the standard three-quarter front view holds with the price and colour bar, slowly orbiting, the camera 6.58 m from the car's origin; from about 680 frames the UI hides and close beauty-camera cuts begin, with different shots at 900, 1200 and 1800 frames. The orbit is nearly but not exactly reproducible: at 390 frames after A, three runs of the Abarth 595 differ by a fraction of a degree of orbit (second or third decimal of the view-projection terms). The Lancia 037 and the Javelin-AMX sit inside that spread in rotation, but their vertical translation is offset from the Abarth's by two to five times the run-to-run spread, consistent with the camera aiming at each car. The built-in immersive-camera mod with its layers at 0 gave a camera within the same spread. B is ignored during the sweep, returns to the car list within 60 frames in the standard view, and in the beauty camera only brings the UI back (a second B then returns to the list); Y (more tokens) also brings the UI back."""
+how = """Captures every 60 frames from 60 to 660 frames after A in M1 pilot routes on v4 (route frames as the render-test runner counts them, uncapped); frame dumps at 390 frames (five runs: Abarth three times, Lancia, Javelin) and about 960 frames (Javelin), compared by clip matrix. M1 bulk runs (2026-11-19): captures every 40 frames from A to A+960 for the Aston Martin DBS (package) and Virage (disc), visible and hidden, with B pressed at several times; camera distance from the view and car matrices of every reference dump."""
+confidence = """confirmed"""
+note = """An earlier note said B in the beauty camera opens a dialog; in these runs a dialog (the buy dialog) appeared only when a route pressed A in the showroom after an ignored B. Phase boundaries are in uncapped runner frames; UI camera shots are scaled by real time (`CUI4AnimatedCamera::Update`), so they may move at another frame rate. The per-car vertical offset is probable, and its source (bounding box, wheelbase or a per-car camera row such as `CameraOverrides`) is not established."""
+source = """docs/formats/AUTOSHOW_REFERENCE.md Camera"""
+
 # ------------------------------------------------------ Input and system UI
 
 [[finding]]
@@ -486,3 +537,45 @@ what = """`sub_82BFBA90` uses `XamInputRawState` and `XNotifyGetNext` with a 16-
 how = """Static reading of the generated code."""
 confidence = """guess"""
 source = """docs/FEATURE_BACKLOG.md FB-2"""
+
+[[finding]]
+group = """HUD and map"""
+base = """MapProfileFullscreen.xml group background; Horizon.zip Map/background"""
+v4 = """same"""
+name = """map background projection"""
+what = """The pause map's background is one painted image in two levels: `low-0-0.xds` (2048x1229) and fifteen 1024-pixel `high-<c>-<r>.xds` tiles (5 columns west to east, 3 rows north to south, drawn within 3,000 m of the view). Both cover X -9583.3 to +9583.3 and Z -6900 to +4600 in the game frame, north (+Z) up: the profile's `Offset` is the south-west corner and its `Size` (11500) the north-south extent, the width following from the 5:3 tiles. So u = (X + 9583.3) / 19166.7 and v = (4600 - Z) / 11500; 3.74 m per high-level pixel."""
+how = """Every `colorado.nav` road drawn over both levels with this projection lies on the painted roads (`tools/re/collectibles.py overlay`); the player's capture pose projects onto the road junction where the car stood, where the pause map capture shows the arrow (by eye)."""
+confidence = """confirmed"""
+source = """docs/specs/FREEROAM_COLLECTIBLES.md The minimal map"""
+
+[[finding]]
+group = """HUD and map"""
+base = """MapProfileFullscreen.xml, MapProfileMinimap.xml, colorado.nav"""
+v4 = """same"""
+name = """map render profiles"""
+what = """The map and minimap draw the roads as vector lines from `colorado.nav` ways tagged `road_type` (dirt, b, a, freeway; none and shortcut are not drawn), not from the texture, plus `colorado.nav` labels and area outlines, and icons from `MapIconSheet.xds` (pause map, 128-pixel cells) or `MapIconSheetSmall.xds` (minimap, 64-pixel cells), 8x8 cells per language. Groups filter on map tags: `activity_type` (flyer, flyer_collected, barnfind, barnfind_collected, race and the other activities), `vehicle_type` (player_local, traffic, ai) and `type` = barn_find_region (the rumour ellipse). The minimap has no background texture: it is a heading-up, tilted view of the vector layers, its icons faded out between 2,400 and 2,800 m."""
+how = """Reading the profiles; captures of the minimap and pause map on the reference save (2026-11-20)."""
+confidence = """confirmed"""
+note = """Heading-up and the tilt are from one frame (probable); the minimap's zoom is not measured."""
+source = """docs/specs/FREEROAM_COLLECTIBLES.md The minimal map"""
+
+[[finding]]
+group = """HUD and map"""
+base = """vtables 0x8204A75C / 0x8204A754 (`CMulliganMenu`), sub_826FA698, sub_826FA8C0, sub_826E08B0, sub_826E8870, scene `921_I_REWIND`"""
+name = """rewind menu controller (`CMulliganMenu` / `921_I_REWIND`)"""
+what = """`CMulliganMenu` drives UI4 scene `921_I_REWIND` (`REWINDING`, `LOOP_REWIND`, `STOP_REWIND`, `HELP_BUTTON_BAR`), starting reverse playback at -1.0x via `CMulliganComponent`, stepping further back on repeat Rewind presses, and holding a 1.0 s settle timer on resume (`sub_826EFD80`, listed under `"UI4 screen openers by slot"`) before closing and reopening slot 85 (`947_HUD`). `ForzaProfile.sch` exposes `Options/Rewind` (HUD `"REWIND MESSAGE"` prompt toggle) and per-device `RewindOnBack` (remaps rewind trigger to `BACK`)."""
+how = """Generated code reading of `CMulliganMenu`, `uiscenes.py stats --scene 921_I_REWIND`, `ForzaProfile.sch`, and `HelpButtons.str`/`InGame.str`."""
+confidence = """confirmed"""
+note = """UI button-enum indices passed into `sub_82C835D8` (`sub_826E8870`) map menu actions to Xbox face buttons; Cancel (`B`) and View Replay (`X`) handler paths are probable from scene strings and `fh1-rewind-sync`."""
+source = """docs/specs/REWIND.md"""
+
+[[finding]]
+group = """Input and system UI"""
+base = """sub_82487650, sub_8249E4D8, media/ControllerRumble.xml"""
+v4 = """media.zip controllerrumble.xml"""
+name = """controller rumble gating, state commit and v4 scaling"""
+what = """`sub_82487650` commits final left/right motor values, shake intensity, and persistent rumble state at `+0..+24`. `sub_8249E4D8(car)` gates gamepad rumble against active driver/profile vibration state (`car + 11664` via `sub_8249E4B8`) and pause/non-gameplay menu state before dispatch to `sub_8310CBC8`. Comparing base `ControllerRumble.xml` against v4 `controllerrumble.xml`: `<Wheel>` (`16` channels) has `0` changes (unscaled); inside `<Controller>`, `35` of `45` changed attributes scale by `1 / 0.6` (`~1.6667x`) while `9` attributes across `4` curves use revised values (`2.08x–6.67x` vs base: `SurfaceBumpiness.LeftMotor` `y1`/`x2`/`y2`, `TireTractionFront.LeftMotor` `y1`/`y2`, `TireTractionFront.RightMotor` `y1`/`y2`, `TireTractionRear.LeftMotor` `y1`/`y2`), preserving two retail v4 XML quirks (`CarToWorldCollisionTime.{Left,Right}Motor.y0 = 0.250000` unscaled and `TireTractionRear.RightMotor` typo `y1="0.0.083335"`)."""
+how = """Generated code reading of `sub_82487650` and `sub_8249E4D8`, plus base-vs-v4 `ControllerRumble.xml` diff."""
+confidence = """confirmed"""
+note = """Exact global `RumbleSetting`/`RumbleScale` scalar offsets and final channel summation order inside `sub_8248AB08` are open."""
+source = """docs/specs/CAMERAS.md"""

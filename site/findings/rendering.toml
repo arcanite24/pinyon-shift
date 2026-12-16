@@ -207,11 +207,28 @@ source = """docs/UPSCALING_BACKLOG.md UP-1.3"""
 [[finding]]
 group = """Frame structure and views"""
 name = """scene turned 180 degrees with reversed depth"""
-what = """The main scene is drawn turned 180 degrees: its clip x and y are the screen's negated, so a screen pixel's scene depth is at the opposite pixel of the 1280x720 surface, and a later pass turns the picture back. Its stored depth is reversed (1 near, 0 at the far plane), but the matrix's clip z is the usual D3D depth; the reversal is 1 minus it, so it comes from the depth range, not the projection. The scene depth is the 1280-pitch `D24FS8` area at EDRAM base `0x400`, one 256-row band per predicated tile."""
-how = """Copying each tile's depth band at its resolve and comparing it with the frame: it matches only turned 180 degrees. Motion vectors from the matrices are right only with the clip x and y negated and z = 1 - stored depth."""
+what = """The main scene is drawn turned 180 degrees: its clip x and y are the screen's negated, so a screen pixel's scene depth is at the opposite pixel of the 1280x720 surface, and a later pass turns the picture back. Its stored depth is reversed (1 near, 0 at the far plane), but the matrix's clip z is the usual D3D depth; the reversal is 1 minus it, so it comes from the depth range, not the projection: every scene draw sets viewport z scale -1 and offset 1 (`PA_CL_VPORT_ZSCALE`/`ZOFFSET`), depth test greater-or-equal (`RB_DEPTHCONTROL` 0x087087E7), and the matrix gives z/w = 0 at 0.3 m and 1 at about 19,957 m. The scene depth is the 1280-pitch `D24FS8` area at EDRAM base `0x400`, one 256-row band per predicated tile; a 1x world depth prepass at EDRAM base 0 is resolved before it. Pixel centres are Direct3D 9's (`PA_SU_VTX_CNTL` pix_center 0)."""
+how = """Copying each tile's depth band at its resolve and comparing it with the frame: it matches only turned 180 degrees. Motion vectors from the matrices are right only with the clip x and y negated and z = 1 - stored depth. RI-0.4 (2026-11-19): register replay of a free-roam frame dump (`world-geometry.py walk_draws`) and the replay's resolved depth against the file geometry; the comparison is best with the game's sample half a pixel right of and below the presented pixel centre."""
 confidence = """confirmed"""
-note = """The register setting that reverses the depth range was not looked up; "comes from the depth range" is inferred from the matrix."""
-source = """docs/UPSCALING_BACKLOG.md UP-1.3; ShiftGlue src/graphics/vulkan/command_processor.cpp kSwapCameraSource"""
+source = """docs/UPSCALING_BACKLOG.md UP-1.3; docs/formats/WORLD_GEOMETRY.md#coordinate-frames-and-draws; ShiftGlue src/graphics/vulkan/command_processor.cpp kSwapCameraSource"""
+
+[[finding]]
+group = """Frame structure and views"""
+name = """Autoshow showroom car passes"""
+what = """In the Autoshow showroom every car geometry draw is a triangle strip in the 4x MSAA main pass: opaque parts (body, interior, steering wheel, mirrors, lights, wheels, rotors and calipers) with depth write on and the stage's clip matrix, then transparent parts (glass, lamp covers) with depth write off and a clip matrix whose translation differs slightly. No car model geometry was found in any depth-only or shadow pass, nor in the stage's mirrored floor group (a view-projection with z negated), so there is no car shadow map and the car is not reflected as geometry; the darkening under the car is a drop-shadow fan drawn with the car's matrix (record "Autoshow drop shadow"). Later rectangle-list and point draws (one into a 640-pitch target) still point a vertex fetch constant at a car buffer; they draw 1 to 3 vertices and are post-processing and query draws, not car geometry. Car draws sample cube maps (the 512 static and 256 dynamic environment cubes, a 64 square glossy cube and a 64 square float SH lookup cube; record "Autoshow car environment maps"), a 32 square all-white shadow mask, a screen-sized 1280x720 texture (the scene colour buffer, bound as `envBackgroundSampler` but switched off by `psUseBackgroundMap` = 0), the car's own atlases (1024 and 2048 square) and small lookup textures. About 1,500 to 1,800 draws make the frame; a 522- or 516-draw group with a translation-free matrix is the sky and background."""
+how = """Frame dumps of three M1 pilot showroom frames on v4 (American Motors Javelin-AMX, Abarth 595 esseesse, Lancia 037 Stradale), read with `world-geometry.py walk_draws`; car draws identified by finding each part's LOD0 vertex pool bytes from the car's `.carbin` files in guest memory; passes by surface info and depth control, textures by fetch constants."""
+confidence = """probable"""
+note = """2026-11-19 (FORMAT-SHOWROOM-LIGHTING): the screen-sized texture is the scene buffer and is not sampled; the cubes are identified in "Autoshow car environment maps". Transparent list: windows blend source alpha over inverse source alpha; lamp covers draw twice, a multiply pass (destination colour, zero) then an additive pass (one, one) with the environment reflection; all transparent draws test depth without writing it."""
+source = """docs/formats/AUTOSHOW_REFERENCE.md Parts and lighting; docs/formats/SHOWROOM_LIGHTING.md"""
+
+[[finding]]
+group = """Frame structure and views"""
+name = """Autoshow showroom car matrices"""
+what = """In the Autoshow showroom a car draw does not project car-space positions directly. Vertex float constants `c8`-`c11` (read as columns) map the decoded model into a body frame with z mirrored, the ride height added to y (0.163 m for the Abarth 595 of 1968) and a small rake; `c136`-`c139` hold the same without translation; `c128`-`c131` map the body frame to clip, so clip = c128-c131 x c8-c11 x position. Opaque car draws share one `c128`-`c131`; the transparent pass (glass, lamp covers) uses a second one that projects about 1.1 px away at the car's edges. The stage's world-space draws share another matrix, related to the body matrix by a rigid transform, which gives the car's place in the stage. The showroom projection has a near plane of about 0.48 m and no far plane (the clip z row is the w row less the near distance), with the viewport's z range reversed as in the main scene. The UI is the triangle lists drawn between the frame's last two EDRAM copies. With the stage, UI and car draws left out, the replayed frame is identical from car to car. The lit lamps' glow is the car's own draws with colour blend ONE + ONE (`RB_BLENDCONTROL0` low bits 0x0101) and depth write off, from the headlight, tail-light glass and some body sub-sections; leaving them out removes the glow around the headlamps. A softer glare around very bright highlights (up to 16 of 255, 60 px out) is not a car draw: leaving out the point, quad, half-resolution and luminance draws after the car does not remove it, so it comes from the final post passes. One rectangle-list draw into the car's colour surface before the stage's draws fills the lower frame with screen-space content (the floor lights' reflection, which animates); the stage's floor covers it in the game's frame, and a replay without the stage shows it, different in each dump."""
+how = """Frame dumps of the showroom frames on v4 (M1 references, 2026-11-19), read with `world-geometry.py walk_draws`; car draws matched by `.carbin` vertex bytes. Projecting each car's drawn LOD0 and cockpit sections with c128-c131 x c8-c11 and rasterising at pixel centres matches the game's coverage of the same parts with IoU 0.988 to 0.996 (five cars); without `c8`-`c11` the IoU was 0.55. Leaving the triangle lists between the last two copies out of a replay removes all of the UI and nothing else."""
+confidence = """confirmed"""
+note = """What sets the per-car rake and the small camera offset is not established. Free-roam car draws read their matrix from `c0`-`c3` instead (see "car world-view-projection constants")."""
+source = """docs/formats/AUTOSHOW_REFERENCE.md Reference files; tools/re/autoshow_dump.py"""
 
 # ---------------------------------------------------------------------------
 # Render targets and EDRAM
@@ -495,6 +512,15 @@ confidence = """confirmed"""
 negative = true
 source = """docs/ANDROID_ODIN_BACKLOG.md Toward 60 fps with shadows"""
 
+[[finding]]
+group = """Shadows"""
+name = """Autoshow drop shadow"""
+what = """The darkening under an Autoshow car is one five-vertex fan per band (centre and four corners, four triangles) on the floor plane of the car's body frame, drawn with the car's matrix before the transparent list: source alpha over inverse source alpha, stencil tested against 0x80, no depth test, sampling a 256x256 8_8_8_8 top-down soft silhouette of the car. Its corners are about 1.02 m either side and -1.85 to +1.86 m along the Abarth 500. The Autoshow `TrackSettings.xml` sets `DropShadowColor` black and `DropShadowOpacityAdjustment` 0.4."""
+how = """M1 frame dump of the Abarth 500 (2026-11-19): index buffer, vertex constants, blend and depth-control registers and the bound texture at the draw; the car-only replay leaves it out."""
+confidence = """probable"""
+note = """The silhouette texture was not found in the player's files, so it is probably rendered at run time; how, and whether the two TrackSettings fields drive it, are open."""
+source = """docs/formats/SHOWROOM_LIGHTING.md#drop-shadow"""
+
 # ---------------------------------------------------------------------------
 # Post effects
 # ---------------------------------------------------------------------------
@@ -516,6 +542,15 @@ what = """By `8246554C` the title has copied the weather preset's bloom scale, i
 how = """Mid-function hook zeroing the value, with on, off and restore captures on desktop and Android."""
 confidence = """confirmed"""
 source = """config/rexglue/analysis/main-xex.toml midasm_hook 0x8246554C; src/pinyon_shift_runtime_hooks.cpp PinyonShiftBloomScale; docs/LOW_SPEC_BACKLOG.md Requested defaults and feature trades; docs/DLC_BACKLOG.md Android bloom default and qualification"""
+
+[[finding]]
+group = """Post effects"""
+name = """Autoshow final composite"""
+what = """In the Autoshow the car is shaded into the 7e3 main pass and resolved to 2_10_10_10 with exponent bias -2, so scene HDR above 4.0 is clipped. The post chain reduces to 320x192, 64x32 and 32x32, writes a 32x32 float exposure result (0.0584 everywhere on the Abarth 500 frame), runs a bright pass at 320x192 with constants (1.0, 1.0, 0.06, 3.0) equal to the `TrackSettings.xml` bloom cutoff, scale and curve gradients, blurs down to 32x32 and back, rewrites the scene, then composites into 2_10_10_10. The composite's constants are the Hable filmic curve from `filmicTone` (white 1.5, A 0.151, B 0.038, C 0.566, then C*B, D*F, D*E and E/F precomputed), a desaturation matrix 0.92 I + 0.08 luminance (`DesaturateAmount`, `DesatLuminosity`), the 16x16x16 grading volume addressed with scale 15/16 and offset 1/32, and `ShadowColor`, `DarkColor`, `LightColor` and `TrackLightMapParams`."""
+how = """Draw-by-draw read of an Abarth 500 M1 frame dump (2026-11-19): render targets, resolves, fetch constants and pixel constants, compared value by value with TrackSettings.xml; the end-to-end grey curve measured from the stored pre-composite values against the reference image."""
+confidence = """probable"""
+note = """Constants confirmed by value; the exact 6-step final composite order (linear scene + bloom -> exposure and Hable filmic tone map -> 16x16x16 3D LUT at 15/16 + 1/32 -> gamma-2 rotated elliptical vignette -> 3x4 colorTransform desaturation/brightness/contrast matrix -> sqrt display encode) and the identity status of `ColorGradingLookup.dds` are now confirmed in `docs/specs/SKY_AND_TOD.md` (closing engine question Q42). The Autoshow scene rewrite's specific role remains open. The measured curve is in FORMAT-SHOWROOM-LIGHTING."""
+source = """docs/formats/SHOWROOM_LIGHTING.md #post-chain; docs/specs/SKY_AND_TOD.md Section 5.5"""
 
 [[finding]]
 group = """Post effects"""
@@ -576,7 +611,8 @@ name = """atmosphere templates"""
 what = """Six fog templates (`NoFog` to `Mountains`), bloom, vignette and colour settings, and 21 grading maps."""
 how = """Archive listing."""
 confidence = """probable"""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems"""
+note = """Full bloom, colour, fog, vignette template fields and `PostProcessingZones_Safe.xml` transitions (`LerpTime` 15..30 s) are specified in `docs/specs/SKY_AND_TOD.md`."""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/specs/SKY_AND_TOD.md"""
 
 
 [[finding]]
@@ -587,7 +623,82 @@ name = """colour grading maps"""
 what = """22 maps, each a 16x16x16 volume DDS (A8R8G8B8, texel bytes B, G, R, A; red varies fastest, then green, then blue); `NormalGrading.dds` is the identity. The loose zones file in `media/tracks/colorado/Ribbon_00` names a map per zone (`GradingMap="Mountains.dds"`). A map added to the archive by a mod and named by an overridden zones file is used: a red/blue swap of the identity turned the red car blue while the HUD kept its colours, so grading applies to the scene only."""
 how = """Archive listing; free-roam route from a pinned seed with and without the mod."""
 confidence = """confirmed"""
-source = """docs/REVERSE_ENGINEERING.md@fc1751fe2a38 Custom content"""
+source = """docs/REVERSE_ENGINEERING.md@fc1751fe2a38 Custom content; docs/specs/SKY_AND_TOD.md"""
+
+[[finding]]
+group = """Post effects"""
+base = """sub_82D505C0, sub_82570E70, sub_82597278, sub_82465460, sub_82465828, sub_82401BB8, sub_82463C28, sub_8246C3B8, sub_82402678, sub_823E53E8, sub_82D4F258"""
+v4 = """sub_82570E70 -> sub_825E6D08, sub_82597278 -> sub_8260E0F0, sub_82465460 -> sub_82494D58, sub_82465828 -> sub_82495120, sub_82401BB8 -> sub_82431B68, sub_82463C28 -> sub_82493520, sub_8246C3B8 -> sub_8249BC48"""
+name = """HDR sqrt encoding, 4-key auto-exposure, 5-level bloom, and final composite order"""
+what = """Every world, vehicle, sky and particle shader writes `sqrt(abs(linear_rgb))` into the Xbox 360 `7e3` HDR scene buffer, resolved to `2_10_10_10` UNORM with exponent bias `-2` (clamping scene linear HDR at `16.0`); post-processing passes square sampled RGB (`c * c`) to recover linear radiance. Auto-exposure runs two `DownSample16XGammaCorrect` linear-average stages (`sub_82463C28`), one 4-tap `sqrt`-space `DownSampleBiased` stage (`sub_8246C3B8`), and `MultiSampleAndAccumulate` (`sub_82465828`), which loops 16 vertical taps along `u = 0.5` on the `64 x 32` buffer using a **1D vertical band** `tonemapWeightRange` (`sub_82570E70` -> `sub_82401BB8`): **`(0.0, 0.0)`** (uniform weight `1.0`) for exterior cameras and **`(0.25, 0.40)`** (cubic Hermite windshield band) for cockpit view. It computes linear arithmetic Rec. 709 luminance `(0.2125, 0.7154, 0.0721)` and blends temporally with **`ToneMapeDelay = 0.075` copied verbatim to `previousFrameAmount`** (`sub_82D505C0` -> `sub_82597278` -> `sub_82465828`, zero `dt` scaling: `L_adapt = 0.925 * L_prev + 0.075 * L_curr`, 30 fps `tau = 0.42725 s`, instant snap when `tonemapReset != 0`). XML exposure keys (`0, 4, 13, 65` exterior; `0, 9, 50, 65` cockpit) are scaled by exact `1 / 255`. World lighting (`sub_82D4F258`) uses pure hemisphere `(HLTopColour, HLBottomColour)` on terrain and `0.7 * HLTop + 0.3 * HLBottom` on props with zero `AmbientColour (0.016)` mix and no shadow dimming of ambient (closing Q110). The final composite executes: (1) linear scene + linear bloom; (2) `exp2(ev_total)` exposure and Uncharted 2 / Hable filmic curve interpolated between day (`W = 1.0`) and night (`W = 11.0`) presets by `DayNightPostProcess`; (3) trilinear 16x16x16 3D LUT at `clamp(C_tm, 0, 1) * (15/16) + (1/32)`; (4) rotated elliptical vignette in gamma-2 (`sqrt`) space; (5) 3x4 `colorTransform` (`sub_82402678`, `sub_823E53E8`); (6) `sqrt` display gamma encode."""
+how = """End-to-end generated PPC dataflow trace from `TrackSettings.xml` (`sub_82D505C0`) to `MultiSampleAndAccumulate` (`sub_82465828`), Xenos shader microcode decode (`0x821AC8E8`, `0x821ABCD8`, `0x821ABE70`, `0x821B5928`, `0x821B5D4C`), and 4-decimal match against `WORLD_MATERIALS.md` daytime constants and the Abarth 500 hardware curve (`MAE = 2.69 / 255`)."""
+confidence = """confirmed"""
+source = """docs/specs/SKY_AND_TOD.md Sections 5 and 8"""
+
+[[finding]]
+group = """Post effects"""
+base = """sub_824FECD0, sub_824EC7A0, sub_824E39D8, sub_824E3900, sub_824E7398, sub_824E7330, sub_824E9CE0, sub_824F1AE0, 0x832DF014"""
+v4 = """sub_824EC7A0 -> sub_82558D98, sub_824E39D8 -> sub_82551EC8, sub_824F1AE0 -> sub_8255D848"""
+name = """PostProcessingZones_Safe.xml zone query, Hermite blend, and out-of-polygon fallback"""
+what = """The post-processing zone manager (`0x832DF014`, loaded by `sub_824FECD0`) tests camera XZ against each zone's 2D triangles in XML order (`sub_824EC7A0` -> `sub_824E39D8` -> `sub_824E3900`, first hit wins). Outside all 152 triangles it returns sentinel **`-1`** (never nearest polygon). Zone transitions (`sub_824E7398`, `sub_824E7330`) use finite-duration cubic Hermite smoothstep `u^2 * (3 - 2*u)` over the entering zone's `LerpTime`, or the **exiting zone's `LerpTime`** when leaving into `-1` (snapping on startup via `FLT_MAX`). Sentinel `-1` resolves to identity fog multipliers (`1.0`, `SunScatterStartDistance = 2000`, `SunScatterRampupDistance = 2000` in `sub_824E9CE0`) and base `TrackSettings.xml` post/bloom/vignette/`ColorGradingLookup[_Night].dds` defaults (`sub_824F1AE0`)."""
+how = """Generated PPC trace of `sub_824EC7A0`, `sub_824E7398`, `sub_824E7330`, `sub_824E9CE0`, and `sub_824F1AE0` cross-checked against `PostProcessingZones_Safe.xml`."""
+confidence = """confirmed"""
+source = """docs/specs/SKY_AND_TOD.md Sections 5.6 and 8"""
+
+[[finding]]
+group = """Post effects"""
+base = """TimeOfDay.xml lightrays, TimeOfDayA.xml LightRaysColour"""
+v4 = """same"""
+name = """two-pass screen-space sun light rays"""
+what = """Screen-space sun shafts are configured by `<lightrays enabled="1" reducedRes="1" sunAnglePower="1.0" intensity="0.5" lengthScale="0.5" depthMultiplier="90.0"/>` in `TimeOfDay.xml` and driven by `LightRaysColour` and `LightRaysIntensity` in `TimeOfDayA.xml` (peaking `0.75` at sunrise `07:22`-`09:34` and sunset `16:00`-`19:00`, `0.0` at noon, and `0.50` at night). Pass 1 marches `8` radial taps toward projected screen-space sun `lightRaySunPos.xy` testing `clamp(1.0 - depth * depthMultiplier, 0, 1)` (sky `1`, foreground `0`). Pass 2 marches `8` more taps over Pass 1 (`64` effective radial samples), applies radial distance falloff and `intensity / 8.0`, and adds `ray * LightRaysColour.rgb` into linear scene radiance before final tone mapping."""
+how = """`TimeOfDay.xml` and `TimeOfDayA.xml` curve inspection cross-checked against the reduced-resolution light-ray pixel shaders."""
+confidence = """confirmed"""
+source = """docs/specs/SKY_AND_TOD.md Section 5.4"""
+
+# ---------------------------------------------------------------------------
+# Sky, time of day and fog
+# ---------------------------------------------------------------------------
+
+[[finding]]
+group = """Sky, time of day and fog"""
+base = """media/tracks/colorado/Ribbon_00/TimeOfDayA.xml, TimeOfDayB.xml, TimeOfDayNeutral.xml"""
+v4 = """same"""
+name = """24-hour time-of-day schedule and preset selection"""
+what = """Colorado's 24-hour clock advances `tod_sec` in `[0, 86400)` (`tod_min = tod_sec / 60` in `[0, 1440)`) using a non-uniform piecewise-constant `TimeSpeed` schedule in `TimeOfDayA.xml` (`110` curves) and `TimeOfDayB.xml` (`88` curves; missing curves fall back to `A`/defaults): `220.0` game s/real s at night (`00:00`-`06:29` and `19:30`-`23:59`, `3.0` real minutes total), `40.0` at sunrise (`06:30`-`08:29`, `3.0` min), `28.0` midday (`08:30`-`16:59`, `18.21` min), and `24.0` at sunset (`17:00`-`19:29`, `6.25` min) — a full 24-hour day takes `1,827.9 s` (`30.46` real minutes). Each time free roam crosses `72,000 s` (`20:00`) without an override, a uniform `[0, 1)` draw below `0.30` (`30%`) picks `TimeOfDayB.xml` for the next cycle (`70%` `TimeOfDayA.xml`). All curves use piecewise-linear interpolation between bracketing keys clamped at endpoints. A single directional light and sky disc swaps between Moon (`SunObjectMoon = 1.0`: `00:00`-`06:28` and `20:03`-`23:59`) and Sun (`0.0`: `06:29`-`20:02`), while `ShadowIntensity` transitions from `+1.0` in daylight through `0.0` (`19:10`) to `-1.0` under moonlight."""
+how = """Parsing all `TimeOfDay*.xml` files and verifying the clock advance, wrapping, pause/target clamping, and `72,000 s` A/B selection logic alongside the time-of-day object (`sub_825CB718`, v4 `0x8265A428`)."""
+confidence = """confirmed"""
+source = """docs/specs/SKY_AND_TOD.md Section 2"""
+
+[[finding]]
+group = """Sky, time of day and fog"""
+base = """sub_82D77278, sub_82473290, sub_82D756A8, sub_82D71DC8, sub_8246F620, sub_823FA680, sub_82D75B90, sub_824733A0, sub_823E8EB8, sub_823E6060, sub_82406030, sub_82D71EB8, sub_82447720"""
+v4 = """sub_82D77278 -> sub_82E392A8, sub_82473290 -> sub_824A2A08, sub_82D756A8 -> sub_82E37A18, sub_8246F620 -> sub_8249EE00, sub_823FA680 -> sub_8242A618, sub_82D75B90 -> sub_82E37E20, sub_824733A0 -> sub_824A2B18, sub_823E8EB8 -> sub_82418F00, sub_82406030 -> sub_82435FE0, sub_82D71EB8 -> sub_82E342F0, sub_82447720 -> sub_82476DE0"""
+name = """procedural real-time sky, Stars.bin constants, cloud divisors, and Moon0-only binding"""
+what = """`CRealtimeSky` (vtable `0x8223A694`, `sub_82D77278`/`sub_82473290`/`sub_82D756A8`) renders into the `sqrt(|linear|)` HDR scene buffer in six ordered sub-passes: (1) atmosphere gradient dome + elliptical sun haze (`SkyDither.xds`); (2) headerless `Stars.bin` (`145,536` B = `9,096` unit vectors + `w` in `[0, 1]`) drawn as `1.0 px` `D3DPT_POINTLIST` in main view only (`sub_823FA680`, no `oPts`/`D3DRS_POINTSIZE`), with **`StarPowers = (0.25, 0.97, 7.0, StarFade)`** (`sub_82D71DC8`) and sidereal rotation on real-time `dt` at **`0.03 deg/real-s`** (`sub_8246F620`) around horizontal XZ axis `(cos 10 deg, 0, sin 10 deg)`; (3) Sun (`Sun.xds`) or **`Moon0.xds` only** (`sub_82D71EB8` formats `"Moon%d.xds"` with hardcoded `0` and `sub_82447720` constant-folded `NUM_MOON_PHASES = 1`; `Moon1..4.xds` are never loaded or bound); (4) two scrolling far cloud layers (`sub_823E8EB8`/`sub_823E6060`/`sub_82406030`, default speed `(9, 9)`) advancing on real-time `dt` with divisor **`1 / 3600`** (`diff_uv` `0.4 * speed / 3600` tiled `5.0x`, `mask1/2` `speed / 3600` tiled `1.01x` and `3.20x`, mask taps **averaged** `0.5*(m1+m2)`); (5) two rotating close lit dome cloud layers (`sub_82D75B90`/`sub_824733A0`, init phases Front `0.5`, Back `0.0`) advancing on real-time `dt` with divisor **`1 / 3600`** (revolutions per real hour); and (6) sky horizon fog skirt."""
+how = """Archive inventory of `realtimesky.zip`, `Stars.bin` binary verification, generated PPC trace of `CRealtimeSky` sub-objects and `.rdata` float loads, plus Xenos microcode decode of `Star_VS/PS` (`0x82182DF8`/`0x82157518`), `CloseCloud_VS` (`0x82181C68`), and `FarCloud_VS/PS` (`0x82182420`/`0x82156BA8`)."""
+confidence = """confirmed"""
+source = """docs/specs/SKY_AND_TOD.md Sections 3 and 8"""
+
+[[finding]]
+group = """Sky, time of day and fog"""
+base = """sub_823F97E8, sub_825CB718, TimeOfDayA.xml, dynamicpost.zip Tracks/Colorado/Fog_Templates.xml"""
+v4 = """sub_823F97E8 -> sub_82429780"""
+name = """world atmospheric fog (distance, height, sun scatter, and 0.01 density scale)"""
+what = """Opaque and alpha-blended world shaders evaluate atmospheric fog per vertex (`WorldFog_VS` `0x82159CA8` / `WorldFog2_VS` `0x82161EA8`) and pass `(fog_inscatter.rgb, transmittance)` to the pixel shader, applied in linear HDR immediately before `sqrt`. `sub_823F97E8` packs `FogConsts.w = FogDensity * zoneDensity * 0.01` (`0x82000CCC`), giving exact distance transmission `exp2(-max(dist_m - FogStartDistance, 0) * FogDensity * zoneDensity * 0.01)`, multiplied by smoothstep altitude fade (`1 - smoothstep(height_start, height_end, world_pos.y) * height_fade_amount`; Colorado baseline `200 m` to `4000 m`, `0.90` fade) and distance-ramped Mie-like sun in-scattering (`pow(dot(view_dir, sun_dir), FogSunScatterPower)`, baseline `5.0`)."""
+how = """Generated PPC trace of `sub_823F97E8` (`.rdata` constant `0x82000CCC = 0.01f`), track vertex-shader microcode decode (`0x82159CA8`, `0x82161EA8`), and `TimeOfDayA.xml` / `Fog_Templates.xml` inspection."""
+confidence = """confirmed"""
+source = """docs/specs/SKY_AND_TOD.md Sections 4 and 8"""
+
+[[finding]]
+group = """Sky, time of day and fog"""
+base = """GLOW_SPRITE_VS, GLOW_SPRITE_PS, Light_Map, EmissiveMapSampler"""
+v4 = """same"""
+name = """night world lighting: Light_Map, staggered emissive props, and street-light glows"""
+what = """Three coordinated night-lighting mechanisms follow the `SwitchOnLights` curve (`0.0` during `08:02`-`18:50`, ramping to `1.0` across `18:50`-`19:34`, holding `1.0` overnight, ramping down `07:40`-`08:02`): (1) baked sRGB DXT1 `Light_Map` atlases (sampler slot 7 on `_LM` effects) add `Light_Map.rgb * max(EmissiveSwitchOnThreshold.y, c3.w)` into the **diffuse irradiance sum before albedo multiplication** (before fog and `sqrt`), contributing zero in full daylight unless `c3.w > 0`; (2) emissive building and prop shaders (`EmissiveMapSampler`, slot 3) test `EmissiveSwitchOnThreshold.x >= ModelData.x` per instance so windows turn on gradually across dusk and off across dawn; (3) street-light and festival-lamp glow billboards (`GLOW_SPRITE_VS`/`GLOW_SPRITE_PS`) apply the same per-lamp threshold test with `LookFadeValues` view-cone falloff and `g_GradientSampler` 1D colour ramp."""
+how = """Track and prop pixel-shader microcode analysis (`_LM`, `H_BLND*`, `H_ROAD*`, `H_VBLND*`, emissive props, `GLOW_SPRITE_*`) combined with `TimeOfDayA.xml` `SwitchOnLights` curve and `Light_Map` texture census."""
+confidence = """confirmed"""
+note = """Corrected 2026-12-03: track `_LM` microcode proves `Light_Map` sums into diffuse irradiance before albedo multiplication rather than post-albedo."""
+source = """docs/specs/SKY_AND_TOD.md Section 6; docs/formats/WORLD_MATERIALS.md"""
 # ---------------------------------------------------------------------------
 # Render scenarios
 # ---------------------------------------------------------------------------
@@ -929,6 +1040,25 @@ source = """docs/native-renderer/archive/REFLECTION_MIPMAP_REPLACEMENT.md Runtim
 
 [[finding]]
 group = """Shaders, textures and models"""
+base = """0x82239850, 0x8223987C (path formats); 0x822284F4, 0x82228514 (cube-face blit technique names, used by sub_82C3C4A8)"""
+name = """Autoshow car environment maps"""
+what = """Autoshow car shaders (effect `media/shaders/Cars/shaders_ui_v16.fxobj`) bind five environment textures. `envStaticSampler` is the 512x512 ten-level 8_8_8_8 cube loaded from the track's `staticcarcubemap.xpr` (an XPR2 file with one `TXCM` resource, `StaticCarCubemap_HDR_1`); the path formats are the track folder plus `staticCarCubemap.xpr` and a numbered variant. `envSampler` is the 256x256 dynamic cube, cleared every frame, resolved to six faces and mipped with no geometry drawn into it, and decoding to black (the Autoshow `TrackSettings.xml` sets `DynamicCubemap` 0). Both are LogLuv-encoded (`psStatCubeLogLuvDecode` and `psDynCubeLogLuvDecode` are 1). `specularCubemapSampler` is a 64x64 one-level LogLuv cube, a blurred environment weighted by `SpecularCubeScalar` (1 for metallic paint, 0 otherwise). The vertex shader's `shLookupCubemapSampler` is a 64x64 16_16_16_16_FLOAT cube holding the constant and linear SH basis per direction, (1.1807, -2.0449 y, 2.0449 z, -2.0449 x). The executable also names specular, blurred, ambient and SH lookup cubemap textures, and LogLuv and plain techniques that blit a lighting cube face from a cube map."""
+how = """M1 frame dumps (2026-11-19, ten cars): fetch constants at each car draw, sampler names from the effect's constant tables matched by microcode bytes; the static cube's guest memory compared byte for byte with the file's payload (base level and mip region); texels decoded; Ghidra string search on the base executable."""
+confidence = """confirmed"""
+note = """How the 64x64 glossy cube is made is open: a cosine-power lobe over the decoded static cube correlates only 0.76 to 0.79 in log luminance. The other track folders and media/tracks carry their own staticcarcubemap.xpr. v4 addresses not mapped."""
+source = """docs/formats/SHOWROOM_LIGHTING.md"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+name = """Autoshow car shader parameters"""
+what = """Measured Autoshow car shader constants, the same on ten cars unless noted. Global: `psLightDirWS` (-0.5145, 0.8575, 0), the normalised negated `ShadowLightDirection` (0.6, -1, 0) of the Autoshow `TrackSettings.xml` (`OverrideShadowLightDirection` 1); `shDirectionalColour` 0.6525 grey (0.87 `iblSunColor` x 0.75); `shDirectionalLightI` the light direction in the SH basis; `shHemisphericalLightR/G/B` ambient SH coefficients with more light from below; `MinShadowValue` 0.75; `StaticEnvLightmapDampner` 0.85 and `DynamicEnvLightmapDampner` 0.3; `psFogColor` 0.5. Paint: `PaintColor` the colour row converted to linear, `FresnelIndex` 1.55 (table default 1.65), `FresnelScalar` 0.9, `reflectionScaler` 1, `SpecularCubeScalar` equal to the row's `Metallic` flag, flake terms off (`MetalScale` 0), `psDeferredHeadlightEnable` 0, `useStaticCubeMap` 1. Glass: `FresnelIndex` 4.35, `FresnelScalar` 0.7, `GlassColor` alpha 0.29, `SpecularPower` 133, `SpecularAmount` 0. Lamp-cover additive pass: `Glancing` 0.4, `Direct` 0.1, `FresnelPower` 5."""
+how = """Pixel and vertex float and bool constants at each car draw in M1 frame dumps (2026-11-19), named through the D3D constant tables in shaders_ui_v16.fxobj; values compared with TrackSettings.xml and the cars' colour rows."""
+confidence = """confirmed"""
+note = """Which 0.75 factor (filmic exposure, or iblDirectScale x iblDirectScaleCar) scales the key light, and how the hemispherical coefficients are computed, are open. The shading equations were not recovered."""
+source = """docs/formats/SHOWROOM_LIGHTING.md"""
+
+[[finding]]
+group = """Shaders, textures and models"""
 name = """car glass and paint shaders"""
 what = """In free roam a traffic car's glass and paint draw into the 7e3-as-16 HDR target, whose bloom resolves spread their output. The car shader jumps over a predicated cube fetch, with a texture fetch deciding the predicate. The HDR paint and glass shaders depend on the Xenos rule that 0 times infinity is 0."""
 how = """Frame dumps bisected with draw skips, null fetches and per-draw logs; audit of the translated shaders."""
@@ -972,11 +1102,11 @@ source = """docs/ANDROID_ODIN_BACKLOG.md Player reports on SMOOTH 60, EDRAM pass
 group = """Shaders, textures and models"""
 base = """0x82417418"""
 name = """procedural models"""
-what = """`proceduralGeometry::CProceduralModels` owns procedurally placed items (vegetation, crowds and props) drawn through display lists; its per-record helper `0x82417418` is where each record can be read. One point-to-point race event produced no vegetation items, so the family is absent in some events."""
-how = """RTTI, construction and destruction traces; scene capture runs."""
+what = """`proceduralGeometry::CProceduralModels` owns procedurally placed items (vegetation, crowds and props) drawn through display lists; its per-record helper `0x82417418` is where each record can be read. One point-to-point race event produced no vegetation items, so the family is absent in some events. Its data comes from kind-7 .pgeo tiles: the instance matrices there are the placements of fences, trees and other local-space render models."""
+how = """RTTI, construction and destruction traces; scene capture runs; for the data source, the RF-7 placement match and memory snapshot (2026-11-19)."""
 confidence = """probable"""
-note = """What a record's mesh and material are is not established."""
-source = """docs/native-renderer/RESEARCH.md Procedural models, visibility and batching, Rayman and scene-native era"""
+note = """What a record's mesh and material are is not established; the model ID lists in the .pgeo model records are the lead."""
+source = """docs/native-renderer/RESEARCH.md Procedural models, visibility and batching, Rayman and scene-native era; docs/formats/WORLD_GEOMETRY.md#pgeo-tiles"""
 
 [[finding]]
 group = """Shaders, textures and models"""
@@ -1095,3 +1225,93 @@ how = """Per-draw readback of the depth surface on the UHD 620 and the RTX 4080 
 confidence = """confirmed"""
 note = """Only the night replay and the race route were bisected."""
 source = """docs/D3D11_BACKLOG.md Where it stands (Intel viewport fix); ShiftGlue d3d11_viewport_fit_targets"""
+
+[[finding]]
+group = """Light glows"""
+name = """Autoshow lamp and highlight glow"""
+what = """The soft glow round an Autoshow car's nearest headlamp, and round other hot spots such as a stage light caught on a window frame, is not a sprite or flare geometry and does not use lamp positions. No showroom lamp is lit (`psDeferredHeadlightEnable` 0 on every car draw); the bright lamps are the lamp covers' additive environment-reflection pass, which writes HDR values far above 1. The glow is spread over the screen by a post pass after the main pass, most likely the bloom chain (bright pass with cutoff 1.0 at 320x192, blur, composite add)."""
+how = """Hidden replays of the DBS M1 dump (2026-11-19): the car-only image minus the same without the car's additive draws loses 13,522 mask pixels, all round the left headlamp, though those draws write only inside their parts. The Abarth 500 glow falls smoothly from about 8/255 to 1/255 over 100 px with the far background unchanged. No car-matrix draw other than the drop-shadow fan is non-model geometry."""
+confidence = """probable"""
+note = """Which post pass adds it is open: the per-frame bloom scale is zeroed in these runs and the glow remains. Test: null the composite's bloom input, then skip the scene rewrite, in a hidden replay."""
+source = """docs/formats/SHOWROOM_LIGHTING.md#lamp-and-highlight-glow-engine-question-q11"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+id = """pgeo-resource-classes"""
+base = """sub_82E1E998, sub_82E099D0, sub_82E1CCD8, sub_82E1C868, sub_82DFD6A0, sub_82E0B280, sub_82E126E8, sub_823F9618, sub_824136F0, sub_824511A0, sub_82E1CDC8, sub_82E1C9A0, sub_82E0D240, sub_82E1FD00, sub_824170D8, sub_82417418, sub_82417BC0"""
+v4 = """sub_82E1E998 -> sub_82EE0998, sub_82E1CCD8 -> sub_82EDEE18, sub_82E1C868 -> sub_82EDE9A8, sub_82DFD6A0 -> sub_82EBF838, sub_82E0B280 -> sub_82ECD418, sub_823F9618 -> sub_824295B0, sub_82E1CDC8 -> sub_82EDEF08, sub_82E1C9A0 -> sub_82EDEAE0, sub_82E0D240 -> sub_82ECF3D8, sub_82E1FD00 -> sub_82EE1D00, sub_824170D8 -> sub_82447088"""
+name = """procedural-geometry resource, kind factory, and zero grass-shell shaders"""
+what = """The `.pgeo` (`OEGP`) factory (`sub_82E1E998`) switches on the kind enum at `+0x30` across all 9 classes: `0` `CProceduralPoints`, `1` `CProceduralBillboards`, **`2` `CProceduralVegetation`** (`sub_82E1CCD8`/`sub_82E1C868`, vt `0x82002AAC`, `3,199` Colorado tiles), `3` `CProceduralCharacters` (`1,783`), `4` `CProceduralAnimatedObject` (`33`), `5` `CProceduralAnimatedScene` (`202`), `6` `CProceduralLightGlows` (`278`), **`7` `CProceduralModels`** (`sub_82E1CDC8`/`sub_82E1C9A0`, vt `0x82002B5C`, `2,031` tiles), and `8` `CProceduralLightMaps` (`444`). **Zero grass-shell or fur-shell shaders exist** across all 173 track `.fxobj` and 203 embedded shaders: ground grass/weeds come exclusively from kind-2 `CProceduralVegetation` (`sub_82DFD6A0` surface + `sub_82E0B280` rules, `7,201` batches, `8,376,010` quads, 100% `vegType = 0` screen-facing billboards), scattered on stream-in (`sub_82E126E8`, POSIX LCG + `sqrt(r2)` barycentric sampling) into 16-byte GPU quads rendered via 9 embedded `PROC_VEGETATION*` shaders (`sub_823F9618` -> `sub_824136F0` -> `sub_824511A0`, A2C `RB_COLORCONTROL = 0xAA000014`, depth-prepass `clip(a*fade - 0.5)`, collapse-to-zero distance culling, no wind sway, globals `0x832B9C98..CC`). Kind-7 `CProceduralModels` (`sub_82E0D240`, `sub_82E1FD00` LOD/crossfade, `sub_824170D8`->`sub_82417418`->`sub_82417BC0`) drives 3D prop/tree instances and 27 embedded `PROC_MODEL_BILLBOARD*` 40-byte quad shaders; 3D tree wind lives in `TREE_DIFF_OPAC_DIRLIGHT_2_2SD.fxobj` and `DIFF_TREEBEND_1.fxobj` (4-harmonic Crysis triangle-wave sway)."""
+how = """Generated PPC trace of `sub_82E1E998` and all kind-2/kind-7 loaders and submitters, byte-exact parse of all 3,199 Colorado kind-2 `.pgeo` tiles, full shader census of 173 track `.fxobj` + 203 embedded `.updb` shaders, and `freeroam.fh1frame` draw verification."""
+confidence = """confirmed"""
+source = """docs/specs/GRASS_AND_VEGETATION.md; docs/formats/WORLD_GEOMETRY.md#pgeo-tiles"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+base = """sub_82C2A6B8, sub_82C2A1E0, sub_82C29380, sub_82442060, sub_8245BBF0, sub_82450440, sub_82DEFE88, sub_82DEAFA0, 0x834446C8, 0x834446CC, 0x834446D0"""
+v4 = """sub_82C2A6B8 -> sub_82CEAEA8, sub_82C2A1E0 -> sub_82CEA9D0, sub_82C29380 -> sub_82CE9BA8, sub_82442060 -> sub_82472280, sub_82450440 -> sub_8247FAF8, sub_82DEAFA0 -> sub_82EAD218"""
+name = """world terrain/road shader equations and global 32x32 fallback textures for unbundled type-1 records"""
+what = """Track `.fxobj` microcode (`H_BLND1*`/`2*`/`2B*`/`3*`, `H_ROAD*`, `H_VBLND*`, `ADD_DIFF_OPAC_RGBA`) establishes: (1) `aoFactor = 0.05 + 0.95 * AO.g` multiplies both direct sun diffuse and hemisphere ambient (not specular/headlights); (2) `Light_Map.rgb * max(EmissiveSwitchOnThreshold.y, c360_3.w)` sums into diffuse irradiance before albedo multiply; (3) opaque `H_BLND*`, `H_ROAD*`, and non-decal `H_VBLND*` multiply albedo by `COLOR0.a^2`; (4) `H_BLND3*` uses `w_C = saturate(Splat.g) * Blend_C.a`, `H_BLND2B*` uses `Splat.g`, and `_NORM1`/`_NORM2` variants without `NM1` or `MASK` sample no normal map; (5) `H_ROAD*` computes noise-modulated `w_AB`/`w_C` via `c360_4` and `_BLEND_` skirts fade with `(1 - saturate(COLOR0.b)) * (1 - smoothstep(100, 200, dist))`. Startup `sub_82C2A6B8` creates three 32x32 `A8R8G8B8` fallback textures (`sub_82C2A1E0`): `0x834446C8` solid black linear, `0x834446CC` solid black sRGB, and `0x834446D0` solid white linear (used for disabled shadow masks in `sub_82442060`). For the 1,327 unbundled type-1 texture records (only 59 referenced in Colorado `.rmb.bin`, 0 drawn in `freeroam.fh1frame`), `sub_82DEFE88` -> `sub_82DEAFA0` resolves `NULL`, and the sampler binder `sub_8245BBF0` substitutes solid black (`0x834446C8`)."""
+how = """CTAB extraction and Xenos microcode decode of Colorado track `.fxobj` effects, Colorado `.pvs`/`.rmb.bin` unbundled type-1 census, and generated PPC trace of `sub_82C2A6B8`, `sub_82DEFE88`, `sub_82DEAFA0`, and `sub_8245BBF0`."""
+confidence = """confirmed"""
+source = """docs/formats/WORLD_MATERIALS.md"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+base = """sub_823F8DB8, sub_82DE90E0, sub_8245D680, sub_82413DA0, sub_82462440, LAKE_ANIM_NORM_OPAC_REFL_3.fxobj"""
+v4 = """sub_823F8DB8 -> sub_82428D50, sub_82462440 -> sub_82491CD8"""
+name = """lake water shader (LAKE_ANIM_NORM_OPAC_REFL_3) and CPU world uniform uploader"""
+what = """Only one lake effect ships in Forza Horizon 1 (`LAKE_ANIM_NORM_OPAC_REFL_3.fxobj`, 34 Colorado materials, 5 alpha-blended draws + 2 reflection/depth draws in `freeroam.fh1frame`, Z-write ON, `SRC_ALPHA`/`INV_SRC_ALPHA`, back-face cull). The VS applies vertical sine wave displacement `vc360_3.x * COLOR0.r * sin(wrap_pi(10 * COLOR0.a - 5 + vc360_3.y * TimeGain.x))`. The PS scrolls `NormalMapA` (`s1`) and `NormalMapB` (`s2`), merges them with a Photoshop Overlay blend, samples environment cubemap `s0` (no planar refraction or depth-buffer shoreline fade), blends deep/shallow tints (`c360_1`/`c360_2`) by Fresnel, adds high-exponent sun glint (`c360_3.x * sunColor.w`), and outputs `alpha = lerp(COLOR0.g, 1.0, fresnel)`. `sub_823F8DB8` -> `sub_82DE90E0` (`sub_8245D680` defaults) -> `sub_82413DA0` (`sub_82462440`) writes global world VS (`+1920 + r*16`) and PS (`+6016 + r*16`) shadow constants (`TimeGain` `c249`, `V2LightmapColor2` `c248`, `RoadSpecularParams2` `c224`, `sunDir` `c250`, `sunColor` `c251`, `ambColor` `c221`; `SunGainScale` `PS c214` stays `0`)."""
+how = """Exhaustive track shader census, CTAB + Xenos microcode decode of `LAKE_ANIM_NORM_OPAC_REFL_3.fxobj`, `freeroam.fh1frame` draw/register inspection, and generated PPC trace of `sub_823F8DB8`..`sub_82413DA0`."""
+confidence = """confirmed"""
+source = """docs/specs/WATER_SHADERS.md"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+base = """sub_82D91088, sub_82DAE4C8, sub_82D92620, sub_82D92768, sub_82DAB540, sub_82D92820, sub_82DD3A30, sub_82DD8930, sub_82DD97F0, sub_82D9BDA0, 0x832B4170"""
+v4 = """sub_82D91088 -> sub_82E53328, sub_82DD97F0 -> sub_82E9BDF0, sub_82D9BDA0 -> sub_82E5E030"""
+name = """car visual damage 10x10x10 voxel grid, k_10_11_11 morph shader, and CarDamageTextures PS wipe"""
+what = """Exterior car deformation and paint scrapes are driven by a `10 x 10 x 10` car-space voxel grid (`32,000` B GPU buffer on `vf89` `damageStream`, 8 corners/cell ordered per `0x832B4170`) combined with the `.carbin` 4-byte per-vertex **`k_10_11_11`** signed-normalized crush tail (`vf90` `morphStream`, doubled `* 2.0` to `[-2, +2] m`). `shaders_v16.fxobj` `VS#0` trilinearly samples `damageStream`, scales by `MorphDamageScale = 6.0` and `TextureDamageScale = 1.0` (`0.03` hood/cockpit, loaded from `GlobalCarAttribs.xml` by `sub_82D91088`), displaces `pos + morph_t * morph` (leaving normals untouched), and exports `tex_t` in `o1.w`. `PS#258` performs an alpha-threshold wipe over static `damage_LOD0.xds`/`damage.xds` (`DamageSpecularKillAmount = 0.7`, `DamageEnvironmentKillAmount = 0.2`); `PS#293` overlays `Shared/glass_texture.xds` via `glassdamageAmount[40]`; `PS#287` masks lamp lenses with `DamageLightsSampler.a` when `tex_t > 0`. On impact, `sub_82DD3A30` -> `sub_82DAB540` evaluates the 4-point MPH->`(radius, amount)` curve (`sub_82DAE4C8`/`sub_82D92620`), blends voxel corners asymptotically (`sub_82D92768`, with exact algebraic inverse for rewind), triggers glass shatter at `part_dmg > 0.005` (`sub_82DD8930`, `sub_82DD97F0`), and `sub_82D92820` mirrors the voxel lookup on CPU for lamp `crush_offset / 256`."""
+how = """Generated PPC trace of visual damage and rewind functions, 176-car base `.carbin`/`.xds` census, and Xenos microcode decode of `shaders_v16.fxobj` `VS#0`, `PS#258`, `PS#287`, and `PS#293`."""
+confidence = """confirmed"""
+source = """docs/specs/VEHICLE_DAMAGE.md"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+name = """Cockpit interior and mirror shaders"""
+what = """The cockpit model's interior techniques colour a surface with the `interior_LOD0` texel (slot 1, `CockpitInteriorHiSampler`) at UV0 through the sub-section's UV0 transform, times one per-technique scalar, then the usual car lighting: `CockpitPlasticPaintScale` (plastic 0.5, mottled 0.35, gauge_emissive 1.0), `CockpitPaintScale` (bump_plastic 0.3) or `PaintScale` (cloth, solid 0.5). These are effect defaults that a car's ShaderSettings.xml may override. There is no colour constant, no database colour column and no per-material colour in the carbin sub-section bytes. The interior shaders have no slot-0 sampler: a body atlas bound there is left from an earlier draw. The effect's `uv1CompressionFactors` is the carbin's UV0 transform; plastic, mottled and gauge_emissive fetch only UV0, while cloth, solid, metal and the bump techniques also fetch UV1. On the R34 the texels at the transformed UV0 are near black (the dash plastic averages sRGB 24, 22, 24; the wheel 11, 9, 11), apart from the headliner (about 160) and metal trim. The mirror techniques sample `mirrorSamplerDefault` with `mirrorUsesCubeMap` off and a per-mirror horizontal band (`mirrorRightMinX` 0.7 to `MaxX` 1.0; middle 0 to 1). In the showroom the band reads a 32x32 texture of zeros."""
+how = """Showroom frame dump of the HPD Rally Fit (M1 keep set, 2026-11-20 dump, read 2026-11-21): pixel and vertex constants, bool constants, texture fetch constants and shader microcode at each cockpit draw. Constants were named through the constant tables of shaders_ui_v16.fxobj, matched on the whole microcode, and the draws were tied to sub-sections by vertex-pool bytes and index counts. The vertex fetch offsets were read from the vertex shaders. The interior pixel shader's use of the scale was read from its microcode. The R34 texels were decoded from its interior_LOD0.xds at every cockpit sub-section's vertices, with and without the transform and with V flipped (only the transformed, unflipped read gives the dark dash). No R34 cockpit dump was taken."""
+confidence = """confirmed"""
+note = """Confirmed: the shader inputs, constants, UV0 on plastic, mottled and gauge_emissive, and the R34 texels. Probable: UV0 for the two-UV techniques, the defaults applying to the R34, and a rear-view render target while driving. Mirrors while driving were not dumped. The `HalfRateMirror` render setting and the per-mirror bands suggest that one rear-view target is shared and cut into bands; the interim is flat near-black. The left mirror's band constants were not read (0.3 sits in `shaders_v16.fxobj` alongside `mirrorLeftMinX`), the meaning of the interior texel alpha outside plastic is open, and no v4 or base addresses were taken."""
+source = """docs/formats/CARS.md Cockpit interior and mirrors; docs/specs/CAR_LAMPS.md"""
+
+[[finding]]
+group = """Light glows"""
+base = """sub_824A3558, sub_8249E340, sub_8249E2D0, sub_824D0878, sub_824E0FC0, sub_82418FE0"""
+name = """car lamp activation rules and shader channels"""
+what = """Vehicle lighting is updated in `sub_824D0878` and pushed to `ICarPresentation` in `sub_824A3558`. Brake lamps light (`1.0`) when both processed brake (`CCarDynamics+3080+4`) and driver service-brake input (`CCarDynamics+3904+4`) are strictly `> 0.0` (handbrake at `+16` is separate and does not light brake lamps); AI vehicles latch a 15-tick hold counter on rising edges. Reverse lights when `CCarDynamics+2240` (gear) equals `0`. Automatic headlamps (`sub_8249E340`) turn on when world time (`+10488`) is `< 29400` s (08:10) or `> 67800` s (18:50), staggered by a per-frame random draw, and are suppressed by `sub_8249E2D0` while a pop-up headlamp clip progress is `< 1.0`. DRLs default to `1` in `sub_824E0FC0` and stay on; `drlwhiteswitch` multiplies by `1 - HeadLightAmount` in the pixel shader. `sub_82418FE0` uploads `dynamicLightsAmount` (`c58`: brake, reverse, left/right indicator), `dynamicLights2` (`c108`: headlight, fullbeam, DRL, fog), and `dynamicLights3` (`c109`: left/right indicator mode active, sidelights). Passive cover techniques (`detail_glass_red/amber/clear`, `head_light`, `reflector`) never read `dynamicLights*`."""
+how = """Generated PowerPC translation of the simulation and presentation bridge plus Xenos pixel-shader disassembly of all 254 techniques in `media/shaders/Cars/shaders_v16.fxobj` and a 240-car census."""
+confidence = """confirmed"""
+note = """`CCarDynamics` offsets (`+2240` gear, `+3904` controls) and `time_of_day.seconds` (`+10488`) are confirmed unchanged in v4 (`config/mod/fh1-offsets-v4.toml`); the six function addresses are not yet mapped to v4."""
+source = """docs/specs/CAR_LAMPS.md"""
+
+[[finding]]
+group = """Light glows"""
+base = """sub_8245C198, sub_82DD2CB0, sub_82471BA8"""
+name = """carbin lamp points, glow sprites, and projected road headlights"""
+what = """`sub_8245C198` reads the exterior `.carbin` 32-byte lamp-point array (`3,299` points across `240/240` official cars) and submits additive glow sprites to `CLightGlowManager` (`headlight_glow_1..7.xds`). Byte `+21` is the channel mask: `0x01` front headlamps (`HeadLightAmount`), `0x02` running tail lamps (`HeadLightAmount`), `0x04` brake (`BrakeLightAmount`), `0x08` indicators gated by side byte `+20` (`0x01` left, `0x02` right), and `0x10` reverse (`ReverseLightAmount`). Radius is byte `+25 / 128.0` m, direction is `3 x i16 / 32767.0`, inner/outer cone angles are bytes `+30/+31` in degrees, and bytes `+27..29` apply a body-damage offset scaled by `1/256.0` m. `sub_82DD2CB0` picks one of 8 preset blocks when color/size/cone/texture fields are default. `sub_82471BA8` collects up to 24 active cars with headlamps on, averages their left and right headlamp mounts, copies the per-kind beam tint selected in `sub_8245C198`, and submits them to the deferred road projection pass (`headlight_beam_dip.xds`)."""
+how = """Generated PowerPC translation of `sub_8245C198`, `sub_82DD2CB0`, and `sub_82471BA8` cross-checked against all 240 official exterior `.carbin` files and `media/carlights/*.xds`."""
+confidence = """confirmed"""
+note = """v4 function addresses are not yet mapped; the 8 glow preset tables and projected headlight frustum constants remain open (`docs/specs/CAR_LAMPS.md` Section 8)."""
+source = """docs/specs/CAR_LAMPS.md"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+base = """sub_824D5818, sub_82DD4CC0, sub_82DD4BD0"""
+v4 = """sub_82543E70"""
+name = """cockpit steering-wheel rotation and analog gauge calibration"""
+what = """`sub_824D0878` computes the cockpit steering wheel angle by scaling the front road-wheel steer angle by a speed-dependent multiplier and `SteeringWheelAngleScale` (`0.75` in `GlobalCarAttribs.xml`) with gain and deg/s slew limiting. `sub_824D5818` submits five analog gauge channels to `SetAnalogGaugeInformation` (`sub_82DD4CC0`): speed (`m/s`), engine RPM, fuel, boost relative to `14.7` psi, and rate-limited power (`W * 0.1341022`). Each channel passes through `sub_82DD4BD0`, a piecewise-linear calibration table evaluator returning a normalized needle position in `[-1, 1]` for the cockpit `_min`/`_mid`/`_max` needle parts. Emissive dial and needle techniques (`gauge_emissive*`, `gauge_needle`) multiply `CockpitGaugeEmissiveSampler` by `CockpitGaugesEmissive` and `dynamicLights2.x` (`HeadLightAmount`)."""
+how = """Generated PowerPC translation of `sub_824D0878`, `sub_824D5818`, `sub_82DD4CC0`, and `sub_82DD4BD0`, plus `Shared/GlobalCarAttribs.xml`, `Shared/ShaderSettings/Normal.xml`, and `shaders_v16.fxobj` microcode."""
+confidence = """confirmed"""
+note = """v4 `sub_82543E70` corresponds to `sub_824D5818` (from the simulation-loop call graph in `site/findings/threads.toml`); `sub_82DD4CC0` and `sub_82DD4BD0` are not yet mapped on v4. Steering-wheel speed multiplier table constants remain open (`docs/specs/CAR_LAMPS.md` Section 8)."""
+source = """docs/specs/CAR_LAMPS.md"""

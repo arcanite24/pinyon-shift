@@ -57,6 +57,8 @@ graph and the title's travel locks; GPS requests use the position action on
 the guest thread. [Travel destination contracts and qualification](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/research/TRAVEL_DESTINATIONS.md)
 describe the base/v4 arguments and the remaining checks.
 
+In-gameplay time rewind (`Mulligan`, [SPEC-REWIND](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/specs/REWIND.md)) maintains an 8-slot keyframe ring (`143,360` bytes per slot) capturing every `2.5` s starting `10` s after race start, scrubs backwards at `-1.0x` through `921_I_REWIND` (skipping `2` keyframes when pressed within `1.0` s of the latest capture), settles for `1.0` s on resume while marking the lap uncertified, ducks audio through `<Rewind>` and `<RewindDSPConfig>`, and awards `+20%` difficulty bonus only when Rewind is OFF (`+0%` when ON).
+
 {{findings:systems/Gameplay systems}}
 
 ## AI opponents
@@ -66,6 +68,12 @@ Each event names an AI skill, temperament and rubber-band row per opponent diffi
 Pinyon Shift's **AI OPPONENTS** setting ([Playing](playing.md#ai-opponents)) rewrites the per-car config right after the spawn call fills it, so the same change works on the base game, the title update and every platform without touching the database. "The player" below is the best-placed human for the rubber band and catch-up and the worst-placed one for the torque boost (`sub_82B73600` and `sub_82B736A0` over the 8 human slots at `0x83338740`); in single player both are the player (probable). Gaps are track distance in metres (`sub_82B73498`), positive when the AI is ahead.
 
 {{findings:systems/AI opponents}}
+
+## Race rewards
+
+A finished career race pays a share of the event's prize by place and mode, rounded to two significant figures, and festival races add wristband points for an improved place only. Turning Rewind OFF adds `+20%` difficulty bonus (`+0%` when ON, skipped in non-standard session mode `3`). The result goes to two profile tables (best place per race and per event) and to the profile's stat counters.
+
+{{findings:systems/Race rewards}}
 
 ## Wheel force feedback
 

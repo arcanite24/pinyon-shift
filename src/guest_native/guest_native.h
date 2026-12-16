@@ -111,6 +111,19 @@ void RecordSummary();
 // FNV-1a 64 over guest code bytes, as stored in Replacement.
 uint64_t HashGuestCode(const uint8_t* code, uint32_t size);
 
+// Optional native FMV stereo PCM callback (48 kHz interleaved L/R floats) mixed
+// directly into FmodFrameSource without triggering guest XAudio2 voice hand-back.
+using NativeFmvAudioFn = int (*)(void* user, float* out_interleaved_lr, int frames);
+void SetNativeFmvAudioSource(NativeFmvAudioFn fn, void* user);
+bool IsNativeFmvAudioActive();
+
+// Optional Shift Engine native ForzaTech audio engine stereo PCM callback
+// (48 kHz interleaved L/R floats). When active during pure driving, replaces
+// guest FMOD ring output with a smooth 512-sample crossfade and freezes guest
+// FMOD's ring cursor so guest FMOD/XMA2 idle at ~0% CPU.
+void SetNativeAudioEngineSource(NativeFmvAudioFn fn, void* user);
+bool IsNativeAudioEngineActive();
+
 }  // namespace pinyon_shift::guest_native
 
 #if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4

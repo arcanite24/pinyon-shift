@@ -13,6 +13,9 @@
 
 #include <cstdint>
 
+#include <SDL3/SDL_audio.h>
+#include <SDL3/SDL_init.h>
+
 #include <rex/audio/downmix.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -23,12 +26,17 @@
 #include "guest_native/guest_native.h"
 #include "pinyon_shift_diagnostics.h"
 
-// On by default on Android and Linux (the Steam Deck); off on Windows and macOS, where
-// 5.1 speaker setups are common.
+// On by default on Android and Linux (the Steam Deck); on Windows and macOS,
+// auto-detection below enables stereo whenever the default playback device has
+// <= 2 channels so stereo headphones/speakers skip 5.1 DSP work.
 REXCVAR_DEFINE_BOOL(pinyon_shift_fmod_stereo, REX_PLATFORM_LINUX, "Pinyon Shift",
-                    "Mix the game's audio in stereo instead of 5.1 (FMOD's speaker mode, set "
-                    "before it starts; NN-4.2). Saves mixer CPU on stereo devices; a 5.1 "
-                    "speaker setup loses its surround channels")
+                    "Force the game's audio to mix in stereo instead of 5.1 (FMOD's speaker "
+                    "mode, set before it starts; NN-4.2). Saves mixer CPU on stereo devices; "
+                    "a 5.1 speaker setup loses its surround channels")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(pinyon_shift_fmod_stereo_auto, true, "Pinyon Shift",
+                    "Automatically mix FMOD in stereo when the host audio output device has "
+                    "at most 2 channels, keeping 5.1 on surround setups")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
 extern "C" REX_FUNC(PINYON_GUEST_NATIVE_JOIN(__imp__sub_, PINYON_GUEST_NATIVE_PICK(82F86298,
@@ -64,7 +72,24 @@ bool InitInStereo(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-bool StereoEnabled() { return REXCVAR_GET(pinyon_shift_fmod_stereo); }
+bool HostOutputIsStereo() {
+  const bool was_init = (SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) != 0;
+  if (!was_init && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+    return false;
+  }
+  SDL_AudioSpec spec{};
+  const bool ok =
+      SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr) &&
+      spec.channels > 0;
+  return ok && spec.channels <= 2;
+}
+
+bool StereoEnabled() {
+  if (REXCVAR_GET(pinyon_shift_fmod_stereo)) return true;
+  if (!REXCVAR_GET(pinyon_shift_fmod_stereo_auto)) return false;
+  static const bool auto_stereo = HostOutputIsStereo();
+  return auto_stereo;
+}
 
 Replacement fmod_init_replacement = {
     .name = "fmod.init_stereo",

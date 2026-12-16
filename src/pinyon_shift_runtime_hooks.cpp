@@ -63,6 +63,7 @@
 #include "dev_options.h"
 #include "dlc_token_unlocks.h"
 #include "hud_toggle.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "dlc_treasure_map.h"
 #include "ui/music.h"
 #include "dlc/rally_progress.h"
@@ -104,6 +105,9 @@ REXCVAR_DEFINE_BOOL(fh1_render_test_rally_ai_driver, false, "Pinyon Shift",
 REXCVAR_DEFINE_INT32(pinyon_shift_physics_trace, 0, "Pinyon Shift",
                      "Diagnostic: record every car's speed, rpm, gear and controls as "
                      "fh1.physics_trace every this many frames (0 off)");
+REXCVAR_DEFINE_BOOL(pinyon_shift_camera_trace, false, "Pinyon Shift",
+                    "Diagnostic (base game): record the player car's pose and the driving "
+                    "camera's view and chase state every frame as fh1.camera_trace");
 REXCVAR_DEFINE_BOOL(pinyon_shift_car_challenge_gate_probe, false, "Pinyon Shift",
                     "Diagnostic (v4): pass 1000 Club's LIVE and Forza-server checks to "
                     "trace what its challenges need offline")
@@ -903,8 +907,9 @@ void PinyonShiftCompleteOpeningMovie(PPCRegister& r3, PPCRegister& r30,
   // Only boot splash intros are skipped. Completing every XMedia stream also
   // ended the title's PressStart.wmv loop, leaving zeroed (green) or stale
   // (noisy) video planes behind the Press Start and single-player menus.
-  const bool skip = OpeningMovieSkipRequested() &&
-                    g_opening_movie_is_splash.load(std::memory_order_acquire);
+  const bool skip = (OpeningMovieSkipRequested() &&
+                     g_opening_movie_is_splash.load(std::memory_order_acquire)) ||
+                    pinyon_shift::native_renderer::forzatech_bridge::ConsumeNativeFmvFinished();
   if (skip) {
     // This is the XMedia facade's normal end-of-stream result. Returning it
     // through the title's own wrapper runs the ordinary movie-finished event
@@ -963,6 +968,8 @@ void PinyonShiftObserveGuestFileOpen(std::string_view guest_path) {
   }
   const bool splash = path.find("splash_intros") != std::string::npos;
   g_opening_movie_is_splash.store(splash, std::memory_order_release);
+  pinyon_shift::native_renderer::forzatech_bridge::ObserveMovieOpened(
+      path, OpeningMovieSkipRequested() && splash);
   pinyon_shift::fh1_render_test::ObserveMovieOpened(path);
   if (OpeningMovieSkipRequested()) {
     pinyon_shift::diagnostics::RecordEvent(
@@ -4152,6 +4159,10 @@ void PinyonShiftTraceUiPauseOwnerInit(PPCRegister& r1, PPCRegister& r3,
 // Action 17 uses an existing stock dispatch path during this probe.
 void PinyonShiftUiCompanionPauseModel(PPCContext& context, uint8_t* base,
                                      PPCRegister& r3) {
+  if (PinyonShiftGuestRangeReadable(r3.u32, 420) &&
+      LoadGuestU32(r3.u32) == kPauseMenuVtable) {
+    pinyon_shift::native_renderer::forzatech_bridge::SetPauseMenuOpen(true);
+  }
   if (UiExperimentModeValue() != UiExperimentMode::kSceneCompanions ||
       !pinyon_shift::fh1_render_test::Enabled() ||
       pinyon_shift::platform::EnvironmentVariable(
@@ -4334,6 +4345,7 @@ static void TraceUiCompanionPauseLifetime(std::string_view phase, uint32_t owner
 }
 
 void PinyonShiftUiCompanionPauseDestroy(PPCRegister& r3) {
+  pinyon_shift::native_renderer::forzatech_bridge::SetPauseMenuOpen(false);
   if (UiExperimentModeValue() == UiExperimentMode::kSceneCompanions &&
       pinyon_shift::fh1_render_test::Enabled() && g_ui_companion_owner == r3.u32) {
     const auto status = g_ui_companion_api.SceneClosing(g_ui_companion_scene);
@@ -6436,6 +6448,7 @@ static void QueuePhysicsTrace() {
     // "|". Driver 0 is the player, 1 a race AI, 4 the cars around free
     // roam; the vector's order changes as cars come and go.
     std::string cars;
+    std::string poses;
     uint32_t count = 0;
     for (uint32_t entry = begin; entry < end; entry += 4) {
       const uint32_t car = pointer(entry, cd::kDriverType + 4);
@@ -6444,7 +6457,7 @@ static void QueuePhysicsTrace() {
       const uint8_t gear = LoadGuestU8(dyn + cd::kGear);
       const uint32_t controls = dyn + cd::kControls;
       if (!cars.empty()) cars += '|';
-      cars += fmt::format("{}:{:08X}:{}:{:.3f}:{:.0f}:{}:{:.2f}:{:.2f}:{:.2f}", (entry - begin) / 4,
+      cars += fmt::format("{}:{:08X}:{}:{:.3f}:{:.0f}:{}:{:.2f}:{:.2f}:{:.4f}", (entry - begin) / 4,
                           car, int32_t(LoadGuestU32(car + cd::kDriverType)),
                           LoadGuestF32(dyn + cd::kSpeed),
                           LoadGuestF32(dyn + cd::kEngineSpeed) * cd::kRadPerSecToRpm,
@@ -6452,12 +6465,99 @@ static void QueuePhysicsTrace() {
                           LoadGuestF32(controls + cd::kControlGas),
                           LoadGuestF32(controls + cd::kControlBrake),
                           LoadGuestF32(controls + cd::kControlSteer));
+      // index:x:y:z:mass:path:light:fx:fz:vx:vz per car (SPEC-TRAFFIC,
+      // SPEC-RACE-AI steering): the body's world position (m), its mass
+      // (100 kg units), the step path word (0 = full dynamics step), the
+      // light-step byte, the x and z of the body's forward axis and the
+      // body's world velocity in x and z (m/s).
+      const uint32_t body = dyn - 0xAD0u;
+      if (PinyonShiftGuestRangeReadable(body, 0x5040)) {
+        if (!poses.empty()) poses += '|';
+        poses += fmt::format("{}:{:.2f}:{:.2f}:{:.2f}:{:.3f}:{}:{}:{:.5f}:{:.5f}:{:.3f}:{:.3f}",
+                             (entry - begin) / 4, LoadGuestF32(body + 0x4EA0),
+                             LoadGuestF32(body + 0x4EA4), LoadGuestF32(body + 0x4EA8),
+                             LoadGuestF32(body + 0x160), LoadGuestU32(body + 2756),
+                             LoadGuestU8(body + 20520), LoadGuestF32(body + 0x90),
+                             LoadGuestF32(body + 0x98), LoadGuestF32(body + 0xC0),
+                             LoadGuestF32(body + 0xC8));
+      }
       ++count;
     }
     pinyon_shift::diagnostics::RecordEvent("fh1.physics_trace", {
         {"frame", fmt::format("{}", frame)}, {"t_ms", fmt::format("{:.1f}", t_ms)},
         {"mode", fmt::format("{}", mode)},
-        {"count", fmt::format("{}", count)}, {"cars", cars}});
+        {"count", fmt::format("{}", count)}, {"cars", cars}, {"poses", poses}});
+  });
+}
+
+// SPEC-CAMERAS chase capture (Q51): every frame, the player car's body
+// pose and the world's first camera controller: its mode (+8), its view
+// matrix (+0xF0, world to camera, four float4 rows) and vertical FOV in radians
+// (+0x130), and floats +0xC0..+0x140 of the active camera (+0x14), which
+// for a chase camera hold its eye (+0xD0), look-at (+0xE0), heading
+// (+0xF0), height spring (+0xF8, +0xFC) and slope hold time (+0x100),
+// and floats +0x20..+0xC0, the summed outputs of its camera layers.
+// tools/re/chase.py reads it.
+static void QueueCameraTrace() {
+  if constexpr (pinyon_shift::fh1::kTitleUpdateV4) return;
+  if (!REXCVAR_GET(pinyon_shift_camera_trace)) return;
+  static uint64_t host_frames = 0;
+  ++host_frames;
+  const uint64_t frame = pinyon_shift::fh1_render_test::Enabled()
+                             ? pinyon_shift::fh1_render_test::CurrentFrame()
+                             : host_frames;
+  pinyon_shift::mod::EnqueueHostGuestTask([frame] {
+    namespace cd = car_dynamics;
+    auto pointer = [](uint32_t field, uint32_t size) -> uint32_t {
+      if (!PinyonShiftGuestRangeReadable(field, 4)) return 0;
+      const uint32_t value = LoadGuestU32(field);
+      return value && PinyonShiftGuestRangeReadable(value, size) ? value : 0;
+    };
+    auto floats = [](uint32_t base, uint32_t count) {
+      std::string out;
+      for (uint32_t i = 0; i < count; ++i) {
+        if (i) out += ',';
+        out += fmt::format("{:.5f}", LoadGuestF32(base + 4 * i));
+      }
+      return out;
+    };
+    const uint32_t holder = pointer(FH1_ADDR(0x832DF024u), 8);
+    const uint32_t manager = holder ? pointer(holder + 4, 56) : 0;
+    const uint32_t world = manager ? pointer(manager + 4, 0x100) : 0;
+    if (!world) return;
+    const uint32_t controller = pointer(world + 0xFC, 0x140);
+    if (!controller) return;
+    const uint32_t camera = pointer(controller + 0x14, 0x140);
+    const uint32_t begin = LoadGuestU32(world + 128);
+    const uint32_t end = LoadGuestU32(world + 132);
+    if (end < begin || end - begin > 4 * 64 || !PinyonShiftGuestRangeReadable(begin, end - begin)) return;
+    std::string car_fields;
+    for (uint32_t entry = begin; entry < end; entry += 4) {
+      const uint32_t car = pointer(entry, cd::kDriverType + 4);
+      if (!car || int32_t(LoadGuestU32(car + cd::kDriverType)) != 0) continue;
+      const uint32_t dyn = pointer(car + cd::kInterface, cd::kWheels + 4 * cd::kWheelStride);
+      if (!dyn) continue;
+      const uint32_t body = dyn - 0xAD0u;
+      if (!PinyonShiftGuestRangeReadable(body, 0x5040)) continue;
+      std::string contact;
+      for (uint32_t w = 0; w < 4; ++w)
+        contact += fmt::format("{}{}", w ? "," : "",
+                               LoadGuestU8(dyn + cd::kWheels + w * cd::kWheelStride + cd::kWheelContact));
+      // position; x, y, z axes (rows +0x70, +0x80, +0x90); velocity (+0xC0)
+      car_fields = fmt::format("{};{},{},{};{};{:.4f};{}", floats(body + 0x4EA0, 3),
+                               floats(body + 0x70, 3), floats(body + 0x80, 3),
+                               floats(body + 0x90, 3), floats(body + 0xC0, 3),
+                               LoadGuestF32(dyn + cd::kSpeed), contact);
+      break;
+    }
+    pinyon_shift::diagnostics::RecordEvent("fh1.camera_trace", {
+        {"frame", fmt::format("{}", frame)},
+        {"mode", fmt::format("{}", LoadGuestU32(controller + 8))},
+        {"view", floats(controller + 0xF0, 16)},
+        {"fov", fmt::format("{:.6f}", LoadGuestF32(controller + 0x130))},
+        {"cam", camera ? floats(camera + 0xC0, 32) : std::string()},
+        {"layers", camera ? floats(camera + 0x20, 40) : std::string()},
+        {"car", car_fields}});
   });
 }
 
@@ -6927,6 +7027,7 @@ void PinyonShiftTraceFrameTelemetry(PPCRegister& r28, PPCRegister& r31) {
   QueueRallyRaceTrace();
   QueueCarTelemetry();
   QueuePhysicsTrace();
+  QueueCameraTrace();
   pinyon_shift::head_tracking::Update();
   // frame.tick for mods: their guest tasks, then the hook.
   pinyon_shift::mod::RunGuestTasks();
@@ -7401,12 +7502,72 @@ void PinyonShiftAiTraceDrive(PPCRegister& r3) {
        {"torque", fmt::format("{:.3f}", LoadGuestF32(controller + 216))},
        {"skill_id", fmt::format("{}", static_cast<int32_t>(LoadGuestU32(config + 280)))},
        {"rubber_band_id", fmt::format("{}", static_cast<int32_t>(LoadGuestU32(config + 368)))}});
+  // SPEC-RACE-AI speed planner (Q53): once per driver, its planner scalars
+  // (+0x88..+0xA0) and the three 40-entry capacity tables the constructor
+  // sub_82B8F368 fills from the car dynamics (lateral +552, braking +576,
+  // forward +600; data pointer at +12, count at +16), with the car's mass
+  // (body +0x160, body = dynamics interface at driver +800 minus 0xAD0).
+  const uint32_t driver = LoadGuestU32(skill + 68);
+  if (!PinyonShiftGuestRangeReadable(driver, 0x3A0)) return;
+  {
+    static std::mutex dumped_mutex;
+    static std::unordered_map<uint32_t, bool> dumped;
+    std::lock_guard lock(dumped_mutex);
+    if (dumped[driver]) return;
+    dumped[driver] = true;
+  }
+  auto table = [&](uint32_t base) {
+    const uint32_t data = LoadGuestU32(driver + base + 12);
+    const int32_t count = static_cast<int32_t>(LoadGuestU32(driver + base + 16));
+    std::string out;
+    if (count <= 0 || count > 64 || !PinyonShiftGuestRangeReadable(data, uint32_t(count) * 4)) return out;
+    for (int32_t i = 0; i < count; ++i) {
+      if (i) out += ',';
+      out += fmt::format("{:.4f}", LoadGuestF32(data + uint32_t(i) * 4));
+    }
+    return out;
+  };
+  const uint32_t dynamics = LoadGuestU32(driver + 800);
+  const float mass = PinyonShiftGuestRangeReadable(dynamics - 0xAD0u, 0x200)
+                         ? LoadGuestF32(dynamics - 0xAD0u + 0x160) : 0.0f;
+  std::string scalars;
+  for (uint32_t off = 0x88; off <= 0xA0; off += 4) {
+    if (!scalars.empty()) scalars += ',';
+    scalars += fmt::format("{:.4f}", LoadGuestF32(driver + off));
+  }
+  pinyon_shift::diagnostics::RecordEvent(
+      "ai.tables", {{"controller", Hex32(controller)}, {"driver", Hex32(driver)},
+                    {"skill_id", fmt::format("{}", static_cast<int32_t>(LoadGuestU32(config + 280)))},
+                    {"mass", fmt::format("{:.3f}", mass)},
+                    {"drivetrain", fmt::format("{}", PinyonShiftGuestRangeReadable(dynamics, 0xA00)
+                                                          ? static_cast<int32_t>(LoadGuestU32(dynamics + 0x9D8)) : -9)},
+                    {"scalars_88_a0", scalars}, {"lateral", table(552)},
+                    {"braking", table(576)}, {"forward", table(600)}});
 }
 
 // Which path gave the AI their skills: the event's AISkill<difficulty>
 // columns (sub_826098B8) or the profile's dynamic Main/AISkill
 // (sub_8261FB48); and the post-race dynamic difficulty update
 // (sub_8261C3B8). Entry hooks, for the same trace.
+// Grid order (Q53): sub_8260AF78 fakes each race participant's PI from the
+// player's (sub_825F7098 / sub_825F6FE0, seeded by the entry's +8 word) and
+// stores it at entry +20; the grid is then ordered by it (PIWithPlayerLast).
+// Logs the whole 60-byte entry so the seed, the car and the order can be read.
+void PinyonShiftAiTraceFakedPi(PPCRegister& r29, PPCRegister& r30, PPCRegister& f1) {
+  if (!REXCVAR_GET(pinyon_shift_ai_trace)) return;
+  const uint32_t entry = r30.u32;
+  if (!PinyonShiftGuestRangeReadable(entry, 60)) return;
+  std::string words;
+  for (uint32_t i = 0; i < 60; i += 4) words += fmt::format("{:08X},", LoadGuestU32(entry + i));
+  pinyon_shift::diagnostics::RecordEvent(
+      "ai.faked_pi", {{"entry", fmt::format("{:08X}", entry)},
+                      {"index", fmt::format("{}", r29.u32 / 60)},
+                      {"seed", fmt::format("{}", LoadGuestU32(entry + 8))},
+                      {"faked_pi", fmt::format("{:.5f}", f1.f64)},
+                      {"old_pi", fmt::format("{:.5f}", LoadGuestF32(entry + 20))},
+                      {"words", words}});
+}
+
 void PinyonShiftAiTraceEventSkills(PPCRegister&) {
   if (REXCVAR_GET(pinyon_shift_ai_trace)) {
     pinyon_shift::diagnostics::RecordEvent("ai.assign", {{"path", "event"}});
@@ -8170,6 +8331,7 @@ static void UpdateMapView() {
   const bool game_recent = game != 0 && frame - game <= 2;
   const bool map_recent = map != 0 && frame - map <= 3;
   const bool game_gone = game == 0 || frame - game > 30;
+  pinyon_shift::native_renderer::forzatech_bridge::SetMapViewActive(map_recent && !game_recent);
   // The map's view keeps running in free roam once opened, so only the
   // gameplay view decides; the map just makes the switch immediate.
   const bool now_narrow = narrow ? !game_recent
@@ -8178,6 +8340,7 @@ static void UpdateMapView() {
   narrow = now_narrow;
   g_narrow_view.store(narrow, std::memory_order_relaxed);
   g_narrow_view_for_feedback.store(narrow, std::memory_order_relaxed);
+  pinyon_shift::native_renderer::forzatech_bridge::SetNarrowView(narrow);
   const bool open = narrow;
   std::function<void(bool)> callback;
   {
@@ -8192,8 +8355,13 @@ void PinyonShiftSetMapViewCallback(std::function<void(bool open)> callback) {
   g_map_view_callback = std::move(callback);
 }
 
+bool PinyonShiftIsNarrowView() {
+  return g_narrow_view.load(std::memory_order_relaxed);
+}
+
 void PinyonShiftSetViewportAspectScale(float scale) {
   g_viewport_aspect_scale.store(scale, std::memory_order_relaxed);
+  pinyon_shift::native_renderer::forzatech_bridge::SetViewportAspectScale(scale);
 }
 
 void PinyonShiftCameraFieldOfView(PPCRegister& f1) {

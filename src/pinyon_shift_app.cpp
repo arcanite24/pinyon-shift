@@ -52,6 +52,8 @@
 #include <SDL3/SDL_video.h>
 #endif
 
+#include "native_audio/forzatech_audio_bridge.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "native_renderer/guest_output_renderer.h"
 #include "native_renderer/shader_capture.h"
 #include "pinyon_shift_diagnostics.h"
@@ -120,6 +122,10 @@ REXCVAR_DEFINE_BOOL(pinyon_shift_windows_hdr, false, "Display",
                     "Windows: turn HDR on for the game's display while the game runs, and "
                     "back off when it closes (a display already in HDR is left on)")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_disable_eco_qos, true, "Pinyon Shift",
+                    "Windows 11: disable EcoQoS power throttling so GPU recorder and worker "
+                    "threads are not relegated to throttled efficiency states")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_BOOL(pinyon_shift_save_backups, true, "Pinyon Shift",
                     "Copy the save files to <state>/backups/saves after the title writes them "
                     "(restore from SETTINGS > PROFILE > SAVE BACKUPS)")
@@ -973,6 +979,9 @@ void PinyonShiftApp::OnPostInitLogging() {
 }
 
 void PinyonShiftApp::OnPreSetup(rex::RuntimeConfig& config) {
+  pinyon_shift::platform::ApplyProcessPerformancePolicy(
+      REXCVAR_GET(pinyon_shift_disable_eco_qos));
+  pinyon_shift::platform::ApplyAndroidThreadQoS(true);
   rex::system::SetHostGpuLossHandler(&OnHostGpuLoss);
   // The window title and the F3 overlay name this release and its commits.
   rex::ui::SetBuildLabel(pinyon_shift::diagnostics::BuildLabel());
@@ -1547,6 +1556,7 @@ void PinyonShiftApp::OnPostSetup() {
       overlays.insert(overlays.begin(), std::move(*mix));
     }
   }
+  std::vector<std::filesystem::path> forzatech_overlays = overlays;
   if (!overlays.empty()) {
     for (auto& root : overlays) root = LongHostPath(root);
     constexpr const char* kGameMount = "\\Device\\Harddisk0\\Partition1";
@@ -1620,6 +1630,27 @@ void PinyonShiftApp::OnPostSetup() {
       runtime() ? runtime()->graphics_system() : nullptr);
   pinyon_shift::native_renderer::InstallShaderCapture(
       runtime() ? runtime()->graphics_system() : nullptr);
+  {
+    pinyon_shift::native_renderer::forzatech_bridge::MountConfig ft_mount;
+    ft_mount.game_root = game_data_root();
+    const auto& state_root = pinyon_shift::diagnostics::StateRoot();
+    std::error_code ec;
+    const auto tu_dir = pinyon_shift::fh1::kTitleUpdateV4 ? (state_root / "title-update-v4")
+                                                          : (state_root / "update");
+    if (std::filesystem::exists(tu_dir, ec)) ft_mount.tu_path = tu_dir;
+    const auto dlc_dir = state_root / "dlc";
+    if (std::filesystem::exists(dlc_dir, ec)) ft_mount.dlc_dir = dlc_dir;
+    ft_mount.mod_roots = std::move(forzatech_overlays);
+    pinyon_shift::native_renderer::forzatech_bridge::Install(
+        runtime() ? runtime()->graphics_system() : nullptr, ft_mount);
+    pinyon_shift::native_audio::forzatech_audio_bridge::MountConfig ft_audio_mount;
+    ft_audio_mount.game_root = ft_mount.game_root;
+    ft_audio_mount.tu_path = ft_mount.tu_path;
+    ft_audio_mount.dlc_dir = ft_mount.dlc_dir;
+    ft_audio_mount.cache_dir = state_root / "cache" / "shift-audio";
+    ft_audio_mount.mod_roots = ft_mount.mod_roots;
+    pinyon_shift::native_audio::forzatech_audio_bridge::Install(ft_audio_mount);
+  }
 #if REX_HAS_VULKAN
   if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
     if (auto* provider = dynamic_cast<rex::ui::vulkan::VulkanProvider*>(
@@ -1948,6 +1979,9 @@ bool PinyonShiftApp::OnWindowCloseRequested() {
   // ReXGlue 0.9 deliberately hard-exits after accepting a window-close
   // request, so OnDestroy/OnShutdown are not reached on that path. Record the
   // clean qualification boundary before allowing the SDK to terminate.
+  pinyon_shift::native_audio::forzatech_audio_bridge::Uninstall();
+  pinyon_shift::native_renderer::forzatech_bridge::Uninstall(
+      runtime() ? runtime()->graphics_system() : nullptr);
   pinyon_shift::native_renderer::UninstallShaderCapture(
       runtime() ? runtime()->graphics_system() : nullptr);
   // The same hard exit skips everything OnShutdown would do for players' data
@@ -2035,6 +2069,9 @@ void PinyonShiftApp::OnShutdown() {
   save_backups_.reset();
   ExportSaveSync();
   pinyon_shift::fh1_render_test::Stop();
+  pinyon_shift::native_audio::forzatech_audio_bridge::Uninstall();
+  pinyon_shift::native_renderer::forzatech_bridge::Uninstall(
+      runtime() ? runtime()->graphics_system() : nullptr);
   pinyon_shift::native_renderer::UninstallShaderCapture(
       runtime() ? runtime()->graphics_system() : nullptr);
   pinyon_shift::native_renderer::UninstallGuestOutputRenderer(

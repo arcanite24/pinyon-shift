@@ -2,6 +2,7 @@
 
 #include "native_renderer/d3d_census.h"
 #include "native_renderer/d3d_draw.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 
 #include "fh1_guest_address.h"
 #include "pinyon_shift_runtime_hooks.h"
@@ -191,12 +192,13 @@ void KeepShadowsOff(rex::memory::Memory* memory) {
 void ApplyRenderSettings() {
   auto* memory = rex::system::kernel_state()->memory();
   std::lock_guard<std::mutex> lock(render_scenarios_mutex);
-  const float rate = float(REXCVAR_GET(pinyon_shift_fh1_env_map_rate));
+  const bool native_bypass = forzatech_bridge::ShouldBypassGuest3dDisplayLists();
+  const float rate = native_bypass ? 0.0f : float(REXCVAR_GET(pinyon_shift_fh1_env_map_rate));
   if (rate != applied_env_rate) {
     for (const RenderScenario& scenario : render_scenarios) SetEnvMapRate(memory, scenario, rate);
     applied_env_rate = rate;
   }
-  if (!REXCVAR_GET(pinyon_shift_fh1_shadows) && !CarLightsOn()) {
+  if (native_bypass || (!REXCVAR_GET(pinyon_shift_fh1_shadows) && !CarLightsOn())) {
     KeepShadowsOff(memory);
   } else if (shadows_skipped) {
     for (const RenderScenario& scenario : render_scenarios) {
@@ -234,6 +236,7 @@ void PinyonShiftObserveGraphicsFrame() {
   title_emitter_calls = title_emitter_time_ns = title_packet_count = 0;
   title_first_packet_ns = title_last_packet_ns = 0;
   rex::perf::TraceCriticalPath("source_frame", int64_t(title_emitter_frame));
+  pinyon_shift::native_renderer::forzatech_bridge::ObserveVdSwap(title_emitter_frame);
   D3dCensusFrame();
   D3dDrawFrame();
 }

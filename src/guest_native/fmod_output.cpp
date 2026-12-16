@@ -225,6 +225,19 @@ struct State {
   std::atomic<uint64_t> phase_errors{0};
   std::atomic<uint64_t> observations{0};
   std::atomic<uint64_t> moved_while_native{0};
+
+  // Optional native FMV stereo PCM callback mixed directly into front L/R
+  // without triggering guest XAudio2 voice hand-back.
+  std::mutex fmv_audio_mutex;
+  NativeFmvAudioFn fmv_audio_fn = nullptr;
+  void* fmv_audio_user = nullptr;
+  std::atomic<bool> fmv_audio_active{false};
+
+  // Optional Shift Engine native audio engine stereo PCM callback (Stage 3b).
+  std::mutex native_engine_mutex;
+  NativeFmvAudioFn native_engine_fn = nullptr;
+  void* native_engine_user = nullptr;
+  std::atomic<bool> native_engine_active{false};
 };
 
 State& S() {
@@ -377,8 +390,15 @@ std::string RingProblem(const FmodOutput& fmod, uint32_t flags, uint32_t play_be
 // LoopLength +24, LoopCount +28, pContext +32.
 bool ObserveSubmit(PPCContext& ctx, uint8_t* base) {
   CaptureBase(base);
+  if (static_cast<uint32_t>(ctx.lr) != kFmodSubmitReturn) {
+    if (S().fmv_audio_active.load(std::memory_order_acquire)) {
+      ctx.r3.u64 = 0;  // Suppress guest XMedia audio voice while native FMV owns audio.
+      return true;
+    }
+    TouchApi();
+    return false;
+  }
   TouchApi();
-  if (static_cast<uint32_t>(ctx.lr) != kFmodSubmitReturn) return false;
   const uint32_t voice = ctx.r3.u32;
   const uint32_t buffer = ctx.r4.u32;
   if (!voice || !buffer) return false;
@@ -439,13 +459,20 @@ bool ObserveSubmit(PPCContext& ctx, uint8_t* base) {
 // Start(this, Flags, OperationSet).
 bool ObserveStart(PPCContext& ctx, uint8_t* base) {
   CaptureBase(base);
-  TouchApi();
   const uint32_t voice = ctx.r3.u32;
   if (voice && voice == S().fmod_voice.load(std::memory_order_acquire)) {
+    TouchApi();
     S().fmod_started.store(true, std::memory_order_release);
     ResetObservations();
   } else if (IsSourceVoice(base, voice)) {
+    if (S().fmv_audio_active.load(std::memory_order_acquire)) {
+      ctx.r3.u64 = 0;  // Suppress guest XMedia audio voice while native FMV owns audio.
+      return true;
+    }
+    TouchApi();
     AddStarted(voice);
+  } else {
+    TouchApi();
   }
   return false;
 }
@@ -750,9 +777,56 @@ class FmodFrameSource final : public rex::audio::HostFrameSource {
         ++fallbacks_;
       }
       if (mode_ != Mode::kGuest) {
-        ReadBlock(s.host_counter.load(std::memory_order_relaxed), frame, true);
-        s.host_counter.fetch_add(kBlock, std::memory_order_acq_rel);
+        const bool want_engine =
+            (mode_ == Mode::kNative) && s.native_engine_active.load(std::memory_order_acquire);
+        const bool need_engine_pcm = want_engine || (native_engine_fade_ > 0.0f);
+        float eng_lr[kBlock * 2]{};
+        bool got_engine = false;
+        if (need_engine_pcm) {
+          got_engine = PullNativeAudioEngine(eng_lr);
+          if (!got_engine) native_engine_fade_ = 0.0f;
+        }
+        const float fade_start = native_engine_fade_;
+        const float fade_step = want_engine ? 0.5f : -0.5f;  // 2 blocks = 512 samples (10.6 ms)
+        const float fade_end = std::clamp(fade_start + fade_step, 0.0f, 1.0f);
+        if (got_engine && fade_start >= 1.0f && fade_end >= 1.0f) {
+          // Pure Shift Engine native driving audio: write Front L/R directly and
+          // freeze s.host_counter so guest FMOD + XMA2 sleep at ~0% CPU.
+          for (uint32_t i = 0; i < kBlock; ++i) {
+            frame[i] = std::byteswap(std::bit_cast<uint32_t>(std::clamp(eng_lr[i * 2u], -1.0f, 1.0f)));
+            frame[kBlock + i] =
+                std::byteswap(std::bit_cast<uint32_t>(std::clamp(eng_lr[i * 2u + 1u], -1.0f, 1.0f)));
+          }
+          std::fill(frame + 2u * kBlock, frame + kFrameWords, 0u);
+          MixNativeFmvAudio(frame);
+        } else {
+          ReadBlock(s.host_counter.load(std::memory_order_relaxed), frame, true);
+          if (got_engine && (fade_start > 0.0f || fade_end > 0.0f)) {
+            const float inv_n = 1.0f / float(kBlock);
+            for (uint32_t i = 0; i < kBlock; ++i) {
+              const float w = fade_start + (fade_end - fade_start) * (float(i) * inv_n);
+              const float g = 1.0f - w;
+              const float fl = std::clamp(Float(frame[i]) * g + eng_lr[i * 2u] * w, -1.0f, 1.0f);
+              const float fr =
+                  std::clamp(Float(frame[kBlock + i]) * g + eng_lr[i * 2u + 1u] * w, -1.0f, 1.0f);
+              frame[i] = std::byteswap(std::bit_cast<uint32_t>(fl));
+              frame[kBlock + i] = std::byteswap(std::bit_cast<uint32_t>(fr));
+              for (uint32_t ch = 2u; ch < 6u; ++ch) {
+                const float fc = Float(frame[ch * kBlock + i]) * g;
+                frame[ch * kBlock + i] = std::byteswap(std::bit_cast<uint32_t>(fc));
+              }
+            }
+          }
+          MixNativeFmvAudio(frame);
+          s.host_counter.fetch_add(kBlock, std::memory_order_acq_rel);
+        }
+        native_engine_fade_ = got_engine ? fade_end : 0.0f;
         ++native_blocks_;
+        built = true;
+      } else if (s.fmv_audio_active.load(std::memory_order_acquire) &&
+                 !s.fmod_started.load(std::memory_order_acquire)) {
+        std::fill(frame, frame + kFrameWords, 0u);
+        MixNativeFmvAudio(frame);
         built = true;
       }
     }
@@ -918,6 +992,42 @@ class FmodFrameSource final : public rex::audio::HostFrameSource {
     std::fill(frame + channels * kBlock, frame + kFrameWords, 0u);
   }
 
+  bool PullNativeAudioEngine(float* out_lr) const {
+    State& s = S();
+    NativeFmvAudioFn fn = nullptr;
+    void* user = nullptr;
+    {
+      std::lock_guard lock(s.native_engine_mutex);
+      fn = s.native_engine_fn;
+      user = s.native_engine_user;
+    }
+    if (!fn) return false;
+    return fn(user, out_lr, int(kBlock)) > 0;
+  }
+
+  void MixNativeFmvAudio(uint32_t* frame) const {
+    State& s = S();
+    if (!s.fmv_audio_active.load(std::memory_order_acquire)) return;
+    NativeFmvAudioFn fn = nullptr;
+    void* user = nullptr;
+    {
+      std::lock_guard lock(s.fmv_audio_mutex);
+      fn = s.fmv_audio_fn;
+      user = s.fmv_audio_user;
+    }
+    if (!fn) return;
+    float lr[kBlock * 2]{};
+    const int got = fn(user, lr, int(kBlock));
+    if (got <= 0) return;
+    const uint32_t n = std::min<uint32_t>(uint32_t(got), kBlock);
+    for (uint32_t i = 0; i < n; ++i) {
+      const float fl = std::clamp(Float(frame[i]) + lr[i * 2u], -1.0f, 1.0f);
+      const float fr = std::clamp(Float(frame[kBlock + i]) + lr[i * 2u + 1u], -1.0f, 1.0f);
+      frame[i] = std::byteswap(std::bit_cast<uint32_t>(fl));
+      frame[kBlock + i] = std::byteswap(std::bit_cast<uint32_t>(fr));
+    }
+  }
+
   // Before a guest block: the host's blocks at the guest's count and a block
   // either side, for ObserveGuestFrame to compare.
   void PrepareShadow() {
@@ -1020,6 +1130,7 @@ class FmodFrameSource final : public rex::audio::HostFrameSource {
   uint64_t fallbacks_ = 0;
   uint64_t guest_blocks_ = 0;
   uint64_t native_blocks_ = 0;
+  float native_engine_fade_ = 0.0f;
   uint32_t mode_events_ = 0;
   int64_t last_log_ns_ = 0;
 
@@ -1038,6 +1149,31 @@ const bool frame_source_registered = [] {
 }();
 
 }  // namespace
+
+void SetNativeFmvAudioSource(NativeFmvAudioFn fn, void* user) {
+  State& s = S();
+  std::lock_guard lock(s.fmv_audio_mutex);
+  s.fmv_audio_fn = fn;
+  s.fmv_audio_user = user;
+  s.fmv_audio_active.store(fn != nullptr, std::memory_order_release);
+}
+
+bool IsNativeFmvAudioActive() {
+  return S().fmv_audio_active.load(std::memory_order_acquire);
+}
+
+void SetNativeAudioEngineSource(NativeFmvAudioFn fn, void* user) {
+  State& s = S();
+  std::lock_guard lock(s.native_engine_mutex);
+  s.native_engine_fn = fn;
+  s.native_engine_user = user;
+  s.native_engine_active.store(fn != nullptr, std::memory_order_release);
+}
+
+bool IsNativeAudioEngineActive() {
+  return S().native_engine_active.load(std::memory_order_acquire);
+}
+
 }  // namespace pinyon_shift::guest_native
 
 PINYON_GUEST_NATIVE(830B0A38, 83171D10, ::pinyon_shift::guest_native::get_state_replacement)

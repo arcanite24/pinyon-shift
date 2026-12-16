@@ -11,6 +11,8 @@ All of the game's sound goes through **FMOD Ex**: event projects (`.fev`) name c
 
 The radio is simpler than it looks. All its music is one 680 MB bank of plain MP3 samples, `Radio_Music.fsb`, and an XML file lists the stations and which samples each may play. That is why custom stations are possible as data mods ([Modding](modding.md#custom-radio-stations)), while adding a fourth selectable station is not: the station names and their icons are in the executable.
 
+The three stations behave like one radio with three dials. D-pad right steps Bass Arena, Pulse, Rocks, off and round again, and left goes back. Each station keeps its own place in its own shuffled playlist, and all of them move on together while any station is playing; turning the radio off stops all of them. A track runs to its `IdentStart` marker, where a station ident starts over its last seconds, and the next track starts a fixed time into the ident; a DJ line then talks over the new track's intro. This was measured by matching 40 and 60 s recordings of the game's output against the decoded tracks. The rules and measurements are in [RADIO.md](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/specs/RADIO.md), and `tools/re/radio.py` lists and decodes each station from the player's files.
+
 An FSB4 bank's header lists its samples, and each radio sample carries three named sync points. This reads them without decoding any audio:
 
 ```python
@@ -48,7 +50,7 @@ Most banks are XMA, which FMOD's XMA codec decodes through the console's XMA reg
 
 ## Mixer and output
 
-FMOD mixes on its own thread, one 256-sample block every 5.33 ms, and it mixes in 5.1: the title never changes FMOD's default speaker mode. Every sample in the banks is mono or stereo, so the six channels come only from the mix buses, and the effect units spend nearly all their time in their six-channel loops before the host folds the result to stereo. On Android and Linux (the Steam Deck) Pinyon Shift now sets FMOD to stereo before it starts (`pinyon_shift_fmod_stereo`), which cut the mixer's instructions by 45 % and its CPU by about 1 ms a frame on the Odin; Windows and macOS keep the 5.1 mix for surround speakers. Each block takes this path (threads on the left, CPU a frame on the Odin at 60 fps from the [research record](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/NEAR_NATIVE_RESEARCH.md#where-the-overhead-is)):
+FMOD mixes on its own thread, one 256-sample block every 5.33 ms, and it mixes in 5.1: the title never changes FMOD's default speaker mode. Every sample in the banks is mono or stereo, so the six channels come only from the mix buses, and the effect units spend nearly all their time in their six-channel loops before the host folds the result to stereo. On Android and Linux (the Steam Deck) Pinyon Shift sets FMOD to stereo before it starts (`pinyon_shift_fmod_stereo`), which cut the mixer's instructions by 45 % and its CPU by about 1 ms a frame on the Odin; on Windows and macOS, `pinyon_shift_fmod_stereo_auto` (on by default) now enables stereo automatically when the default playback device has at most two channels and keeps the 5.1 mix on surround speakers. Each block takes this path (threads on the left, CPU a frame on the Odin at 60 fps from the [research record](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/NEAR_NATIVE_RESEARCH.md#where-the-overhead-is)):
 
 ```text
 CAudioThread, once a frame (2.39 ms*)   game sound logic, FMOD Event System
@@ -62,6 +64,28 @@ host SDL output                         1,536 floats a block, folded to stereo o
 
 {{findings:audio/Mixer and output}}
 
+## Engine sound
+
+A car's engine is not an FMOD event. The game plays loops recorded at steady rpm straight from FSB4 banks and crossfades them itself. Each car finds its files by its database `MediaName`:
+
+```text
+Data_Car.MediaName
+  -> <MediaName>_ET.xml   engine tuning: audio rpm range, volumes, one harmonic tuning per group and upgrade level
+  -> <MediaName>_CMT.xml  model tuning: emitter positions, levels per camera view
+       -> <name>_HT.xml   harmonic tuning: the bank, its loops (recorded rpm and range), DSP curves
+            -> Soundbanks/LOD1/<bank>.fsb   XMA, mono or stereo, each sample one whole-length loop
+```
+
+Three emission groups sound for most cars: intake, engine (ambient) and exhaust (left and right). Each loop plays inside its rpm range at a pitch of rpm over its recorded rpm and fades into its neighbours on a log2 curve. Load and throttle do not choose loops. They shape gains and filters through curves of rpm, throttle and torque, followed on the focus car by `FocusPEQ`, **`TrashDSP`** (statically linked iZotope Trash 3-band 1st-order bilinear IIR crossover driving each band up to `+40 dB` into rational or parabolic waveshapers before `<car>` `DSPConnection::setMix(VolumeCompensate * 1.3 * 0.175)` — the source of the `100-250 Hz` engine punch), and a 0 dBFS peak-limiting `<car>Compressor`, while opponent cars run built-in `FMOD Distortion`. `IntakeChuff` triggers at a `0.05` throttle-delta snap, `drivetrain_spring` integrates two cascaded mass-spring-dampers, and `opencockpit` bypasses the car-bus cockpit low-pass filter even in Cockpit view. Of the 240 car models, 239 resolve to an engine tuning and 208 have all three groups. The rule is written up as SPEC-ENGINE-SOUND (`docs/specs/ENGINE_SOUND.md`), and `tools/re/engine-sound.py` counts the chain on the player's files.
+
+{{findings:audio/Engine sound}}
+
+## Event projects
+
+Every sound other than the engine loops and the streaming radio lives in one of 34 little-endian FMOD Ex event projects (`.fev`, magic `FEV1`): 1,093 events across vehicle layers (tyres, wind with an exponential high-pass sweeping down from `500.6 Hz` at rest to `54.8 Hz` near top speed, transmission, turbo/BOV, supercharger, suspension bottom-out taking raw penetration depth in metres, collisions taking raw `100 N·s` physics impulse `|J_SI| / 100` clamped to `299`, glass, active aero, electric motor, engine LFE, damage, exhaust noise, reflections), UI/countdowns (`UIInGame.fev` + `ui4audio.xml`), Colorado ambience and homespaces, and speech (`SatNav_*`, `VO_*`). `Horns.fev` ships on the disc but is never referenced. `FEV1` envelopes use exact smoothstep, linear, exponential `(1025^u - 1)/1024`, and inverted-cubic curves (with exponential frequency mapping on DSP cutoffs), and `SoundInstance` fades use exact types `0..7`. The mixer multiplies 9 concurrent snapshot groups across 21 categories (22 in v4 with `RallyCoDriver`, with `CrashData` setting/clearing a `> 5 mph` latch byte that shipped unchecked), applies `GlobalDSPConfig.xml` on the car bus, shapes 3D distance with a 6-point custom rolloff curve (`fov_ref = 0.78 rad` in replay zoom), and finishes with a master RMS compressor (LFE bypassed) and soft saturator (`SPEC-AUDIO-EVENTS`, `docs/specs/AUDIO_EVENTS.md`).
+
+{{findings:audio/Event projects}}
+
 ## Speech and ambience banks
 
 {{findings:audio/Speech and ambience banks}}
@@ -73,3 +97,7 @@ host SDL output                         1,536 floats a block, folded to stereo o
 ## Radio presentation
 
 {{findings:audio/Radio presentation}}
+
+## Radio playback
+
+{{findings:audio/Radio playback}}

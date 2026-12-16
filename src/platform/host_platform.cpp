@@ -17,6 +17,13 @@
 #else
 #include <sys/syscall.h>
 #include <unistd.h>
+#if defined(__ANDROID__)
+#include <dlfcn.h>
+#include <malloc.h>
+#include <sched.h>
+#include <sys/resource.h>
+#include <mutex>
+#endif
 #endif
 
 namespace pinyon_shift::platform {
@@ -188,6 +195,125 @@ std::optional<uint32_t> DisplayRefreshRate(void* native_window) {
 #else
   (void)native_window;
   return std::nullopt;
+#endif
+}
+
+#if defined(__ANDROID__)
+namespace {
+struct AdpfApi {
+  void* (*get_manager)() = nullptr;
+  void* (*create_session)(void* manager, const int32_t* thread_ids, size_t size,
+                          int64_t initial_target_ns) = nullptr;
+  int (*update_target)(void* session, int64_t target_ns) = nullptr;
+  int (*report_actual)(void* session, int64_t actual_ns) = nullptr;
+  std::mutex mutex;
+  void* manager = nullptr;
+  void* session = nullptr;
+  int64_t last_target_ns = 0;
+  bool loaded = false;
+};
+
+AdpfApi& GetAdpf() {
+  static AdpfApi api;
+  return api;
+}
+}  // namespace
+#endif
+
+void ApplyProcessPerformancePolicy(bool disable_eco_qos) {
+#if defined(_WIN32)
+  if (disable_eco_qos) {
+    // Disable Windows 11 EcoQoS so background GPU recorder/worker threads are
+    // not relegated to throttled efficiency states.
+    PROCESS_POWER_THROTTLING_STATE throttling{};
+    throttling.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    throttling.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    throttling.StateMask = 0;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &throttling,
+                          sizeof(throttling));
+  }
+  // Ensure 1 ms multimedia timer resolution for frame-pacing waits.
+  if (HMODULE winmm = LoadLibraryW(L"winmm.dll")) {
+    using TimeBeginPeriodFn = UINT(WINAPI*)(UINT);
+    if (auto* begin_period =
+            reinterpret_cast<TimeBeginPeriodFn>(GetProcAddress(winmm, "timeBeginPeriod"))) {
+      begin_period(1);
+    }
+  }
+#elif defined(__ANDROID__)
+  (void)disable_eco_qos;
+#ifdef M_DECAY_TIME
+  mallopt(M_DECAY_TIME, 1);
+#endif
+  AdpfApi& adpf = GetAdpf();
+  std::lock_guard<std::mutex> lock(adpf.mutex);
+  if (!adpf.loaded) {
+    adpf.loaded = true;
+    void* lib = dlopen("libandroid.so", RTLD_LAZY | RTLD_LOCAL);
+    if (lib) {
+      adpf.get_manager =
+          reinterpret_cast<void* (*)()>(dlsym(lib, "APerformanceHint_getManager"));
+      adpf.create_session = reinterpret_cast<void* (*)(void*, const int32_t*, size_t, int64_t)>(
+          dlsym(lib, "APerformanceHint_createSession"));
+      adpf.update_target = reinterpret_cast<int (*)(void*, int64_t)>(
+          dlsym(lib, "APerformanceHint_updateTargetWorkDuration"));
+      adpf.report_actual = reinterpret_cast<int (*)(void*, int64_t)>(
+          dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
+      if (adpf.get_manager) {
+        adpf.manager = adpf.get_manager();
+      }
+    }
+  }
+#else
+  (void)disable_eco_qos;
+#endif
+}
+
+void PurgeHostAllocator() {
+#if defined(__ANDROID__) && defined(M_PURGE_ALL)
+  mallopt(M_PURGE_ALL, 0);
+#endif
+}
+
+void ReportAndroidFrameWorkDurationNs(int64_t work_duration_ns, int64_t target_duration_ns) {
+#if defined(__ANDROID__)
+  if (work_duration_ns <= 0 || target_duration_ns <= 0) return;
+  AdpfApi& adpf = GetAdpf();
+  std::lock_guard<std::mutex> lock(adpf.mutex);
+  if (!adpf.manager || !adpf.create_session || !adpf.report_actual) return;
+  if (!adpf.session) {
+    const int32_t tid = static_cast<int32_t>(syscall(SYS_gettid));
+    adpf.session = adpf.create_session(adpf.manager, &tid, 1, target_duration_ns);
+    adpf.last_target_ns = target_duration_ns;
+  }
+  if (!adpf.session) return;
+  if (adpf.update_target && adpf.last_target_ns != target_duration_ns) {
+    adpf.update_target(adpf.session, target_duration_ns);
+    adpf.last_target_ns = target_duration_ns;
+  }
+  adpf.report_actual(adpf.session, work_duration_ns);
+#else
+  (void)work_duration_ns;
+  (void)target_duration_ns;
+#endif
+}
+
+void ApplyAndroidThreadQoS(bool latency_critical) {
+#if defined(__ANDROID__)
+  const long cpu_count = sysconf(_SC_NPROCESSORS_CONF);
+  if (cpu_count >= 8) {
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    const int first = latency_critical ? 3 : 0;
+    const int last = latency_critical ? int(cpu_count) - 1 : int(cpu_count) - 2;
+    for (int cpu = first; cpu <= last; ++cpu) {
+      CPU_SET(cpu, &cpuset);
+    }
+    sched_setaffinity(0, sizeof(cpuset), &cpuset);
+  }
+  setpriority(PRIO_PROCESS, 0, latency_critical ? -4 : 4);
+#else
+  (void)latency_critical;
 #endif
 }
 

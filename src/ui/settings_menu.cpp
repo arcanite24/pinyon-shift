@@ -129,13 +129,15 @@ std::string Lower(std::string text) {
 // present_effect values the presenter runs through a temporal upscaler
 // provider; it falls back to FSR 1 when the provider can't run.
 bool IsTemporalEffect(std::string_view effect) {
-  return SameValue(effect, "fsr2") || SameValue(effect, "fsr3") || SameValue(effect, "dlss");
+  return SameValue(effect, "fsr2") || SameValue(effect, "fsr3") || SameValue(effect, "dlss") ||
+         SameValue(effect, "taa");
 }
 
 std::string TemporalUpscalerLabel(std::string_view id) {
   return SameValue(id, "fsr2")   ? "FSR 2"
          : SameValue(id, "fsr3") ? "FSR 3"
          : SameValue(id, "dlss") ? "DLSS"
+         : SameValue(id, "taa")  ? "NATIVE TAA"
                                  : Upper(std::string(id));
 }
 
@@ -367,6 +369,7 @@ std::string SettingsPages::ResolutionLine() const {
                          : SameValue(effect, "fsr2") ? ", FSR 2 UPSCALES TO "
                          : SameValue(effect, "fsr3") ? ", FSR 3 UPSCALES TO "
                          : SameValue(effect, "dlss") ? ", DLSS UPSCALES TO "
+                         : SameValue(effect, "taa")  ? ", NATIVE TAA UPSCALES TO "
                                                      : ", STRETCHED TO ";
   // A temporal upscaler the build lacks or whose runtime didn't load runs
   // as FSR 1 (#762): say so instead of naming the one that was chosen.
@@ -969,6 +972,33 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
 #else
        {"QUALITY 60", preset("2", "\"bilinear\"", "false", "60")}}));
 #endif
+  std::vector<Choice> renderer_choices = {
+      {"XENOS", {{"pinyon_shift_native_renderer", "\"xenos\""}}},
+      {"NATIVE FORZATECH", {{"pinyon_shift_native_renderer", "\"native\""}}},
+  };
+  rows.push_back(Setting("3D RENDERER", std::move(renderer_choices)));
+  rows.push_back(Setting("3D RENDERER COMPARE",
+                         {{"OFF", {{"pinyon_shift_native_renderer_compare", "0"}}},
+                          {"HALF-HALF", {{"pinyon_shift_native_renderer_compare", "1"}}},
+                          {"DIFF HEATMAP", {{"pinyon_shift_native_renderer_compare", "2"}}},
+                          {"SIDE-BY-SIDE", {{"pinyon_shift_native_renderer_compare", "3"}}}}));
+  rows.push_back(Setting("COMPARE SPLIT",
+                         {{"25%", {{"pinyon_shift_native_renderer_compare_split", "0.25"}}},
+                          {"50%", {{"pinyon_shift_native_renderer_compare_split", "0.5"}}},
+                          {"75%", {{"pinyon_shift_native_renderer_compare_split", "0.75"}}}}));
+  rows.push_back(Setting("NATIVE QUALITY",
+                         {{"LOW", {{"pinyon_shift_native_renderer_quality", "0"}}},
+                          {"MEDIUM", {{"pinyon_shift_native_renderer_quality", "1"}}},
+                          {"HIGH", {{"pinyon_shift_native_renderer_quality", "2"}}},
+                          {"ULTRA", {{"pinyon_shift_native_renderer_quality", "3"}}}}));
+  rows.push_back(Setting("NATIVE MSAA",
+                         {{"1X", {{"pinyon_shift_native_renderer_msaa", "1"}}},
+                          {"2X", {{"pinyon_shift_native_renderer_msaa", "2"}}},
+                          {"4X", {{"pinyon_shift_native_renderer_msaa", "4"}}}}));
+  rows.push_back(Setting("NATIVE RAY TRACING",
+                         {{"OFF", {{"pinyon_shift_native_renderer_rt", "0"}}},
+                          {"HYBRID", {{"pinyon_shift_native_renderer_rt", "1"}}},
+                          {"PATH TRACE", {{"pinyon_shift_native_renderer_rt", "2"}}}}));
   // The game's 4x MSAA, apart from the post-process FXAA row below: off,
   // edges are harder and targets take a quarter of the memory.
   // 2X stores the game's 4x surfaces with two samples each (Vulkan): on the
@@ -1049,11 +1079,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                                          {"1024", {{"vulkan_texture_max_size", "1024"}}},
                                          {"512", {{"vulkan_texture_max_size", "512"}}},
                                          {"256", {{"vulkan_texture_max_size", "256"}}}}));
-  // FXAA over the finished frame; the game's MSAA is its own row.
+  // FXAA / SMAA over the finished frame; the game's MSAA is its own row.
   rows.push_back(Setting("POST-PROCESS AA",
                          {{"OFF", {{"swap_post_effect", "\"none\""}}},
                           {"FXAA", {{"swap_post_effect", "\"fxaa\""}}},
-                          {"FXAA EXTREME", {{"swap_post_effect", "\"fxaa_extreme\""}}}}));
+                          {"FXAA EXTREME", {{"swap_post_effect", "\"fxaa_extreme\""}}},
+                          {"SMAA 1X", {{"swap_post_effect", "\"smaa\""}}}}));
   // The sun's shadows: off drops the shadow maps, a depth pre-pass and the
   // screen's shadow mask (about 6 ms a frame on the Odin 2 Portal) and
   // lights everything. Applies on the next frame, and only by day: from

@@ -82,6 +82,11 @@ private/
 !/docs/BEYOND_RECOMP_RESEARCH.md
 !/docs/CONSOLE_ERA_RESEARCH.md
 !/docs/FULL_FRAME_RENDERER.md
+!/docs/REIMPLEMENTATION_PLAN.md
+!/docs/CLEAN_ROOM.md
+!/docs/RE_PARITY_BACKLOG_2026_12.md
+!/docs/specs/
+!/docs/formats/
 
 # Build output and tooling state.
 build/
