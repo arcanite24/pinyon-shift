@@ -36,6 +36,16 @@ class ConfigRepairTests(unittest.TestCase):
         # A schema line the pattern cannot read is still refused.
         self.assertIn("return false;", missing)
 
+    def test_the_game_saves_its_paths_with_forward_slashes(self):
+        # The SDK saves string settings unescaped, so a Windows backslash
+        # made the next start reject the whole file (#1088).
+        app = read("src/pinyon_shift_app.cpp")
+        helper = app[app.index("std::string ConfigPath("):]
+        helper = helper[:helper.index("\n}\n")]
+        self.assertIn("std::replace(text.begin(), text.end(), '\\\\', '/');", helper)
+        self.assertIn('REXCVAR_SET(log_file, ConfigPath(', app)
+        self.assertIn('ConfigPath(paths.config_path.parent_path() / "controller_mappings.txt")', app)
+
 
 class ConfigUnavailableTests(unittest.TestCase):
     """A newer schema or an unreadable file exited 1306 as a crash (#536)."""

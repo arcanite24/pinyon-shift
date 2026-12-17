@@ -96,7 +96,7 @@ The renderer supports 1x, 2x, 3x and 4x, the same horizontally and vertically. P
 
 ## Settings ignored at startup
 
-The game reads `pinyon_shift.toml` as TOML, and a file that does not parse applies none of its settings: the game starts on the built-in defaults (no FRAME RATE limit, 1x scale, presents capped at 60), which on a 120 Hz display renders 120 frames and shows 60. The log now says so (`Config ... does not parse`, with the line). Development builds from 2026-11-16 wrote **FRAME GENERATION** as `present_frame_generation = off` without quotes, which caused this; the game now quotes that line at startup and keeps the old file as `pinyon_shift.toml.framegeneration.bak`.
+The game reads `pinyon_shift.toml` as TOML, and a file that does not parse applies none of its settings: the game starts on the built-in defaults (no FRAME RATE limit, 1x scale, presents capped at 60), which on a 120 Hz display renders 120 frames and shows 60. The log now says so (`Config ... does not parse`, with the line). Development builds from 2026-11-16 wrote **FRAME GENERATION** as `present_frame_generation = off` without quotes, which caused this; the game now quotes that line at startup and keeps the old file as `pinyon_shift.toml.framegeneration.bak`. Saving settings in game on Windows wrote the log and controller mapping paths with bare backslashes (`log_file = "C:\Users\..."`), which TOML reads as escapes, so keybinds and every other setting reset at the next start ([#1088](https://github.com/arcanite24/pinyon-shift/issues/1088)); the game now writes those paths with `/` and fixes such lines at startup, keeping the old file as `pinyon_shift.toml.windowspaths.bak`.
 
 ## A hang after changing display or graphics settings
 
