@@ -408,6 +408,34 @@ class StageFileScriptTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(), b"new backend")
 
 
+@unittest.skipUnless(POWERSHELL, "Windows PowerShell is required")
+class SetupEarlyFailureTests(unittest.TestCase):
+    def test_a_failure_before_extraction_reports_its_own_error(self):
+        # Issue 1139: the catch reads $extraction, which strict mode refused
+        # before the extraction step set it, so an early failure ended as
+        # "The variable '$extraction' cannot be retrieved" with no report.
+        with tempfile.TemporaryDirectory(prefix="pinyon-setup-") as directory:
+            root = pathlib.Path(directory)
+            (root / "tools").mkdir()
+            (root / "config").mkdir()
+            for name in ("setup-preview.ps1", "release-common.ps1"):
+                shutil.copy2(ROOT / "tools" / name, root / "tools" / name)
+            shutil.copy2(ROOT / "config/release-toolchain.json", root / "config")
+            result = subprocess.run(
+                [POWERSHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                 str(root / "tools/setup-preview.ps1"), "-IsoPath", str(root / "missing.iso")],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 1, output)
+            self.assertNotIn("$extraction", output)
+            self.assertIn("Setup failed:", result.stderr)
+            self.assertIn("missing.iso", result.stderr)
+            report = root / ".local/logs/setup-error.json"
+            self.assertTrue(report.is_file(), output)
+            self.assertIn("missing.iso", json.loads(report.read_text(encoding="utf-8-sig"))["message"])
+
+
 class SetupFailureContractTests(unittest.TestCase):
     def test_setup_reports_failures_without_rethrowing_through_write_error(self):
         setup = (ROOT / "tools/setup-preview.ps1").read_text(encoding="utf-8")

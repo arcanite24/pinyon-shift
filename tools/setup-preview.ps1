@@ -20,6 +20,10 @@ $logs = Resolve-PinyonLocalPath -RelativePath '.local/logs'
 $errorPath = Join-Path $logs 'setup-error.json'
 # A report from an earlier attempt must not be mistaken for this one.
 if (Test-Path -LiteralPath $errorPath) { Remove-Item -LiteralPath $errorPath -Force }
+# Set before the try: the catch below reads it, and under strict mode a
+# failure before the extraction step otherwise ended as "The variable
+# '$extraction' cannot be retrieved" instead of the real error (#1139).
+$extraction = $null
 
 try {
     $config = Get-PinyonReleaseToolchain
@@ -110,7 +114,6 @@ try {
     & (Join-Path $PSScriptRoot 'provision-toolchain.ps1') -JsonEvents:$JsonEvents | Out-Host
     Write-PinyonEvent extract 36 'Checking the local game extraction.' -JsonEvents:$JsonEvents
     $stagingRoot = Resolve-PinyonLocalPath -RelativePath '.local/game/base.extracting'
-    $extraction = $null
     $extractedValid = $false
     # A staging folder left behind means the last extraction never finished:
     # the game folder may hold only the executables.
