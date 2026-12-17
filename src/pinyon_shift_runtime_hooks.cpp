@@ -6670,6 +6670,34 @@ static void QueueRallyRaceTrace() {
       TraceDlcCars();
     }
     pinyon_shift::fh1_render_test::ObserveGameMode(mode);
+    // Publish exact per-car CRaceStatistics (sub_8262B348 -> record +72 f64) for the native HUD
+    // bridge on every race frame (base & v4), regardless of Rally progress tracking.
+    {
+      pinyon_shift::native_renderer::forzatech_bridge::GuestRaceStatsSnapshot rstats{};
+      if (mode == 3u || mode == 18u || mode == 20u) {
+        const uint32_t slot = pinyon_shift::mod::CallGuest(FH1_ADDR(0x8248BAE8u), {world});
+        const uint32_t pcar = pointer(slot, 14684);
+        const uint32_t statistics = pcar ? pointer(FH1_ADDR(0x832FF1D8u), 872) : 0u;
+        const uint32_t record = statistics
+            ? pinyon_shift::mod::CallGuest(FH1_ADDR(0x8262B348u), {statistics, pcar})
+            : 0u;
+        if (record && PinyonShiftGuestRangeReadable(record, 169)) {
+          rstats.race_time_s = number64(record + 72);
+          rstats.final_time_s = number64(record + 88);
+          rstats.ended = LoadGuestU8(pcar + 14603);
+          rstats.valid = 1u;
+        }
+        if (pcar && PinyonShiftGuestRangeReadable(world + 128, 8)) {
+          const uint32_t c_begin = LoadGuestU32(world + 128);
+          const uint32_t c_end = LoadGuestU32(world + 132);
+          if (c_end > c_begin && ((c_end - c_begin) & 3u) == 0u) {
+            const uint32_t cnt = std::min<uint32_t>((c_end - c_begin) / 4u, 32u);
+            rstats.total_cars = cnt;
+          }
+        }
+      }
+      pinyon_shift::native_renderer::forzatech_bridge::PublishGuestRaceStats(rstats);
+    }
     if (mode == 17 && profile_ready && unfinished_series_stage && progress->CancelAttempt()) {
       unfinished_series_stage = false;
       g_rally_resume_route.store(0, std::memory_order_release);
@@ -8239,6 +8267,34 @@ void PinyonShiftTraceSaveStreamPayload(PPCRegister& r4, PPCRegister& r5,
   SnapshotSavePayload("stream", r4.u32, r5.u32, r12.u32);
 }
 
+void PublishProfileSettingsToNativeBridges(const uint8_t* body, size_t size) {
+  if (!body || size < 16u) return;
+  auto read_flag = [&](std::string_view path, uint8_t fallback) -> uint8_t {
+    const auto f = pinyon_shift::save::FindProfileField(body, size, path);
+    if (!f || f->offset + f->size > size || f->size == 0u) return fallback;
+    if (f->size == 1u) return body[f->offset] != 0u ? 1u : 0u;
+    if (f->size == 4u) {
+      uint32_t v = 0u;
+      std::memcpy(&v, body + f->offset, 4u);
+      return rex::byte_swap(v) != 0u ? 1u : 0u;
+    }
+    return fallback;
+  };
+  pinyon_shift::native_renderer::forzatech_bridge::GuestProfileHudSettings hs{};
+  hs.tcs_enabled = read_flag("Main/TractionControl", 1u);
+  hs.stm_enabled = read_flag("Main/StabilityControl", 0u);
+  // Main/Units: 0 = English/Imperial (mph), 1 = Metric (km/h) when present; default metric.
+  const auto uf = pinyon_shift::save::FindProfileField(body, size, "Main/Units");
+  if (uf && uf->offset + uf->size <= size && uf->size >= 1u) {
+    uint32_t uv = 1u;
+    if (uf->size == 1u) uv = body[uf->offset];
+    else if (uf->size == 4u) { std::memcpy(&uv, body + uf->offset, 4u); uv = rex::byte_swap(uv); }
+    hs.metric_units = (uv == 0u) ? 0u : 1u;
+  }
+  hs.valid = 1u;
+  pinyon_shift::native_renderer::forzatech_bridge::PublishGuestProfileSettings(hs);
+}
+
 void PinyonShiftTraceSavePreEncryption(PPCRegister& r4, PPCRegister& r5) {
   SeedCareerCheckpointInSavePayload(r4.u32, r5.u32);
   if (pinyon_shift::mod::HasSubscribers(PINYON_HOOK_SAVE_BEFORE_ENCRYPT)) {
@@ -8253,8 +8309,9 @@ void PinyonShiftTraceSavePreEncryption(PPCRegister& r4, PPCRegister& r5) {
   ScanLiveProfile(r4.u32, r5.u32);
   if (r4.u32 != 0 && r5.u32 != 0 && r5.u32 <= (16u << 20)) {
     // The title has just written the body here, so the range is mapped.
-    pinyon_shift::achievements::ObserveProfile(
-        rex::system::kernel_state()->memory()->TranslateVirtual<const uint8_t*>(r4.u32), r5.u32);
+    const auto* body = rex::system::kernel_state()->memory()->TranslateVirtual<const uint8_t*>(r4.u32);
+    PublishProfileSettingsToNativeBridges(body, r5.u32);
+    pinyon_shift::achievements::ObserveProfile(body, r5.u32);
   }
 }
 
@@ -8263,6 +8320,10 @@ void PinyonShiftObserveSaveDecrypted(PPCRegister& r24, PPCRegister& r30) {
   const uint32_t size = r24.u32;
   if (address == 0 || size == 0 || size > (16u << 20)) {
     return;
+  }
+  if (PinyonShiftGuestRangeReadable(address, size)) {
+    const auto* body = rex::system::kernel_state()->memory()->TranslateVirtual<const uint8_t*>(address);
+    PublishProfileSettingsToNativeBridges(body, size);
   }
   SnapshotSavePayload("loaded", address, size, FH1_ADDR(0x82C66594u));
   if (pinyon_shift::mod::HasSubscribers(PINYON_HOOK_SAVE_AFTER_DECRYPT)) {
@@ -8277,6 +8338,7 @@ void PinyonShiftObserveSaveDecrypted(PPCRegister& r24, PPCRegister& r30) {
   pinyon_shift::dlc::GrantProfileUnlocks(body, size);
   pinyon_shift::cheats::EditLoadedProfile(body, size);
   pinyon_shift::achievements::ObserveProfile(body, size);
+  pinyon_shift::native_renderer::forzatech_bridge::NotifySaveDecrypted();
 }
 
 void PinyonShiftAcceptModdedBlock(PPCRegister& r3, PPCRegister& r24) {
@@ -8329,8 +8391,10 @@ static void UpdateMapView() {
   const uint64_t map = g_map_view_frame.load(std::memory_order_relaxed);
   const uint64_t game = g_game_view_frame.load(std::memory_order_relaxed);
   const bool game_recent = game != 0 && frame - game <= 2;
+  const bool game_active = game != 0 && frame - game <= 6;
   const bool map_recent = map != 0 && frame - map <= 3;
   const bool game_gone = game == 0 || frame - game > 30;
+  pinyon_shift::native_renderer::forzatech_bridge::SetGameViewActive(game_active);
   pinyon_shift::native_renderer::forzatech_bridge::SetMapViewActive(map_recent && !game_recent);
   // The map's view keeps running in free roam once opened, so only the
   // gameplay view decides; the map just makes the switch immediate.

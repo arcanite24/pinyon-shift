@@ -692,10 +692,10 @@ source = """docs/specs/CAR_PHYSICS.md"""
 
 [[finding]]
 group = """Car dynamics"""
-base = """sub_825A1CB0, 0x832E6A18, sub_8257BF98, sub_825A37E0, 0x832FEE6C"""
+base = """sub_825A1CB0, 0x832E6A18, sub_8257BF98, sub_825A37E0, sub_8259E588, 0x832FEE6C"""
 v4 = """sub_82618C10, 0x833D4628, sub_825F1EC8, sub_8261AD28, 0x833ED9FC"""
 name = """RacingLine3DRibbonRenderer"""
-what = """`CRaceLineRenderer` singleton at `[0x832E6A18]` (v4 `[0x833D4628]`, vtable `0x82021FE0` / v4 `0x820295F0`) supporting Off (`0`), Braking Only (`1`), and Full (`2`) at `+52` (`+56` enabled/override, also gated by `CRacingLineEnable` component index at `0x832FEE6C` / v4 `0x833ED9FC`). Queries spline window target speed (`sub_82475810`) and populates an `80`-byte `SRaceLineNode` vector at `+36..+40` (world pos `+0`, tangent `+16`, lateral half-width vector `+32`, surface normal `+48`, packed 32-bit braking-heat color `+64`: Green RGB `44,147,44` -> Yellow `192,164,52` -> Red `192,39,52`), hiding `dv > 0` segments via alpha attenuation in Braking Only."""
+what = """`CRaceLineRenderer` 60-byte singleton at `[0x832E6A18]` (v4 `[0x833D4628]`, constructor `sub_8259E588`, vtable `0x82021FE0` / v4 `0x820295F0`) with `u32` speed-fade override at `+56` (`0` = normal speed-faded, non-zero = override; also gated by `CRacingLineEnable` at `0x832FEE6C` / v4 `0x833ED9FC`). Queries spline window target speed (`sub_82475810`) over `[car_idx - 12, car_idx + 102]` (~114 sliding nodes) and populates an `80`-byte `SRaceLineNode` `std::vector` at `+36..+40` (`begin`/`end`, emptied when off or outside a route): pre-lifted world pos `+0`, tangent `+16`, lateral half-width vector `+32`, surface normal scaled by hover lift `+48`, and packed 32-bit ARGB braking-heat color `+64` (Green RGB `44,147,44` -> Yellow `192,164,52` -> Red `192,39,52`), hiding `dv > 0` segments via alpha attenuation in Braking Only."""
 how = """Binary trace, `.rdata` xref (`0x820220A8..C0`), and generated code reading of `sub_825A1CB0` / v4 `sub_82618C10`, `sub_8257BF98` / v4 `sub_825F1EC8`, and `sub_825A37E0` / v4 `sub_8261AD28`."""
 confidence = """confirmed"""
 source = """docs/specs/CAR_PHYSICS.md; src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""

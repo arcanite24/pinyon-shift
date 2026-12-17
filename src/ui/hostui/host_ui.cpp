@@ -293,6 +293,16 @@ void HostUi::Push(std::unique_ptr<MenuScreen> screen) {
   }
 }
 
+void HostUi::ReplaceTop(std::unique_ptr<MenuScreen> screen) {
+  if (!is_open() || !screen) return;
+  if (applying_) {
+    replace_pending_ = std::move(screen);
+    return;
+  }
+  screens_.back() = std::move(screen);
+  RequestPaint();
+}
+
 void HostUi::Close() {
   if (applying_) {
     // A row's action is running; destroying its screen now would destroy
@@ -397,7 +407,13 @@ void HostUi::RunOnTopScreen(const std::function<void(MenuScreen&)>& callback) {
   if (close_pending_) {
     close_pending_ = false;
     finish_pending_ = nullptr;
+    replace_pending_.reset();
     Close();
+    return;
+  }
+  if (auto replaced = std::exchange(replace_pending_, nullptr)) {
+    if (!screens_.empty()) screens_.back() = std::move(replaced);
+    RequestPaint();
     return;
   }
   if (const MenuScreen* finished = std::exchange(finish_pending_, nullptr)) {
@@ -421,7 +437,13 @@ void HostUi::Apply(NavCommand command) {
   if (close_pending_) {
     close_pending_ = false;
     finish_pending_ = nullptr;
+    replace_pending_.reset();
     Close();
+    return;
+  }
+  if (auto replaced = std::exchange(replace_pending_, nullptr)) {
+    if (!screens_.empty()) screens_.back() = std::move(replaced);
+    RequestPaint();
     return;
   }
   if (const MenuScreen* finished = std::exchange(finish_pending_, nullptr)) {

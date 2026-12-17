@@ -17,6 +17,7 @@
 // before; it leaves when loading is done.
 
 #include <cstdint>
+#include <cstring>
 
 #include <rex/cvar.h>
 #include <rex/memory.h>
@@ -25,6 +26,7 @@
 
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 
 REXCVAR_DEFINE_BOOL(pinyon_shift_loading_screen_minimum, false, "Pinyon Shift",
                     "Keep the console's minimum time on screen for loading screens (1 s from "
@@ -46,6 +48,22 @@ bool SkipMinimum() { return !REXCVAR_GET(pinyon_shift_loading_screen_minimum); }
 bool ShowWithoutMinimum(PPCContext& ctx, uint8_t* base) {
   const uint32_t renderer = ctx.r3.u32;
   PINYON_GUEST_NATIVE_JOIN(__imp__sub_, PINYON_GUEST_NATIVE_PICK(825A2CB8, 8261A100))(ctx, base);
+  if (pinyon_shift::native_renderer::forzatech_bridge::ShouldHoldLoadingScreenForPriming()) {
+    // Extend a 1.0 s title->freeroam deadline by +0.5 s (up to 1.5 s max) so ForzaTech priming
+    // finishes behind the loading screen; ObserveVdSwap clears kDeadlineOffset as soon as primed.
+    auto* deadline_ptr = rex::memory::GuestPtr<rex::be_u64*>(base, renderer + kDeadlineOffset);
+    const uint64_t raw = *deadline_ptr;
+    double d = 0.0;
+    std::memcpy(&d, &raw, sizeof(d));
+    if (d > 0.0 && d < 1e9) {
+      d += 3.0;
+      uint64_t ext = 0;
+      std::memcpy(&ext, &d, sizeof(ext));
+      *deadline_ptr = ext;
+    }
+    pinyon_shift::native_renderer::forzatech_bridge::RegisterLoadingScreenDeadline(renderer);
+    return true;
+  }
   *rex::memory::GuestPtr<rex::be_u64*>(base, renderer + kDeadlineOffset) = kNoDeadline;
   return true;
 }

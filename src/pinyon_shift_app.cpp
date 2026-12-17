@@ -1661,6 +1661,8 @@ void PinyonShiftApp::OnPostSetup() {
     ft_audio_mount.dlc_dir = ft_mount.dlc_dir;
     ft_audio_mount.cache_dir = state_root / "cache" / "shift-audio";
     ft_audio_mount.mod_roots = ft_mount.mod_roots;
+    ft_audio_mount.input_system =
+        runtime() ? static_cast<rex::input::InputSystem*>(runtime()->input_system()) : nullptr;
     pinyon_shift::native_audio::forzatech_audio_bridge::Install(ft_audio_mount);
   }
 #if REX_HAS_VULKAN

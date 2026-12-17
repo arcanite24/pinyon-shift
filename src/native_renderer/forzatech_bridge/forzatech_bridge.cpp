@@ -1,5 +1,6 @@
 #include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 
+#include "diagnostics/frame_profiler.h"
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
 #include "native_audio/forzatech_audio_bridge.h"
@@ -70,26 +71,31 @@ REXCVAR_DEFINE_UINT32(pinyon_shift_native_renderer_shadow_cascades, 2, "Graphics
                       "Sun shadow cascade count for native ForzaTech renderer (2 or 3)")
     .range(2, 3)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_UINT32(pinyon_shift_native_renderer_quality, 2, "Graphics",
-                      "Native ForzaTech renderer quality preset (0=Low, 1=Medium, 2=High, 3=Ultra)")
-    .range(0, 3)
+REXCVAR_DEFINE_UINT32(
+    pinyon_shift_native_renderer_quality, 4, "Graphics",
+    "Native ForzaTech renderer quality preset (0=Low, 1=Medium, 2=High, 3=Ultra, 4=Retail Pure)")
+    .range(0, 4)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_UINT32(pinyon_shift_native_renderer_rt, 0, "Graphics",
                       "Native ForzaTech hardware ray tracing (0=Off, 1=Hybrid, 2=PathTrace)")
     .range(0, 2)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_UINT32(
-    pinyon_shift_native_renderer_bypass_stage, 3, "Graphics",
+    pinyon_shift_native_renderer_bypass_stage, 4, "Graphics",
     "Native ForzaTech guest PM4 bypass stage (1=GPU skip only, 2=+RunCommandBuffer skip, "
-    "3=+direct D3D draw elision with 1:1 Xenos Transmittance-Alpha HUD [default], "
-    "4=+experimental native HUD/minimap zero-Xenos bypass)")
+    "3=+direct D3D draw elision with Xenos Transmittance-Alpha HUD, "
+    "4=+native 1:1 UI4 HUD/minimap zero-Xenos driving bypass [default])")
     .range(1, 4)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DECLARE(bool, disable_motion_blur);
+REXCVAR_DECLARE(bool, disable_bloom);
+REXCVAR_DECLARE(bool, disable_depth_of_field);
+
 REXCVAR_DEFINE_UINT32(
     pinyon_shift_native_renderer_compare, 0, "Graphics",
     "Lockstep Xenos vs Native ForzaTech visual comparison (0=Off, 1=Half-Half Xenos|Native, "
-    "2=Xenos|Diff Heatmap, 3=Full-Res Side-by-Side 2xW)")
-    .range(0, 3)
+    "2=Xenos|Diff Heatmap, 3=Full-Res Side-by-Side 2xW, 4=HUD-Only Lockstep Diff)")
+    .range(0, 4)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_DOUBLE(
     pinyon_shift_native_renderer_compare_split, 0.5, "Graphics",
@@ -112,6 +118,7 @@ namespace {
 
 std::atomic<float> g_aspect_scale{1.0f};
 std::atomic<bool> g_narrow_view{true};
+std::atomic<bool> g_game_view_active{false};
 std::atomic<bool> g_map_view_active{false};
 std::atomic<bool> g_pause_menu_open{false};
 std::atomic<bool> g_bypass_active{false};
@@ -120,6 +127,9 @@ std::atomic<bool> g_renderer_ready{false};
 std::atomic<bool> g_native_fmv_active{false};
 std::atomic<bool> g_native_fmv_finished{false};
 std::atomic<uint64_t> g_bypassed_cmdbufs{0};
+std::mutex g_race_stats_mutex;
+GuestRaceStatsSnapshot g_race_stats_snapshot{};
+GuestProfileHudSettings g_profile_hud_settings{};
 
 #if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
 
@@ -134,11 +144,17 @@ struct RenderApi {
   decltype(&shift_render_mount_content) mount_content = nullptr;
   decltype(&shift_render_set_world) set_world = nullptr;
   decltype(&shift_render_prewarm) prewarm = nullptr;
+  decltype(&shift_render_prewarm_ex) prewarm_ex = nullptr;
+  decltype(&shift_render_has_car_asset) has_car_asset = nullptr;
+  decltype(&shift_render_prewarm_car) prewarm_car = nullptr;
+  decltype(&shift_render_prime_spawn) prime_spawn = nullptr;
+  decltype(&shift_render_reset_auto_exposure) reset_auto_exposure = nullptr;
   decltype(&shift_render_set_car_livery_rgba) set_car_livery_rgba = nullptr;
   decltype(&shift_render_set_car_livery_blocks) set_car_livery_blocks = nullptr;
   decltype(&shift_render_compose_car_livery) compose_car_livery = nullptr;
   decltype(&shift_render_clear_car_livery) clear_car_livery = nullptr;
   decltype(&shift_render_set_car_damage) set_car_damage = nullptr;
+  decltype(&shift_render_trigger_collision_vfx) trigger_collision_vfx = nullptr;
   decltype(&shift_render_record_frame) record_frame = nullptr;
   decltype(&shift_render_set_quality) set_quality = nullptr;
   decltype(&shift_render_trim_caches) trim_caches = nullptr;
@@ -199,6 +215,12 @@ struct RenderApi {
     mount_content = reinterpret_cast<decltype(mount_content)>(sym("shift_render_mount_content"));
     set_world = reinterpret_cast<decltype(set_world)>(sym("shift_render_set_world"));
     prewarm = reinterpret_cast<decltype(prewarm)>(sym("shift_render_prewarm"));
+    prewarm_ex = reinterpret_cast<decltype(prewarm_ex)>(sym("shift_render_prewarm_ex"));
+    has_car_asset = reinterpret_cast<decltype(has_car_asset)>(sym("shift_render_has_car_asset"));
+    prewarm_car = reinterpret_cast<decltype(prewarm_car)>(sym("shift_render_prewarm_car"));
+    prime_spawn = reinterpret_cast<decltype(prime_spawn)>(sym("shift_render_prime_spawn"));
+    reset_auto_exposure =
+        reinterpret_cast<decltype(reset_auto_exposure)>(sym("shift_render_reset_auto_exposure"));
     set_car_livery_rgba =
         reinterpret_cast<decltype(set_car_livery_rgba)>(sym("shift_render_set_car_livery_rgba"));
     set_car_livery_blocks = reinterpret_cast<decltype(set_car_livery_blocks)>(
@@ -209,6 +231,8 @@ struct RenderApi {
         reinterpret_cast<decltype(clear_car_livery)>(sym("shift_render_clear_car_livery"));
     set_car_damage =
         reinterpret_cast<decltype(set_car_damage)>(sym("shift_render_set_car_damage"));
+    trigger_collision_vfx = reinterpret_cast<decltype(trigger_collision_vfx)>(
+        sym("shift_render_trigger_collision_vfx"));
     record_frame = reinterpret_cast<decltype(record_frame)>(sym("shift_render_record_frame"));
     set_quality = reinterpret_cast<decltype(set_quality)>(sym("shift_render_set_quality"));
     trim_caches = reinterpret_cast<decltype(trim_caches)>(sym("shift_render_trim_caches"));
@@ -280,11 +304,16 @@ struct SceneSnapshot {
   static constexpr uint32_t kMaxDrivingLine = 128;
   uint64_t seq = 0;
   bool valid_3d = false;
+  bool is_showroom = false;
+  bool load_game_ready = false;
   bool pure_driving_stage4 = false;
   uint32_t game_mode = 0;
   uint32_t track_id = 317;
   uint32_t camera_mode = 0;
   bool is_paused = false;
+  bool is_rewinding = false;
+  bool race_started = false;
+  float race_time_s = 0.0f;
   double view_proj_d[16]{};
   double eye_d[3]{};
   float near_plane = 0.25f;
@@ -301,6 +330,7 @@ struct SceneSnapshot {
   uint32_t car_count = 0;
   ShiftCarState cars[kMaxCars]{};
   LiveryMirrorEntry liveries[kMaxCars]{};
+  DamageMirrorState car_damages[kMaxCars]{};
   DamageMirrorState player_damage{};
   uint32_t checkpoint_count = 0;
   ShiftCheckpointState checkpoints[kMaxCheckpoints]{};
@@ -308,7 +338,34 @@ struct SceneSnapshot {
   ShiftDrivingLineVertex driving_line[kMaxDrivingLine]{};
   ShiftDrivingHudState hud{};
   ShiftMinimapBlip hud_blips[kMaxCars]{};
+  ShiftHudLeaderboardRow hud_leaderboard[kMaxCars]{};
 };
+
+// Map FH1 Tracks.id to Shift Engine world manifest name.
+// Tracks 302 (UIThumbnail) and 303 (UIThumBig) render car-card RTTs and must stay on Xenos.
+const char* ResolveWorldName(uint32_t track_id, bool& out_is_showroom, bool& out_is_thumbnail) {
+  out_is_showroom = false;
+  out_is_thumbnail = false;
+  switch (track_id) {
+    case 300u:
+      out_is_showroom = true;
+      return "uiautoshow";
+    case 301u:
+      out_is_showroom = true;
+      return "uipaintshop";
+    case 302u:
+    case 303u:
+      out_is_thumbnail = true;
+      return nullptr;
+    case 304u:
+      out_is_showroom = true;
+      return "uiworkshop";
+    case 1148u:
+      return "ColoradoDirt";
+    default:
+      return "colorado";
+  }
+}
 
 // Helpers to safely read big-endian guest memory on the render thread.
 bool GuestReadable(rex::memory::Memory* mem, uint32_t addr, uint32_t size) {
@@ -403,10 +460,14 @@ uint32_t ResolveCarPresentation(rex::memory::Memory* mem, uint32_t car) {
   if (!iface) return 0u;
   constexpr uint32_t kDeferredVtable =
       pinyon_shift::fh1::kTitleUpdateV4 ? 0x8225461Cu : 0x82241404u;
-  if (ReadBeU32(mem, iface) == kDeferredVtable) {
+  uint32_t vtbl = ReadBeU32(mem, iface);
+  if (vtbl == kDeferredVtable) {
     iface = ReadGuestPtr(mem, iface + 4u, 5700u);
+    if (!iface) return 0u;
+    vtbl = ReadBeU32(mem, iface);
   }
-  return (iface && GuestReadable(mem, iface, 5700u)) ? iface : 0u;
+  if (vtbl < 0x82000000u || vtbl >= 0x84000000u || (vtbl & 3u) != 0u) return 0u;
+  return GuestReadable(mem, iface, 5700u) ? iface : 0u;
 }
 
 uint32_t ResolveCarModel(rex::memory::Memory* mem, uint32_t pres) {
@@ -694,9 +755,47 @@ void BuildRearviewMirrorVp(const float rx[3], const float ry[3], const float rz[
   }
 }
 
+bool ComputeCarCheckpointProgress(rex::memory::Memory* mem, uint32_t car_addr,
+                                  const double car_pos[3], float& out_progress_01) {
+  if (!car_addr) return false;
+  const uint32_t tracker = ReadGuestPtr(mem, car_addr + 11744u, 112u);
+  if (!tracker) return false;
+  const uint32_t begin = ReadBeU32(mem, tracker + 20u);
+  const uint32_t end = ReadBeU32(mem, tracker + 24u);
+  if (end <= begin || (end - begin) % 96u != 0u) return false;
+  const uint32_t total = (end - begin) / 96u;
+  if (total == 0u || total > 256u || !GuestReadable(mem, begin, end - begin)) return false;
+  const int32_t next_gate = int32_t(ReadBeU32(mem, tracker + 36u));
+  if (next_gate < 0 || uint32_t(next_gate) >= total) return false;
+  const uint32_t cp = begin + uint32_t(next_gate) * 96u;
+  float next_p = ReadBeF32(mem, cp + 80u);
+  if (!std::isfinite(next_p) || next_p < 0.0f || next_p > 1.05f) {
+    next_p = float(next_gate + 1) / float(total);
+  }
+  float prev_p = 0.0f;
+  double prev_x = car_pos[0], prev_z = car_pos[2];
+  if (next_gate > 0) {
+    const uint32_t pcp = begin + uint32_t(next_gate - 1) * 96u;
+    const float pp = ReadBeF32(mem, pcp + 80u);
+    prev_p = (std::isfinite(pp) && pp >= 0.0f && pp <= next_p) ? pp : (float(next_gate) / float(total));
+    prev_x = double(ReadBeF32(mem, pcp + 0u));
+    prev_z = double(ReadBeF32(mem, pcp + 8u));
+  }
+  const double nx = double(ReadBeF32(mem, cp + 0u));
+  const double nz = double(ReadBeF32(mem, cp + 8u));
+  float frac = 0.0f;
+  if (std::isfinite(nx) && std::isfinite(nz)) {
+    const double seg = std::max(1.0, std::hypot(nx - prev_x, nz - prev_z));
+    const double rem = std::hypot(nx - car_pos[0], nz - car_pos[2]);
+    frac = std::clamp(float(1.0 - rem / seg), 0.0f, 1.0f);
+  }
+  out_progress_01 = std::clamp(prev_p + (next_p - prev_p) * frac, 0.0f, 1.0f);
+  return true;
+}
+
 void ReadPlayerCheckpoints(rex::memory::Memory* mem, uint32_t player_car, SceneSnapshot& out) {
   out.checkpoint_count = 0;
-  const uint32_t tracker = ReadGuestPtr(mem, player_car + 11744u, 48u);
+  const uint32_t tracker = ReadGuestPtr(mem, player_car + 11744u, 112u);
   if (!tracker) return;
   const uint32_t begin = ReadBeU32(mem, tracker + 20u);
   const uint32_t end = ReadBeU32(mem, tracker + 24u);
@@ -704,9 +803,14 @@ void ReadPlayerCheckpoints(rex::memory::Memory* mem, uint32_t player_car, SceneS
   const uint32_t total = (end - begin) / 96u;
   if (total == 0u || total > 256u || !GuestReadable(mem, begin, end - begin)) return;
   const int32_t next_gate = int32_t(ReadBeU32(mem, tracker + 36u));
-  const uint32_t start_idx = (next_gate >= 0 && uint32_t(next_gate) < total) ? uint32_t(next_gate) : 0u;
-  for (uint32_t k = 0; k < 3u && start_idx + k < total && out.checkpoint_count < SceneSnapshot::kMaxCheckpoints; ++k) {
-    const uint32_t cp = begin + (start_idx + k) * 96u;
+  if (next_gate < 0 || uint32_t(next_gate) >= total) return;
+  const uint32_t ind_mode = std::clamp(ReadBeU32(mem, tracker + 100u), 1u, 2u);
+  const bool final_lap =
+      (!out.hud.circuit || out.hud.total_laps <= 1 || out.hud.lap >= out.hud.total_laps);
+  const uint32_t emit_gates = std::min<uint32_t>(2u, total - uint32_t(next_gate));
+  for (uint32_t gi = 0u; gi < emit_gates && out.checkpoint_count < SceneSnapshot::kMaxCheckpoints; ++gi) {
+    const uint32_t gate_idx = uint32_t(next_gate) + gi;
+    const uint32_t cp = begin + gate_idx * 96u;
     const float cx = ReadBeF32(mem, cp + 0u);
     const float cy = ReadBeF32(mem, cp + 4u);
     const float cz = ReadBeF32(mem, cp + 8u);
@@ -714,17 +818,35 @@ void ReadPlayerCheckpoints(rex::memory::Memory* mem, uint32_t player_car, SceneS
     const float lz = ReadBeF32(mem, cp + 24u);
     const float rx = ReadBeF32(mem, cp + 32u);
     const float rz = ReadBeF32(mem, cp + 40u);
+    const float iax = ReadBeF32(mem, cp + 48u);
+    const float iay = ReadBeF32(mem, cp + 52u);
+    const float iaz = ReadBeF32(mem, cp + 56u);
+    const float ibx = ReadBeF32(mem, cp + 64u);
+    const float iby = ReadBeF32(mem, cp + 68u);
+    const float ibz = ReadBeF32(mem, cp + 72u);
     if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(cz)) continue;
     const float dx = rx - lx;
     const float dz = rz - lz;
-    const float width = std::clamp(std::sqrt(dx * dx + dz * dz), 6.0f, 40.0f);
     ShiftCheckpointState& dst = out.checkpoints[out.checkpoint_count++];
+    dst = {};
     dst.center[0] = cx;
     dst.center[1] = cy;
     dst.center[2] = cz;
     dst.heading_rad = std::atan2(dx, -dz);
-    dst.width_m = width;
-    dst.is_finish = (start_idx + k + 1u == total) ? 1u : 0u;
+    dst.width_m = std::clamp(std::sqrt(dx * dx + dz * dz), 6.0f, 40.0f);
+    dst.is_active = (gi == 0u) ? 1u : 0u;
+    dst.is_finish = (final_lap && gate_idx + 1u == total) ? 1u : 0u;
+    dst.indicator_count = (dst.is_finish || ind_mode >= 2u) ? 2u : 1u;
+    const bool valid_a = std::isfinite(iax) && std::isfinite(iay) && std::isfinite(iaz) &&
+                         (std::fabs(iax) > 0.01f || std::fabs(iaz) > 0.01f);
+    const bool valid_b = std::isfinite(ibx) && std::isfinite(iby) && std::isfinite(ibz) &&
+                         (std::fabs(ibx) > 0.01f || std::fabs(ibz) > 0.01f);
+    dst.indicator_a[0] = valid_a ? iax : lx;
+    dst.indicator_a[1] = valid_a ? iay : cy;
+    dst.indicator_a[2] = valid_a ? iaz : lz;
+    dst.indicator_b[0] = valid_b ? ibx : rx;
+    dst.indicator_b[1] = valid_b ? iby : cy;
+    dst.indicator_b[2] = valid_b ? ibz : rz;
     if (dst.is_finish) {
       dst.accent_rgb[0] = 0.95f; dst.accent_rgb[1] = 0.18f; dst.accent_rgb[2] = 0.15f;
     } else {
@@ -737,46 +859,115 @@ void ReadDrivingLine(rex::memory::Memory* mem, const double player_pos[3], Scene
   out.driving_line_count = 0;
   constexpr uint32_t kRacelineGlobal =
       pinyon_shift::fh1::kTitleUpdateV4 ? 0x833D4628u : 0x832E6A18u;
-  const uint32_t rl = ReadGuestPtr(mem, kRacelineGlobal, 64u);
+  const uint32_t rl = ReadGuestPtr(mem, kRacelineGlobal, 60u);
   if (!rl) return;
-  if (ReadU8(mem, rl + 56u) == 0u || ReadBeU32(mem, rl + 52u) == 0u) return;
+  // CRaceLineRenderer is 60 bytes (constructor sub_8259E588): rl + 36 = vector.begin,
+  // rl + 40 = vector.end (80 B/SRaceLineNode). sub_825A1CB0 empties the vector when
+  // driving line is off or outside an active route.
   const uint32_t begin = ReadBeU32(mem, rl + 36u);
   const uint32_t end = ReadBeU32(mem, rl + 40u);
   if (end <= begin || (end - begin) % 80u != 0u) return;
   const uint32_t total = (end - begin) / 80u;
-  if (total < 2u || total > 8192u || !GuestReadable(mem, begin, end - begin)) return;
-  // Find nearest node to player and emit up to kMaxDrivingLine nodes ahead.
-  uint32_t best = 0u;
+  if (total < 2u || total > 16384u || !GuestReadable(mem, begin, end - begin)) return;
+
+  const uint32_t emit_count = std::min<uint32_t>(SceneSnapshot::kMaxDrivingLine, total);
+  float local_arc[SceneSnapshot::kMaxDrivingLine]{};
+  float pos_x[SceneSnapshot::kMaxDrivingLine]{};
+  float pos_y[SceneSnapshot::kMaxDrivingLine]{};
+  float pos_z[SceneSnapshot::kMaxDrivingLine]{};
+  float acc = 0.0f;
   double best_d2 = 1e30;
-  const uint32_t stride = total > 512u ? 4u : 1u;
-  for (uint32_t i = 0; i < total; i += stride) {
+  uint32_t best = 0u;
+  for (uint32_t i = 0u; i < emit_count; ++i) {
     const uint32_t n = begin + i * 80u;
-    const double dx = double(ReadBeF32(mem, n + 0u)) - player_pos[0];
-    const double dz = double(ReadBeF32(mem, n + 8u)) - player_pos[2];
-    const double d2 = dx * dx + dz * dz;
-    if (d2 < best_d2) {
-      best_d2 = d2;
+    pos_x[i] = ReadBeF32(mem, n + 0u);
+    pos_y[i] = ReadBeF32(mem, n + 4u);
+    pos_z[i] = ReadBeF32(mem, n + 8u);
+    if (!std::isfinite(pos_x[i]) || !std::isfinite(pos_y[i]) || !std::isfinite(pos_z[i])) {
+      return;
+    }
+    if (i > 0u) {
+      const float dx = pos_x[i] - pos_x[i - 1u];
+      const float dy = pos_y[i] - pos_y[i - 1u];
+      const float dz = pos_z[i] - pos_z[i - 1u];
+      const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+      if (std::isfinite(d) && d < 50.0f) acc += d;
+    }
+    local_arc[i] = acc;
+    const double cdx = double(pos_x[i]) - player_pos[0];
+    const double cdz = double(pos_z[i]) - player_pos[2];
+    const double cd2 = cdx * cdx + cdz * cdz;
+    if (cd2 < best_d2) {
+      best_d2 = cd2;
       best = i;
     }
   }
   if (best_d2 > 22500.0) return;  // >150m away from driving line
-  for (uint32_t k = 0; k < SceneSnapshot::kMaxDrivingLine && best + k < total; ++k) {
-    const uint32_t n = begin + (best + k) * 80u;
-    const float px = ReadBeF32(mem, n + 0u);
-    const float py = ReadBeF32(mem, n + 4u);
-    const float pz = ReadBeF32(mem, n + 8u);
-    if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) break;
+
+  // Keep chevron phase world-locked as the guest ~114-node sliding window advances along the route.
+  static bool s_has_anchor = false;
+  static double s_anchor_pos[3]{};
+  static double s_anchor_s = 0.0;
+  double s_base = 0.0;
+  if (s_has_anchor) {
+    uint32_t nearest_anchor = 0u;
+    double nearest_d2 = 1e30;
+    for (uint32_t i = 0u; i < emit_count; ++i) {
+      const double dx = double(pos_x[i]) - s_anchor_pos[0];
+      const double dz = double(pos_z[i]) - s_anchor_pos[2];
+      const double d2 = dx * dx + dz * dz;
+      if (d2 < nearest_d2) {
+        nearest_d2 = d2;
+        nearest_anchor = i;
+      }
+    }
+    if (nearest_d2 < 400.0) {
+      // Project residual onto local ribbon tangent for sub-node world-locking.
+      const uint32_t j0 = (nearest_anchor > 0u) ? (nearest_anchor - 1u) : nearest_anchor;
+      const uint32_t j1 = (nearest_anchor + 1u < emit_count) ? (nearest_anchor + 1u) : nearest_anchor;
+      double tx = double(pos_x[j1]) - double(pos_x[j0]);
+      double tz = double(pos_z[j1]) - double(pos_z[j0]);
+      const double tlen = std::hypot(tx, tz);
+      double proj = 0.0;
+      if (tlen > 1e-4) {
+        tx /= tlen;
+        tz /= tlen;
+        proj = (double(pos_x[nearest_anchor]) - s_anchor_pos[0]) * tx +
+               (double(pos_z[nearest_anchor]) - s_anchor_pos[2]) * tz;
+      }
+      s_base = s_anchor_s + proj - double(local_arc[nearest_anchor]);
+    }
+  }
+  s_anchor_pos[0] = double(pos_x[best]);
+  s_anchor_pos[1] = double(pos_y[best]);
+  s_anchor_pos[2] = double(pos_z[best]);
+  s_anchor_s = s_base + double(local_arc[best]);
+  s_has_anchor = true;
+  // Keep arc-length bounded modulo 420m (exact multiple of 4.2m chevron pitch) to preserve float precision.
+  constexpr double kWrapPeriodM = 420.0;
+  double s_base_mod = std::fmod(s_base, kWrapPeriodM);
+  if (s_base_mod < 0.0) s_base_mod += kWrapPeriodM;
+  s_anchor_s = s_base_mod + double(local_arc[best]);
+
+  for (uint32_t i = 0u; i < emit_count; ++i) {
+    const uint32_t n = begin + i * 80u;
     const uint32_t argb = ReadBeU32(mem, n + 64u);
     const float a = float((argb >> 24) & 0xFFu) / 255.0f;
-    if (a < 0.02f) continue;
     ShiftDrivingLineVertex& v = out.driving_line[out.driving_line_count++];
-    v.position[0] = px;
-    v.position[1] = py;
-    v.position[2] = pz;
+    v.position[0] = pos_x[i];
+    v.position[1] = pos_y[i];
+    v.position[2] = pos_z[i];
+    v.half_width[0] = ReadBeF32(mem, n + 32u);
+    v.half_width[1] = ReadBeF32(mem, n + 36u);
+    v.half_width[2] = ReadBeF32(mem, n + 40u);
+    v.normal[0] = ReadBeF32(mem, n + 48u);
+    v.normal[1] = ReadBeF32(mem, n + 52u);
+    v.normal[2] = ReadBeF32(mem, n + 56u);
+    v.arc_length_m = float(s_base_mod + double(local_arc[i]));
     v.color_rgba[0] = float((argb >> 16) & 0xFFu) / 255.0f;
     v.color_rgba[1] = float((argb >> 8) & 0xFFu) / 255.0f;
     v.color_rgba[2] = float(argb & 0xFFu) / 255.0f;
-    v.color_rgba[3] = a * (1.0f - float(k) / float(SceneSnapshot::kMaxDrivingLine));
+    v.color_rgba[3] = a;
   }
 }
 
@@ -820,6 +1011,24 @@ void BasisRowsToQuat(const float rx[3], const float ry[3], const float rz[3], fl
     out_q[0] = out_q[1] = out_q[2] = 0.0f;
     out_q[3] = 1.0f;
   }
+}
+
+bool IsValidGuestViewMatrix(const float v_guest[16], const double eye[3]) {
+  for (int i = 0; i < 16; ++i) {
+    if (!std::isfinite(v_guest[i])) return false;
+  }
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(eye[i])) return false;
+  }
+  const double r2 = double(v_guest[0]) * v_guest[0] + double(v_guest[4]) * v_guest[4] +
+                    double(v_guest[8]) * v_guest[8];
+  const double u2 = double(v_guest[1]) * v_guest[1] + double(v_guest[5]) * v_guest[5] +
+                    double(v_guest[9]) * v_guest[9];
+  const double f2 = double(v_guest[2]) * v_guest[2] + double(v_guest[6]) * v_guest[6] +
+                    double(v_guest[10]) * v_guest[10];
+  if (r2 < 0.25 || r2 > 4.0 || u2 < 0.25 || u2 > 4.0 || f2 < 0.25 || f2 > 4.0) return false;
+  const double e2 = eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2];
+  return e2 > 1.0 && e2 < 1.0e11;
 }
 
 void BuildVulkanVpFromGuestView(const float v_guest[16], float fov_rad, float aspect,
@@ -878,7 +1087,7 @@ void BuildVulkanVpFromGuestView(const float v_guest[16], float fov_rad, float as
 
 class BridgeState {
  public:
-  static constexpr uint32_t kRingSize = 4;
+  static constexpr uint32_t kRingSize = 8;
   static constexpr uint32_t kTargetSlots = 4;
 
   void Install(rex::system::IGraphicsSystem* gs, const MountConfig& mount) {
@@ -908,6 +1117,7 @@ class BridgeState {
       gs->SetNativeSceneBridge(nullptr);
     }
     JoinInitThread();
+    JoinPrimeThread();
     std::lock_guard<std::mutex> lock(mutex_);
     ShutdownRendererLocked();
     graphics_system_ = nullptr;
@@ -925,6 +1135,7 @@ class BridgeState {
     if (!want_native && !want_audio) {
       SetBypassState(false, false);
       pinyon_shift::native_audio::forzatech_audio_bridge::NotifyNotDriving();
+      pinyon_shift::diagnostics::RecordProfilerFrame(seq, 0.0f, false);
       return;
     }
     if (want_native && !g_renderer_ready.load(std::memory_order_acquire) &&
@@ -932,36 +1143,97 @@ class BridgeState {
         !shutting_down_.load(std::memory_order_acquire)) {
       MaybeStartAsyncInit();
     }
+    if (want_native && g_renderer_ready.load(std::memory_order_acquire) &&
+        !scene_primed_.load(std::memory_order_acquire)) {
+      ProbeGuestSpawnForPriming();
+    }
+    MaybeReleaseHeldLoadingScreen();
     SceneSnapshot snap{};
     snap.seq = seq;
     const auto ct0 = std::chrono::steady_clock::now();
     CaptureGuestScene(snap);
-    last_capture_ms_.store(
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ct0).count(),
-        std::memory_order_relaxed);
+    const double cap_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ct0).count();
+    last_capture_ms_.store(cap_ms, std::memory_order_relaxed);
     if (!want_native) {
       SetBypassState(false, false);
+      pinyon_shift::diagnostics::RecordProfilerFrame(seq, float(cap_ms), false);
       return;
     }
     const uint32_t slot = ring_write_.load(std::memory_order_relaxed) & (kRingSize - 1u);
     ring_[slot] = snap;
     ring_write_.fetch_add(1u, std::memory_order_release);
-    // In compare mode (1 or 2), keep Xenos 3D rendering active so left half shows
-    // Xenos and right half shows lockstep Native ForzaTech on the exact same frame.
-    const bool can_bypass =
-        (compare_mode == 0u) && snap.valid_3d && g_renderer_ready.load(std::memory_order_acquire);
+
+    // Background spawn priming: as soon as we know the real save world/XYZ/player car
+    // (even while LoadGame != 22 is still fading/loading on Xenos), stream that exact
+    // location and player car asynchronously so Native Frame 0 has zero void/pop-in.
+    if (g_renderer_ready.load(std::memory_order_acquire) &&
+        (snap.car_count > 0u || snap.valid_3d)) {
+      bool want_showroom = false;
+      bool want_thumb = false;
+      const char* want_world = ResolveWorldName(snap.track_id, want_showroom, want_thumb);
+      const bool world_mismatch = want_world && (snap.track_id != 0u) &&
+                                  !active_world_name_.empty() && active_world_name_ != want_world;
+      if (want_world && (!scene_primed_.load(std::memory_order_acquire) || world_mismatch)) {
+        if (world_mismatch) {
+          scene_primed_.store(false, std::memory_order_release);
+        }
+        const double fx = snap.car_count > 0u ? snap.cars[0].position[0] : snap.eye_d[0];
+        const double fz = snap.car_count > 0u ? snap.cars[0].position[2] : snap.eye_d[2];
+        const int32_t cid = snap.car_count > 0u ? snap.cars[0].car_id : 0;
+        const char* mname = snap.car_count > 0u ? snap.cars[0].media_name : nullptr;
+        const uint64_t sid = snap.car_count > 0u ? snap.cars[0].stable_id : 0u;
+        MaybeStartPrimeSpawn(want_world, fx, fz, cid, mname, sid);
+      }
+    }
+
+    // Once world chunks + player car are primed during the loading screen, switch
+    // to Native on Frame 0 (entry_stable_frames_ >= 1) for zero Xenos Free-Roam frames.
+    const bool ready_for_native = g_renderer_ready.load(std::memory_order_acquire) &&
+                                  scene_primed_.load(std::memory_order_acquire);
+    if (snap.valid_3d && ready_for_native) {
+      if (entry_stable_frames_ < 4u) ++entry_stable_frames_;
+    } else {
+      entry_stable_frames_ = 0u;
+    }
+    const bool want_native_present =
+        snap.valid_3d && ready_for_native && (entry_stable_frames_ >= 1u);
+    const bool can_bypass = (compare_mode == 0u || compare_mode == 4u) && want_native_present;
+    const bool was_bypass = g_bypass_active.load(std::memory_order_acquire);
+    if (was_bypass && !can_bypass) {
+      // Hold native presentation for the already-bypassed frame while Xenos draws a fresh
+      // swap_texture_view on this frame, preventing a 1-frame stale/black Xenos flash.
+      exit_hold_until_seq_.store(seq, std::memory_order_release);
+    }
+    if (!was_bypass && can_bypass) {
+      pinyon_shift::diagnostics::RecordEvent(
+          "native_renderer.active",
+          {{"frame_seq", std::to_string(seq)},
+           {"xenos_3d_frames_before_native", std::to_string(xenos_3d_frames_before_native_)}});
+    } else if (!can_bypass && snap.valid_3d && compare_mode == 0u &&
+               !had_native_activation_yet_) {
+      ++xenos_3d_frames_before_native_;
+    }
+    if (can_bypass) had_native_activation_yet_ = true;
     const bool stage4_eligible =
-        can_bypass && REXCVAR_GET(pinyon_shift_native_renderer_bypass_stage) >= 4u &&
+        can_bypass && (compare_mode == 0u) &&
+        REXCVAR_GET(pinyon_shift_native_renderer_bypass_stage) >= 4u &&
         snap.pure_driving_stage4;
     // Wait 15 stable pure-driving frames before activating Stage 4 so the first
-    // freeroam frame finishes guest D3D/UI4 initialization; exit Stage 4 in 0 frames.
+    // freeroam frame finishes guest D3D/UI4 initialization; exit Stage 4 in 0 frames
+    // with a 1-frame Native HUD hold while Xenos refreshes hud_trans_view.
     if (stage4_eligible) {
       if (stage4_stable_frames_ < 15u) ++stage4_stable_frames_;
     } else {
       stage4_stable_frames_ = 0u;
     }
     const bool want_full_bypass = stage4_eligible && (stage4_stable_frames_ >= 15u);
+    const bool was_full_bypass = g_full_bypass_active.load(std::memory_order_acquire);
+    if (was_full_bypass && !want_full_bypass) {
+      stage4_exit_hold_seq_.store(seq, std::memory_order_release);
+    }
     SetBypassState(can_bypass, want_full_bypass);
+    pinyon_shift::diagnostics::RecordProfilerFrame(seq, float(cap_ms), can_bypass);
   }
 
  private:
@@ -993,16 +1265,46 @@ class BridgeState {
 
     const bool map_active = g_map_view_active.load(std::memory_order_relaxed);
     const bool narrow_view = g_narrow_view.load(std::memory_order_relaxed);
+    const bool game_view_active = g_game_view_active.load(std::memory_order_relaxed);
     const bool pause_open = g_pause_menu_open.load(std::memory_order_relaxed);
     if (map_active) {
       had_live_driving_frame_ = false;
       pinyon_shift::native_audio::forzatech_audio_bridge::NotifyNotDriving();
       return;
     }
-    if (narrow_view && !pause_open && !had_live_driving_frame_) {
-      pinyon_shift::native_audio::forzatech_audio_bridge::NotifyNotDriving();
-      return;
+    // Observe guest CAudioDynamics snapshots (+21244 Gameplay, +21256 VO, +21264 Radio, +21268 SatNav)
+    // and CMulliganComponent (+176/+177) so Rewind (Option 4B) and VO/PreEvent ducking (Option 5B)
+    // respond on Frame 0 without any extra PPC mid-function hooks.
+    uint32_t gameplay_snap = 0u;
+    uint32_t vo_snap = 27u;
+    uint32_t radio_snap = 36u;
+    uint32_t satnav_snap = 38u;
+    int32_t all_dyn_snaps[9]{-1, -1, -1, -1, -1, -1, -1, -1, -1};
+    bool have_dyn_snaps = false;
+    const uint32_t dyn_audio = ReadGuestPtr(mem, FH1_ADDR(0x83439490u) + 4u, 21276u);
+    if (dyn_audio) {
+      for (int g = 0; g < 9; ++g) {
+        all_dyn_snaps[g] = int32_t(ReadBeU32(mem, dyn_audio + 21236u + uint32_t(g) * 4u));
+      }
+      have_dyn_snaps = true;
+      gameplay_snap = uint32_t(all_dyn_snaps[2]);
+      vo_snap = uint32_t(all_dyn_snaps[5]);
+      radio_snap = uint32_t(all_dyn_snaps[7]);
+      satnav_snap = uint32_t(all_dyn_snaps[8]);
     }
+    bool mulligan_active = false;
+    if constexpr (!pinyon_shift::fh1::kTitleUpdateV4) {
+      const uint32_t mulligan = ReadGuestPtr(mem, 0x832FEEACu, 184u);
+      if (mulligan) {
+        mulligan_active = (ReadU8(mem, mulligan + 176u) != 0u) ||
+                          (ReadU8(mem, mulligan + 177u) != 0u);
+      }
+    }
+    const bool rewind_active = (gameplay_snap == 8u) || mulligan_active;
+    const bool pre_event_active = (gameplay_snap == 5u);
+    const bool vo_duck_active =
+        (vo_snap == 26u || vo_snap == 28u || vo_snap == 29u || radio_snap == 34u ||
+         radio_snap == 35u || satnav_snap == 37u);
 
     const uint32_t holder = ReadGuestPtr(mem, FH1_ADDR(0x832DF024u), 8);
     const uint32_t manager = holder ? ReadGuestPtr(mem, holder + 4, 56) : 0;
@@ -1019,14 +1321,29 @@ class BridgeState {
       return;
     }
     const uint32_t mode = ReadBeU32(mem, session + 56);
-    if (mode != 3u && mode != 17u && mode != 18u && mode != 20u) {
+    const uint32_t track_id = ReadBeU32(mem, session + 60);
+    bool is_showroom_track = false;
+    bool is_thumbnail_track = false;
+    (void)ResolveWorldName(track_id, is_showroom_track, is_thumbnail_track);
+    if (is_thumbnail_track) {
       had_live_driving_frame_ = false;
       pinyon_shift::native_audio::forzatech_audio_bridge::NotifyNotDriving();
       return;
     }
-    out.is_paused = pause_open || narrow_view;
+    const bool mode_ok =
+        is_showroom_track || (mode == 3u || mode == 17u || mode == 18u || mode == 20u);
+    if (!mode_ok) {
+      had_live_driving_frame_ = false;
+      pinyon_shift::native_audio::forzatech_audio_bridge::NotifyNotDriving();
+      return;
+    }
+    // Keep pause blur only on real Pause menus; Garage/Autoshow/Paintshop/Hub render crisp 3D.
+    out.is_paused = pause_open;
+    out.is_showroom = is_showroom_track;
+    out.is_rewinding = rewind_active;
     out.game_mode = mode;
-    out.track_id = ReadBeU32(mem, session + 60);
+    out.track_id = track_id;
+    out.race_started = (mode != 3u && mode != 18u) || !pre_event_active;
 
     const uint32_t tod = ReadGuestPtr(mem, world + 232, 10512);
     if (tod) {
@@ -1046,16 +1363,20 @@ class BridgeState {
     out.near_plane = float(near_plane);
     BuildVulkanVpFromGuestView(v_guest, fov_rad, aspect, near_plane, out.view_proj_d, out.eye_d,
                                out.proj00, out.proj11);
+    bool camera_valid = IsValidGuestViewMatrix(v_guest, out.eye_d);
 
     const uint32_t begin = ReadBeU32(mem, world + 128);
     const uint32_t end = ReadBeU32(mem, world + 132);
     if (end < begin || end - begin > 4u * 64u || !GuestReadable(mem, begin, end - begin)) return;
 
+    // Retail FH1 night headlight threshold: < 29400s (08:10) or > 67800s (18:50).
     const bool night_lights =
-        out.time_of_day_sec < 482.0f * 60.0f || out.time_of_day_sec > 1130.0f * 60.0f;
+        !is_showroom_track &&
+        (out.time_of_day_sec < 29400.0f || out.time_of_day_sec > 67800.0f);
     uint32_t player_idx = UINT32_MAX;
     uint32_t player_car_addr = 0u;
     uint32_t player_dyn_addr = 0u;
+    float car_real_rpm[SceneSnapshot::kMaxCars]{};
     float player_rx[3]{1.0f, 0.0f, 0.0f};
     float player_ry[3]{0.0f, 1.0f, 0.0f};
     float player_rz[3]{0.0f, 0.0f, 1.0f};
@@ -1086,8 +1407,9 @@ class BridgeState {
       const uint32_t pres = ResolveCarPresentation(mem, car);
       const uint32_t car_model = ResolveCarModel(mem, pres);
       ReadCarLiveryDescriptor(mem, car_model, cs.stable_id, out.liveries[out.car_count]);
-      if (cs.is_player && car_model) {
-        ReadPlayerDamageState(mem, car_model, cs.stable_id, out.player_damage);
+      if (car_model && !cs.prefer_slod) {
+        ReadPlayerDamageState(mem, car_model, cs.stable_id, out.car_damages[out.car_count]);
+        if (cs.is_player) out.player_damage = out.car_damages[out.car_count];
       }
 
       cs.position[0] = double(ReadBeF32(mem, body + 0x4EA0u));
@@ -1109,27 +1431,75 @@ class BridgeState {
       cs.velocity[2] = ReadBeF32(mem, body + 0xC8u);
 
       const float speed_mps = ReadBeF32(mem, dyn + 3128u);
+      const float gas_in = ReadBeF32(mem, dyn + 3904u);
       const float brake_in = ReadBeF32(mem, dyn + 3904u + 4u);
       const float steer_in = ReadBeF32(mem, dyn + 3904u + 8u);
+      // dyn+3904 controls: +0 throttle, +4 brake, +8 steer, +12 clutch, +16 handbrake.
+      const float handbrake_in = ReadBeF32(mem, dyn + 3904u + 16u);
       const uint8_t gear = ReadU8(mem, dyn + 2240u);
+      const float rpm_rads = ReadBeF32(mem, dyn + 324u);
+      const float red_rads = ReadBeF32(mem, dyn + 452u);
+      const float real_rpm =
+          (std::isfinite(rpm_rads) && rpm_rads > 0.0f) ? (rpm_rads * 9.5492966f) : 900.0f;
+      const float red_rpm =
+          (std::isfinite(red_rads) && red_rads > 100.0f) ? (red_rads * 9.5492966f) : 7000.0f;
+      car_real_rpm[out.car_count] = real_rpm;
+      cs.speed_mps = std::isfinite(speed_mps) ? std::fabs(speed_mps) : 0.0f;
+      cs.throttle = std::isfinite(gas_in) ? std::clamp(gas_in, 0.0f, 1.0f) : 0.0f;
+      cs.rpm_norm = std::clamp(real_rpm / std::max(red_rpm, 1000.0f), 0.0f, 1.05f);
+      cs.gear = (gear == 0u) ? int8_t(-1) : ((gear == 9u) ? int8_t(0) : int8_t(gear));
+      cs.handbrake = (std::isfinite(handbrake_in) && handbrake_in > 0.25f) ? 1u : 0u;
+      if (cs.is_player) {
+        const bool gear_changed = (prev_player_gear_ > 0 && cs.gear != prev_player_gear_);
+        const bool gear_upshift = (prev_player_gear_ > 0 && cs.gear > prev_player_gear_);
+        const bool high_rpm_lift = (prev_player_throttle_ > 0.65f && cs.throttle < 0.15f && cs.rpm_norm > 0.62f);
+        cs.shifting = gear_changed ? 1u : 0u;
+        cs.backfire_pulse = (gear_upshift || high_rpm_lift) ? 1u : 0u;
+        prev_player_gear_ = cs.gear;
+        prev_player_throttle_ = cs.throttle;
+      }
       cs.steer_wheel_rad = steer_in * 1.57f;
       cs.has_lamp_vectors = 1u;
-      cs.dynamic_lights_amount[0] = (speed_mps > 0.25f && brake_in > 0.08f) ? 1.0f : 0.0f;
-      cs.dynamic_lights_amount[1] = (gear == 0u) ? 1.0f : 0.0f;
-      cs.dynamic_lights_2[0] = night_lights ? 1.0f : 0.0f;
-      cs.dynamic_lights_2[2] = 1.0f;  // DRL
+      if (is_showroom_track) {
+        // Retail Showroom rule: force all dynamic lamps off in Autoshow/Workshop/Paintshop.
+        for (int li = 0; li < 4; ++li) {
+          cs.dynamic_lights_amount[li] = 0.0f;
+          cs.dynamic_lights_2[li] = 0.0f;
+        }
+      } else {
+        cs.dynamic_lights_amount[0] =
+            (std::isfinite(brake_in) && brake_in > 0.08f &&
+             (cs.speed_mps > 0.25f || out.race_started || out.game_mode == 17u))
+                ? 1.0f
+                : 0.0f;
+        cs.dynamic_lights_amount[1] = (gear == 0u) ? 1.0f : 0.0f;
+        cs.dynamic_lights_2[0] = night_lights ? 1.0f : 0.0f;
+        cs.dynamic_lights_2[2] = 1.0f;  // DRL
+      }
+      if (std::isfinite(brake_in) && brake_in > 0.15f && cs.speed_mps > 12.0f) {
+        const float heat = std::clamp(brake_in * (cs.speed_mps / 45.0f), 0.0f, 1.0f);
+        cs.brake_glow_front = heat;
+        cs.brake_glow_rear = heat * 0.45f;
+      }
 
       double cg_ground_sum = 0.0;
       uint32_t cg_ground_count = 0u;
+      auto& spin_angles = car_wheel_spin_[cs.stable_id];
+      const float wheel_dt = out.is_paused ? 0.0f : std::clamp(out.dt_sec, 0.0f, 0.1f);
+      // FH1 guest wheel order is [0=FL, 1=FR, 2=RR, 3=RL]; Shift Engine expects
+      // [0=FL, 1=FR, 2=RL, 3=RR]. Remap rear corners so spin, slip, skids, smoke,
+      // and tyre audio land on the correct side of the car.
+      static constexpr uint32_t kGuestWheelForShift[4] = {0u, 1u, 3u, 2u};
       for (uint32_t w = 0; w < 4u; ++w) {
-        const uint32_t wb = dyn + 3936u + w * 1024u;
+        const uint32_t gw = kGuestWheelForShift[w];
+        const uint32_t wb = dyn + 3936u + gw * 1024u;
         const float omega = ReadBeF32(mem, wb + 12u);
         cs.wheels[w].omega_rad_s = std::isfinite(omega) ? omega : 0.0f;
-        cs.wheels[w].spin_rad =
-            std::fmod(out.real_time_sec * cs.wheels[w].omega_rad_s, 6.2831853f);
+        spin_angles[w] = std::fmod(spin_angles[w] + cs.wheels[w].omega_rad_s * wheel_dt, 6.2831853f);
+        cs.wheels[w].spin_rad = spin_angles[w];
         cs.wheels[w].steer_rad = (w < 2u) ? (steer_in * 0.65f) : 0.0f;
         cs.wheels[w].radius = 0.33f;
-        cs.wheels[w].right_side = (w == 1u || w == 2u) ? 1u : 0u;
+        cs.wheels[w].right_side = (w == 1u || w == 3u) ? 1u : 0u;
         cs.wheels[w].surface_index = ReadU8(mem, wb + 337u);
         cs.wheels[w].slip_ratio = ReadBeF32(mem, wb + 496u);
         cs.wheels[w].slip_angle = ReadBeF32(mem, wb + 520u);
@@ -1178,10 +1548,17 @@ class BridgeState {
       ++out.car_count;
     }
 
+    // In Autoshow/Workshop/Paintshop showrooms, promote car 0 if no driver_type==0 player exists.
+    if (player_idx == UINT32_MAX && is_showroom_track && out.car_count > 0u) {
+      player_idx = 0u;
+      out.cars[0].is_player = 1u;
+    }
     // SceneHost expects player car at index 0.
     if (player_idx != UINT32_MAX && player_idx != 0u) {
       std::swap(out.cars[0], out.cars[player_idx]);
       std::swap(out.liveries[0], out.liveries[player_idx]);
+      std::swap(out.car_damages[0], out.car_damages[player_idx]);
+      std::swap(car_real_rpm[0], car_real_rpm[player_idx]);
     }
     if (player_idx != UINT32_MAX) {
       if (out.camera_mode == 2u) {
@@ -1208,14 +1585,19 @@ class BridgeState {
         hud.speed_mps = std::isfinite(spd) ? std::fabs(spd) : 0.0f;
         const uint8_t raw_gear = ReadU8(mem, player_dyn_addr + 2240u);
         hud.gear = (raw_gear == 0u) ? int8_t(-1) : ((raw_gear == 9u) ? int8_t(0) : int8_t(raw_gear));
+        GuestProfileHudSettings psets{};
+        {
+          std::lock_guard<std::mutex> plk(g_race_stats_mutex);
+          psets = g_profile_hud_settings;
+        }
         hud.abs_active = (int32_t(ReadBeU32(mem, player_dyn_addr + 3020u)) != 0) ? 1u : 0u;
         hud.abs_enabled = (int32_t(ReadBeU32(mem, player_dyn_addr + 3436u)) != 0) ? 1u : 0u;
         const float tcs_f = ReadBeF32(mem, player_dyn_addr + 3004u);
         hud.tcs_active = (std::isfinite(tcs_f) && tcs_f >= 0.1f) ? 1u : 0u;
-        hud.tcs_enabled = 1u;
+        hud.tcs_enabled = psets.valid ? psets.tcs_enabled : 1u;
         hud.stm_active = (int32_t(ReadBeU32(mem, player_dyn_addr + 3016u)) != 0) ? 1u : 0u;
-        hud.stm_enabled = 1u;
-        hud.metric_units = 1u;
+        hud.stm_enabled = psets.valid ? psets.stm_enabled : 0u;
+        hud.metric_units = psets.valid ? psets.metric_units : 1u;
         hud.show_minimap = 1u;
         hud.player_x = out.cars[0].position[0];
         hud.player_z = out.cars[0].position[2];
@@ -1227,10 +1609,172 @@ class BridgeState {
           hud.player_heading_rad = std::atan2(player_rz[0], player_rz[2]);
         }
         const bool race_started = ReadU8(mem, manager + 14u) != 0u;
-        hud.in_race = (mode == 18u || (race_started && out.checkpoint_count > 0u)) ? 1u : 0u;
+        out.race_started = race_started;
+        hud.in_race = (mode == 3u || mode == 18u || (race_started && out.checkpoint_count > 0u)) ? 1u : 0u;
         if (hud.in_race) {
-          const double rtime = ReadBeF64(mem, manager + 32u);
-          if (std::isfinite(rtime) && rtime >= 0.0 && rtime < 86400.0) hud.race_time_s = rtime;
+          GuestRaceStatsSnapshot rstats{};
+          {
+            std::lock_guard<std::mutex> rlk(g_race_stats_mutex);
+            rstats = g_race_stats_snapshot;
+          }
+          double rtime = -1.0;
+          if (rstats.valid && std::isfinite(rstats.race_time_s) && rstats.race_time_s >= 0.0 &&
+              rstats.race_time_s < 86400.0) {
+            rtime = rstats.race_time_s;
+            if (rstats.place > 0u && rstats.total_cars > 0u) {
+              hud.place = rstats.place;
+              hud.total_cars = rstats.total_cars;
+            }
+            if (std::isfinite(rstats.progress_01) && rstats.progress_01 >= 0.0f &&
+                rstats.progress_01 <= 1.05f) {
+              hud.progress_01 = std::clamp(rstats.progress_01, 0.0f, 1.0f);
+            }
+          } else if (race_started) {
+            const double mgr_t = ReadBeF64(mem, manager + 32u);
+            if (std::isfinite(mgr_t) && mgr_t >= 0.0 && mgr_t < 86400.0) rtime = mgr_t;
+          }
+          if (rtime >= 0.0) {
+            hud.race_time_s = rtime;
+            out.race_time_s = float(rtime);
+          }
+          // Primary source: live guest CLapProgress ([car + 11740]) + CRaceStatistics ([0x832FF1D8]).
+          // Works on all festival sprints, circuits, street/nemesis races, and showcases.
+          const uint32_t lp = ReadGuestPtr(mem, player_car_addr + 11740u, 160u);
+          if (lp) {
+            const float start_l = ReadBeF32(mem, lp + 64u);
+            const float fin_l = ReadBeF32(mem, lp + 68u);
+            const bool is_p2p = (std::isfinite(start_l) && std::isfinite(fin_l) &&
+                                 (std::fabs(start_l) > 1e-4f || std::fabs(fin_l - 1.0f) > 1e-4f));
+            const double p_raw = ReadBeF64(mem, lp + (is_p2p ? 104u : 80u));
+            const double p_alt = ReadBeF64(mem, lp + 80u);
+            const double p_use = (std::isfinite(p_raw) && p_raw >= 0.0 && p_raw <= 100.0)
+                                     ? p_raw
+                                     : ((std::isfinite(p_alt) && p_alt >= 0.0 && p_alt <= 100.0) ? p_alt : -1.0);
+            if (p_use >= 0.0) {
+              if (is_p2p) {
+                hud.circuit = 0u;
+                double frac = p_use;
+                if (fin_l > start_l + 0.001f && p_use >= double(start_l) - 0.02 &&
+                    p_use <= double(fin_l) + 0.02 && (start_l > 0.01f || fin_l < 0.99f)) {
+                  frac = (p_use - double(start_l)) / double(fin_l - start_l);
+                }
+                hud.progress_01 = std::clamp(float(frac), 0.0f, 1.0f);
+              } else {
+                hud.progress_01 = std::clamp(float(p_use - std::floor(p_use)), 0.0f, 1.0f);
+              }
+            }
+          }
+          const uint32_t stats = ReadGuestPtr(mem, FH1_ADDR(0x832FF1D8u), 872u);
+          if (stats) {
+            const uint32_t sb = ReadBeU32(mem, stats + 864u);
+            const uint32_t se = ReadBeU32(mem, stats + 868u);
+            if (se > sb && ((se - sb) & 3u) == 0u && (se - sb) <= 128u &&
+                GuestReadable(mem, sb, se - sb)) {
+              const uint32_t rec_cnt = (se - sb) / 4u;
+              uint32_t lb_n = 0u;
+              for (uint32_t ri = 0u; ri < rec_cnt; ++ri) {
+                const uint32_t rec = ReadGuestPtr(mem, sb + ri * 4u, 176u);
+                if (!rec) continue;
+                const uint32_t rec_car = ReadBeU32(mem, rec + 16u);
+                const uint8_t rec_place = ReadU8(mem, rec + 136u);
+                const uint8_t rec_total = ReadU8(mem, rec + 137u);
+                const uint32_t place_val = rec_place ? uint32_t(rec_place) : (ri + 1u);
+                const uint32_t total_val = rec_total ? uint32_t(rec_total) : rec_cnt;
+                const bool is_me = (rec_car != 0u && rec_car == player_car_addr);
+                if (is_me) {
+                  hud.place = int32_t(place_val);
+                  hud.total_cars = int32_t(total_val);
+                  const double rt = ReadBeF64(mem, rec + 72u);
+                  if (std::isfinite(rt) && rt >= 0.0 && rt < 86400.0) {
+                    hud.race_time_s = rt;
+                    out.race_time_s = float(rt);
+                  }
+                  const double cur_l = ReadBeF64(mem, rec + 104u);
+                  const double best_l = ReadBeF64(mem, rec + 112u);
+                  if (std::isfinite(cur_l) && cur_l >= 0.0 && cur_l < 86400.0) hud.current_lap_s = cur_l;
+                  if (std::isfinite(best_l) && best_l > 0.0 && best_l < 86400.0) hud.best_lap_s = best_l;
+                  const uint32_t laps_done = ReadBeU32(mem, rec + 124u);
+                  if (laps_done < 100u) hud.lap = int32_t(laps_done + 1u);
+                }
+                if (lb_n < SceneSnapshot::kMaxCars) {
+                  ShiftHudLeaderboardRow& row = out.hud_leaderboard[lb_n++];
+                  row = {};
+                  row.place = int32_t(place_val);
+                  row.is_player = is_me ? 1u : 0u;
+                  const char* car_label = nullptr;
+                  for (uint32_t ci = 0u; ci < out.car_count; ++ci) {
+                    if (uint32_t(out.cars[ci].stable_id) == rec_car && out.cars[ci].media_name[0]) {
+                      car_label = out.cars[ci].media_name;
+                      break;
+                    }
+                  }
+                  if (is_me) {
+                    std::snprintf(row.name, sizeof(row.name), "Player");
+                  } else if (car_label) {
+                    std::snprintf(row.name, sizeof(row.name), "%s", car_label);
+                  } else {
+                    std::snprintf(row.name, sizeof(row.name), "Rival %u", unsigned(place_val));
+                  }
+                }
+              }
+              hud.leaderboard_count = lb_n;
+              if (hud.total_cars == 0 && lb_n > 0u) hud.total_cars = int32_t(lb_n);
+            }
+          }
+          // Fallback: street/nemesis checkpoint tracker standings when CRaceStatistics is empty.
+          if (hud.leaderboard_count == 0u) {
+            struct RacerProg {
+              uint32_t ci;
+              float prog;
+            };
+            std::vector<RacerProg> racers;
+            racers.reserve(out.car_count);
+            for (uint32_t ci = 0u; ci < out.car_count; ++ci) {
+              const ShiftCarState& rc = out.cars[ci];
+              if (rc.prefer_slod) continue;  // skip civilian traffic
+              float prog = 0.0f;
+              if (ComputeCarCheckpointProgress(mem, uint32_t(rc.stable_id), rc.position, prog)) {
+                racers.push_back({ci, prog});
+              }
+            }
+            if (!racers.empty()) {
+              std::stable_sort(racers.begin(), racers.end(),
+                               [](const RacerProg& a, const RacerProg& b) { return a.prog > b.prog; });
+              hud.total_cars = int32_t(racers.size());
+              uint32_t lb_n = 0u;
+              for (size_t ri = 0u; ri < racers.size() && lb_n < SceneSnapshot::kMaxCars; ++ri) {
+                const ShiftCarState& rc = out.cars[racers[ri].ci];
+                if (rc.is_player) {
+                  hud.place = int32_t(ri + 1u);
+                  if (hud.progress_01 <= 0.0001f) hud.progress_01 = racers[ri].prog;
+                }
+                ShiftHudLeaderboardRow& row = out.hud_leaderboard[lb_n++];
+                row = {};
+                row.place = int32_t(ri + 1u);
+                row.is_player = rc.is_player;
+                if (rc.is_player) {
+                  std::snprintf(row.name, sizeof(row.name), "Player");
+                } else if (rc.media_name[0] != '\0') {
+                  std::snprintf(row.name, sizeof(row.name), "%s", rc.media_name);
+                } else {
+                  std::snprintf(row.name, sizeof(row.name), "Rival %u", unsigned(ri + 1u));
+                }
+              }
+              hud.leaderboard_count = lb_n;
+            }
+          }
+        }
+        // Populate retail 947_HUD::RadioStation toast from native audio (with guest fallback).
+        {
+          pinyon_shift::native_audio::forzatech_audio_bridge::RadioHudSnapshot rh{};
+          if (pinyon_shift::native_audio::forzatech_audio_bridge::GetRadioHudSnapshot(rh)) {
+            hud.radio_station_id = (rh.station_id >= 0 && rh.station_id <= 7) ? uint8_t(rh.station_id) : 3u;
+            hud.radio_off = rh.off ? 1u : 0u;
+            hud.radio_popup_visible = rh.popup_visible ? 1u : 0u;
+            hud.radio_popup_alpha = rh.popup_alpha;
+            std::snprintf(hud.radio_track, sizeof(hud.radio_track), "%s", rh.track);
+            std::snprintf(hud.radio_artist, sizeof(hud.radio_artist), "%s", rh.artist);
+          }
         }
         uint32_t blips = 0u;
         for (uint32_t ci = 1u; ci < out.car_count && blips < SceneSnapshot::kMaxCars; ++ci) {
@@ -1241,7 +1785,7 @@ class BridgeState {
           b.world_z = oc.position[2];
           b.world_y = float(oc.position[1]);
           b.kind = oc.prefer_slod ? 0u : 1u;
-          b.color_rgba = oc.prefer_slod ? 0xE8D8D8D8u : 0xFF369CFFu;
+          b.color_rgba = oc.prefer_slod ? 0xE8D8D8D8u : 0xFFF0F2F6u;
         }
         hud.blip_count = blips;
       }
@@ -1253,27 +1797,59 @@ class BridgeState {
       const uint32_t game_ctrl_owner = gc ? ReadBeU32(mem, gc) : 1u;
       const uint32_t loader = ReadGuestPtr(mem, FH1_ADDR(0x832E6364u), 4u);
       const bool load_game_ready = loader && (ReadBeU32(mem, loader) == 22u);
+      out.load_game_ready = load_game_ready;
       bool hud_hidden = false;
       if (GuestReadable(mem, FH1_ADDR(0x833023C1u), 1u)) {
         hud_hidden = (ReadU8(mem, FH1_ADDR(0x833023C1u)) != 0u);
       }
       out.hud.enabled = (!hud_hidden && !out.is_paused) ? 1u : 0u;
-      out.pure_driving_stage4 = !map_active && !narrow_view && !pause_open &&
-                                (game_ctrl_owner == 0u) && load_game_ready &&
-                                (out.camera_mode <= 4u) &&
-                                (mode == 3u || mode == 17u || mode == 18u || mode == 20u);
+      const bool in_supported_mode =
+          (mode == 3u || mode == 17u || mode == 18u || mode == 20u);
+      // Exclude v4 Rally (mode 20) from Stage 4 until HUDCoDriver / RallySplitTime are wired.
+      const bool in_stage4_hud_mode = (mode == 3u || mode == 17u || mode == 18u);
+      out.pure_driving_stage4 = !map_active && !narrow_view && !is_showroom_track && !pause_open &&
+                                !rewind_active && !pre_event_active && (game_ctrl_owner == 0u) &&
+                                load_game_ready && (out.camera_mode <= 4u) && in_stage4_hud_mode;
+      // Keep native audio active during free roam AND the entire pre-start race
+      // sequence (grid flyby, revving on grid, 3-2-1-GO countdown), handing audio
+      // back to Retail FMOD on Frame 0 during Rewind (Option 4B) so TapeStart +
+      // RewindDSPConfig play 1:1.
+      const bool audio_driving = !map_active && !narrow_view && !is_showroom_track &&
+                                 !pause_open && !rewind_active && load_game_ready &&
+                                 in_supported_mode &&
+                                 ((game_ctrl_owner == 0u) || (mode == 3u) || (mode == 18u));
 
-      // Push live vehicle & AI telemetry to Stage 3b native audio engine.
-      if (player_dyn_addr != 0u) {
+      // Push live vehicle, homespace, & AI telemetry to Stage 3b native audio engine.
+      if ((player_dyn_addr != 0u || is_showroom_track) && (!narrow_view || pause_open || rewind_active || is_showroom_track)) {
         pinyon_shift::native_audio::forzatech_audio_bridge::DrivingAudioInput ai{};
-        ai.valid_driving = true;
-        ai.pure_driving = out.pure_driving_stage4;
+        ai.valid_driving = !is_showroom_track;
+        ai.pure_driving = audio_driving;
+        ai.pre_event = pre_event_active;
+        ai.vo_ducking = vo_duck_active;
         ai.is_paused = out.is_paused;
         ai.in_race = out.hud.in_race != 0u;
         ai.is_cockpit = (out.camera_mode == 2u);
+        ai.camera_view = (out.camera_mode == 2u)
+                             ? 1u
+                             : ((out.camera_mode == 3u) ? 2u
+                                                        : ((out.camera_mode == 4u) ? 3u : 0u));
         ai.track_id = out.track_id;
         ai.time_of_day_sec = out.time_of_day_sec;
+        ai.dt_sec = out.dt_sec;
+        ai.has_dyn_snapshots = have_dyn_snaps;
+        for (int g = 0; g < 9; ++g) ai.dyn_snapshots[g] = all_dyn_snaps[g];
         ai.car_media = out.cars[0].media_name;
+        ai.engine_damage = out.player_damage.overall_damage;
+        ai.drivetrain_damage = out.player_damage.overall_damage * 0.85f;
+        {
+          std::string lo_media = ai.car_media;
+          for (char& ch : lo_media) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+          ai.is_electric = (lo_media.find("nis_leaf") != std::string::npos ||
+                            lo_media.find("tes_roadster") != std::string::npos ||
+                            lo_media.find("electric") != std::string::npos);
+        }
+        const float aero_spd = std::fabs(out.hud.speed_mps);
+        ai.active_aero_deploy = (aero_spd > 36.0f) ? std::clamp((aero_spd - 36.0f) / 28.0f, 0.0f, 1.0f) : 0.0f;
         for (int k = 0; k < 3; ++k) {
           ai.position[k] = float(out.cars[0].position[k]);
           ai.velocity[k] = out.cars[0].velocity[k];
@@ -1283,16 +1859,69 @@ class BridgeState {
         ai.rpm = double(out.hud.rpm);
         ai.idle_rpm = 850.0;
         ai.redline_rpm = double(out.hud.redline_rpm);
-        const float thr = ReadBeF32(mem, player_dyn_addr + 3904u);
+        const float thr = player_dyn_addr ? ReadBeF32(mem, player_dyn_addr + 3904u) : 0.0f;
         ai.throttle = std::isfinite(thr) ? std::clamp(double(thr), 0.0, 1.0) : 0.0;
         ai.speed_mps = double(out.hud.speed_mps);
         ai.gear = int32_t(out.hud.gear);
+        // Real 9-state gearbox FSM at dyn + 3932 (states 3..6 are active shift phases) +
+        // real physics clutch at dyn + 2220 and forced-induction boost PSI at dyn + 3132.
+        const uint32_t gbx_state = player_dyn_addr ? ReadBeU32(mem, player_dyn_addr + 3932u) : 0u;
+        ai.shifting = (out.cars[0].shifting != 0u) || (gbx_state >= 3u && gbx_state <= 6u);
+        const float raw_clutch = player_dyn_addr ? ReadBeF32(mem, player_dyn_addr + 2220u) : 0.0f;
+        ai.clutch_pos = std::isfinite(raw_clutch) ? std::clamp(raw_clutch, 0.0f, 1.0f) : 0.0f;
+        const float raw_boost = player_dyn_addr ? ReadBeF32(mem, player_dyn_addr + 3132u) : 0.0f;
+        const float boost_psi =
+            (std::isfinite(raw_boost) && raw_boost > 0.1f && raw_boost < 80.0f) ? raw_boost : 0.0f;
+        const float fi_rpm_norm = std::clamp(
+            float((ai.rpm - ai.idle_rpm) / std::max(500.0, ai.redline_rpm - ai.idle_rpm)), 0.0f, 1.2f);
+        if (boost_psi > 0.5f) {
+          ai.has_turbo = true;
+          ai.turbo_psi = boost_psi;
+          ai.turbo_norm_rpm = std::clamp(boost_psi / 18.0f, 0.0f, 1.2f);
+          ai.bov_open = (prev_player_boost_psi_ > 4.5f &&
+                         (ai.throttle < 0.15 || ai.shifting) && boost_psi < prev_player_boost_psi_);
+        }
+        prev_player_boost_psi_ = boost_psi;
+        // dynamics.idle_angvel is at dyn + 1228 (base & v4).
+        const float min_rads = player_dyn_addr ? ReadBeF32(mem, player_dyn_addr + 1228u) : 0.0f;
+        if (std::isfinite(min_rads) && min_rads > 40.0f && min_rads < 400.0f) {
+          ai.idle_rpm = double(min_rads * 9.5492966f);
+        }
+        auto map_fh1_surface_group = [](uint8_t sid) -> uint8_t {
+          if (sid == 0u || sid == 28u || sid == 64u) return 0u;  // OnRoad (Asphalt/Concrete)
+          if (sid == 2u || (sid >= 15u && sid <= 19u)) return 2u;  // Grass
+          if (sid >= 20u && sid <= 22u) return 5u;  // Mud
+          if (sid == 6u || sid == 46u || (sid >= 29u && sid <= 35u)) return 3u;  // Brick/Curb/Cobble
+          if (sid >= 40u && sid <= 45u) return 4u;  // Trackway/Wood/Bridge
+          if (sid == 1u || sid == 23u || sid == 24u || (sid >= 7u && sid <= 14u)) return 1u;  // Dirt/Gravel/Sand
+          return 0u;
+        };
+        static constexpr uint32_t kGuestWheelForShiftAudio[4] = {0u, 1u, 3u, 2u};
         for (int w = 0; w < 4; ++w) {
           ai.wheels[w].slip_ratio = out.cars[0].wheels[w].slip_ratio;
           ai.wheels[w].slip_angle = out.cars[0].wheels[w].slip_angle;
           ai.wheels[w].wheel_rpm = out.cars[0].wheels[w].omega_rad_s * 9.5492966f;
-          ai.wheels[w].load = out.cars[0].wheels[w].contact ? 1.0f : 0.0f;
+          float wload = out.cars[0].wheels[w].contact ? 1.0f : 0.0f;
+          float wpen = 0.0f;
+          float wsvel = 0.0f;
+          if (player_dyn_addr) {
+            const uint32_t wb = player_dyn_addr + 3936u + kGuestWheelForShiftAudio[w] * 1024u;
+            const float fz = ReadBeF32(mem, wb + 676u);
+            if (std::isfinite(fz) && fz >= 0.0f && fz < 120000.0f && out.cars[0].wheels[w].contact) {
+              wload = std::clamp(fz / 3500.0f, 0.05f, 3.0f);
+            }
+            const float pen = ReadBeF32(mem, wb + 724u);
+            if (std::isfinite(pen) && pen > 0.0f && pen < 0.5f) {
+              wpen = std::clamp(pen, 0.0f, 0.15f);
+              wsvel = (wpen - prev_wheel_pen_[w]) / std::max(out.dt_sec, 0.004f);
+              prev_wheel_pen_[w] = wpen;
+            }
+          }
+          ai.wheels[w].load = wload;
+          ai.wheels[w].bottom_out_force = (wpen > 0.015f) ? wpen : 0.0f;
+          ai.wheels[w].susp_vel = wsvel;
           ai.wheels[w].surface_index = int16_t(out.cars[0].wheels[w].surface_index);
+          ai.wheels[w].surface_group = map_fh1_surface_group(out.cars[0].wheels[w].surface_index);
           ai.wheels[w].contact = out.cars[0].wheels[w].contact;
         }
         ai.other_cars.reserve(out.car_count > 1u ? out.car_count - 1u : 0u);
@@ -1308,14 +1937,31 @@ class BridgeState {
                                     oc.velocity[1] * oc.velocity[1] +
                                     oc.velocity[2] * oc.velocity[2]);
           o.speed_mph = v * 2.2369363f;
-          o.rpm = std::clamp(1100.0f + o.speed_mph * 65.0f, 900.0f, 7500.0f);
+          const float real_ai_rpm = car_real_rpm[ci];
+          o.rpm = (std::isfinite(real_ai_rpm) && real_ai_rpm >= 500.0f)
+                      ? std::clamp(real_ai_rpm, 650.0f, 9500.0f)
+                      : std::clamp(1100.0f + o.speed_mph * 65.0f, 900.0f, 7500.0f);
+          o.throttle = std::clamp(oc.throttle, 0.0f, 1.0f);
           o.is_traffic = oc.prefer_slod;
-          o.archetype = oc.prefer_slod ? 6u : 0u;
+          o.archetype = oc.prefer_slod ? 6u : uint8_t(uint32_t(std::abs(oc.car_id)) % 5u);
+          o.slip = std::clamp(std::fabs(oc.wheels[0].slip_ratio) +
+                              std::fabs(oc.wheels[2].slip_ratio), 0.0f, 2.0f);
+          o.surface_group = map_fh1_surface_group(oc.wheels[0].surface_index);
           ai.other_cars.push_back(o);
         }
         pinyon_shift::native_audio::forzatech_audio_bridge::UpdateFromGuestScene(ai);
       } else {
         pinyon_shift::native_audio::forzatech_audio_bridge::NotifyNotDriving();
+      }
+
+      // Guard against stale/uninitialized camera matrices far from the player car
+      // (e.g. during pre-race lobby or loading cuts before narrow_view settles).
+      if (camera_valid) {
+        const double cdx = out.eye_d[0] - out.cars[0].position[0];
+        const double cdy = out.eye_d[1] - out.cars[0].position[1];
+        const double cdz = out.eye_d[2] - out.cars[0].position[2];
+        const double cdist2 = cdx * cdx + cdy * cdy + cdz * cdz;
+        if (!std::isfinite(cdist2) || cdist2 > 2500.0 * 2500.0) camera_valid = false;
       }
 
       // In Bumper camera (camera_mode == 4), FH1 hides the player car body so
@@ -1324,14 +1970,17 @@ class BridgeState {
         for (uint32_t k = 1u; k < out.car_count; ++k) {
           out.cars[k - 1u] = out.cars[k];
           out.liveries[k - 1u] = out.liveries[k];
+          out.car_damages[k - 1u] = out.car_damages[k];
         }
         --out.car_count;
       }
     }
-    out.valid_3d = (player_idx != UINT32_MAX);
-    if (out.valid_3d && !narrow_view && !pause_open) {
+    const bool showroom_or_hub_ok = is_showroom_track || (narrow_view && camera_valid);
+    out.valid_3d = (player_idx != UINT32_MAX) && out.load_game_ready && camera_valid &&
+                   (game_view_active || pause_open || rewind_active || showroom_or_hub_ok);
+    if (out.valid_3d && !narrow_view && !is_showroom_track && !pause_open) {
       had_live_driving_frame_ = true;
-    } else if (!out.valid_3d) {
+    } else {
       had_live_driving_frame_ = false;
     }
   }
@@ -1391,6 +2040,7 @@ class BridgeState {
     g_bypass_active.store(false, std::memory_order_release);
     g_full_bypass_active.store(false, std::memory_order_release);
     JoinInitThread();
+    JoinPrimeThread();
     std::lock_guard<std::mutex> lock(mutex_);
     ShutdownRendererLocked();
     have_device_ = false;
@@ -1420,6 +2070,204 @@ class BridgeState {
     if (to_join.joinable()) to_join.join();
   }
 
+  void JoinPrimeThread() {
+    std::thread to_join;
+    {
+      std::lock_guard<std::mutex> lock(prime_mutex_);
+      to_join = std::move(prime_thread_);
+    }
+    if (to_join.joinable()) to_join.join();
+    prime_running_.store(false, std::memory_order_release);
+  }
+
+  void ProbeGuestSpawnForPriming() {
+    auto* ks = rex::system::kernel_state();
+    auto* mem = ks ? ks->memory() : nullptr;
+    if (!mem) return;
+    const uint32_t holder = ReadGuestPtr(mem, FH1_ADDR(0x832DF024u), 8u);
+    const uint32_t manager = holder ? ReadGuestPtr(mem, holder + 4u, 56u) : 0u;
+    const uint32_t world = manager ? ReadGuestPtr(mem, manager + 4u, 0x104u) : 0u;
+    if (!world) return;
+    const uint32_t session = ReadGuestPtr(mem, world + 124u, 68u);
+    if (!session) return;
+    const uint32_t mode = ReadBeU32(mem, session + 56u);
+    if (mode != 3u && mode != 17u && mode != 18u && mode != 20u) return;
+    const uint32_t track_id = ReadBeU32(mem, session + 60u);
+    const uint32_t begin = ReadBeU32(mem, world + 128u);
+    const uint32_t end = ReadBeU32(mem, world + 132u);
+    if (end <= begin || end - begin > 4u * 64u || !GuestReadable(mem, begin, end - begin)) return;
+    for (uint32_t entry = begin; entry < end; entry += 4u) {
+      const uint32_t car = ReadGuestPtr(mem, entry, 12448u);
+      if (!car) continue;
+      if (ReadBeU32(mem, car + 11728u) != 0u) continue;  // player only
+      const int32_t cid = int32_t(ReadBeU32(mem, car + 11856u));
+      char mname[64]{};
+      ReadGuestMsvcString(mem, car + 12388u, mname, sizeof(mname));
+      if (cid > 0 || mname[0] != '\0') {
+        PrewarmPlayerCar(cid, mname[0] ? mname : nullptr, car);
+      }
+      const uint32_t dyn = ReadGuestPtr(mem, car + 0x2D90u, 3936u);
+      if (!dyn) return;
+      const uint32_t body = dyn - 0xAD0u;
+      if (!GuestReadable(mem, body + 0x4EA0u, 12u)) return;
+      const double fx = double(ReadBeF32(mem, body + 0x4EA0u));
+      const double fz = double(ReadBeF32(mem, body + 0x4EA8u));
+      if (std::isfinite(fx) && std::isfinite(fz) && (std::fabs(fx) > 0.1 || std::fabs(fz) > 0.1)) {
+        bool p_showroom = false;
+        bool p_thumb = false;
+        const char* want_world = ResolveWorldName(track_id, p_showroom, p_thumb);
+        if (want_world) {
+          MaybeStartPrimeSpawn(want_world, fx, fz, cid, mname[0] ? mname : nullptr, car);
+        }
+      }
+      return;
+    }
+  }
+
+ public:
+  void PrewarmPlayerCar(int32_t car_id, const char* media_name, uint64_t stable_id) {
+    if (car_id <= 0 && (!media_name || !*media_name)) return;
+    if (prewarmed_car_id_.load(std::memory_order_relaxed) == car_id && car_id > 0) return;
+    if (!g_renderer_ready.load(std::memory_order_acquire)) {
+      pending_prewarm_car_id_.store(car_id, std::memory_order_release);
+      return;
+    }
+    std::lock_guard<std::mutex> cl(ctx_mutex_);
+    if (ctx_ && api_.prewarm_car) {
+      (void)api_.prewarm_car(ctx_, car_id, media_name, stable_id);
+      if (car_id > 0) prewarmed_car_id_.store(car_id, std::memory_order_relaxed);
+    }
+  }
+
+  void NotifySaveDecrypted() { save_decrypted_.store(true, std::memory_order_release); }
+
+  bool ShouldHoldLoadingScreenForPriming() const {
+    if (REXCVAR_GET(pinyon_shift_native_renderer) != "native") return false;
+    if (REXCVAR_GET(pinyon_shift_native_renderer_compare) != 0u) return false;
+    if (!save_decrypted_.load(std::memory_order_acquire)) return false;
+    if (scene_primed_.load(std::memory_order_acquire)) return false;
+    if (g_bypass_active.load(std::memory_order_acquire)) return false;
+    return true;
+  }
+
+  void RegisterLoadingScreenDeadline(uint32_t renderer_guest_addr) {
+    if (!renderer_guest_addr) return;
+    const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now().time_since_epoch())
+                                         .count());
+    held_loading_renderer_.store(renderer_guest_addr, std::memory_order_release);
+    held_loading_start_ns_.store(now_ns, std::memory_order_release);
+  }
+
+  void TriggerCollisionVfx(const double pos[3], const float normal[3], const float vel[3],
+                           float rel_speed_mps, bool should_spark, bool glass_shatter) {
+    if (!g_renderer_ready.load(std::memory_order_acquire) || !api_.trigger_collision_vfx) return;
+    std::lock_guard<std::mutex> lock(ctx_mutex_);
+    if (!ctx_) return;
+    api_.trigger_collision_vfx(ctx_, pos, normal, vel, rel_speed_mps, should_spark ? 1u : 0u,
+                               glass_shatter ? 1u : 0u);
+  }
+
+ private:
+
+  void MaybeReleaseHeldLoadingScreen() {
+    uint32_t renderer = held_loading_renderer_.load(std::memory_order_acquire);
+    if (!renderer) return;
+    const uint64_t start_ns = held_loading_start_ns_.load(std::memory_order_acquire);
+    const uint64_t prime_ns = held_prime_start_ns_.load(std::memory_order_acquire);
+    const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now().time_since_epoch())
+                                         .count());
+    const bool ready = scene_primed_.load(std::memory_order_acquire);
+    const bool prime_cap = (prime_ns != 0ull) && (now_ns > prime_ns) &&
+                           (now_ns - prime_ns >= 1'500'000'000ull);
+    const bool outer_cap = (now_ns > start_ns) && (now_ns - start_ns >= 4'000'000'000ull);
+    if (!ready && !prime_cap && !outer_cap) return;
+    if (!held_loading_renderer_.compare_exchange_strong(renderer, 0u, std::memory_order_acq_rel)) {
+      return;
+    }
+    held_prime_start_ns_.store(0ull, std::memory_order_release);
+    auto* ks = rex::system::kernel_state();
+    auto* mem = ks ? ks->memory() : nullptr;
+    if (!mem || !GuestReadable(mem, renderer + 2088u, 8u)) return;
+    // Clear FH1 loading screen minimum-time deadline (-1.0) so it exits immediately.
+    constexpr uint64_t kNoDeadline = 0xBFF0000000000000ull;
+    *mem->TranslateVirtual<rex::be_u64*>(renderer + 2088u) = kNoDeadline;
+    const double hold_ms = double(now_ns - start_ns) / 1e6;
+    const char* why = ready ? "primed" : (prime_cap ? "prime_cap" : "outer_cap");
+    REXLOG_INFO("ForzaTech loading screen hold released ({}, {:.1f} ms)", why, hold_ms);
+    pinyon_shift::diagnostics::RecordEvent(
+        "native_renderer.loading_hold_released",
+        {{"reason", why}, {"hold_ms", fmt::format("{:.1f}", hold_ms)}});
+  }
+
+  void MaybeStartPrimeSpawn(const char* world_name, double fx, double fz, int32_t car_id,
+                            const char* media_name, uint64_t stable_id) {
+    if (shutting_down_.load(std::memory_order_acquire)) return;
+    if (prime_running_.exchange(true, std::memory_order_acq_rel)) return;
+    const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now().time_since_epoch())
+                                         .count());
+    held_prime_start_ns_.store(now_ns, std::memory_order_release);
+    std::string wname = (world_name && *world_name) ? std::string(world_name) : "colorado";
+    std::string mname = (media_name && *media_name) ? std::string(media_name) : std::string();
+    std::lock_guard<std::mutex> plock(prime_mutex_);
+    if (prime_thread_.joinable()) prime_thread_.join();
+    prime_thread_ = std::thread([this, wname = std::move(wname), fx, fz, car_id,
+                                 mname = std::move(mname), stable_id]() {
+      const auto t0 = std::chrono::steady_clock::now();
+      if (!shutting_down_.load(std::memory_order_acquire)) {
+        char err[256]{};
+        uint8_t ready = 0u;
+        bool has_prime_api = false;
+        for (int attempt = 0; attempt < 150 && !shutting_down_.load(std::memory_order_acquire);
+             ++attempt) {
+          {
+            // Lock ctx_mutex_ ONLY for the brief prime_spawn poll; release BEFORE sleeping
+            // so the Vulkan record thread never blocks on a 1.5s prime wait.
+            std::lock_guard<std::mutex> cl(ctx_mutex_);
+            if (!ctx_) break;
+            if (!api_.prime_spawn) {
+              active_world_name_ = wname;
+              scene_primed_.store(true, std::memory_order_release);
+              break;
+            }
+            has_prime_api = true;
+            if (api_.prime_spawn(ctx_, wname.c_str(), fx, fz, car_id,
+                                 mname.empty() ? nullptr : mname.c_str(), stable_id, &ready, err,
+                                 sizeof(err)) != 0) {
+              REXLOG_WARN("ForzaTech prime_spawn failed ({}): {}", wname, err);
+              break;
+            }
+          }
+          if (ready != 0u) break;
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (has_prime_api && !shutting_down_.load(std::memory_order_acquire)) {
+          {
+            std::lock_guard<std::mutex> cl(ctx_mutex_);
+            if (ctx_) {
+              active_world_name_ = wname;
+              if (api_.reset_auto_exposure) api_.reset_auto_exposure(ctx_);
+              scene_primed_.store(true, std::memory_order_release);
+            }
+          }
+          const double prime_ms =
+              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                  .count();
+          REXLOG_INFO("ForzaTech prime_spawn complete ({}, ready={}) in {:.1f} ms", wname,
+                      ready != 0u, prime_ms);
+          pinyon_shift::diagnostics::RecordEvent(
+              "native_renderer.prime_complete",
+              {{"world", wname},
+               {"ready", ready != 0u ? "1" : "0"},
+               {"prime_ms", fmt::format("{:.1f}", prime_ms)}});
+        }
+      }
+      prime_running_.store(false, std::memory_order_release);
+    });
+  }
+
   void InitRendererBackground(const rex::system::NativeVulkanDeviceInfo& dev_copy,
                               const MountConfig& mount_copy) {
     RenderApi local_api{};
@@ -1445,6 +2293,13 @@ class BridgeState {
     desc.rt_mode = uint8_t(REXCVAR_GET(pinyon_shift_native_renderer_rt));
     desc.quality_preset = uint8_t(REXCVAR_GET(pinyon_shift_native_renderer_quality));
     desc.reverse_z = 1u;
+    std::string pcache_u8;
+    const auto& state_root = pinyon_shift::diagnostics::StateRoot();
+    if (!state_root.empty()) {
+      const auto cache_path = state_root / "cache" / "shift_forzatech_vk_cache.bin";
+      pcache_u8 = cache_path.string();
+      desc.pipeline_cache_path = pcache_u8.c_str();
+    }
 
     ShiftRenderContext* local_ctx = nullptr;
     char err[512]{};
@@ -1485,16 +2340,33 @@ class BridgeState {
       mdesc.dlc_dir = dlc_u8.empty() ? nullptr : dlc_u8.c_str();
       mdesc.mod_root_count = uint32_t(mod_ptrs.size());
       for (uint32_t i = 0; i < mdesc.mod_root_count; ++i) mdesc.mod_roots[i] = mod_ptrs[i];
-      mdesc.world_name = "colorado";
+      // Defer initial world chunk streaming until the first save/player XYZ arrives via
+      // shift_render_prime_spawn so we never waste seconds streaming default_spawn (0,0).
+      mdesc.world_name = local_api.prime_spawn ? nullptr : "colorado";
       mdesc.stream_radius_m = 0.0f;
       if (local_api.mount_content(local_ctx, &mdesc, err, sizeof(err)) != 0) {
         REXLOG_WARN("ForzaTech content mount warning ({}): {}", game_u8, err);
       } else {
         REXLOG_INFO("ForzaTech native renderer mounted FH1 content from {} (async)", game_u8);
       }
-      if (!shutting_down_.load(std::memory_order_acquire) && local_api.prewarm) {
-        (void)local_api.prewarm(local_ctx, 1280u, 720u,
-                                uint32_t(VK_FORMAT_A2B10G10R10_UNORM_PACK32), err, sizeof(err));
+      if (!shutting_down_.load(std::memory_order_acquire)) {
+        const auto sx_str = rex::cvar::GetFlagByName("draw_resolution_scale_x");
+        const auto sy_str = rex::cvar::GetFlagByName("draw_resolution_scale_y");
+        const uint32_t sx = std::clamp(sx_str.empty() ? 1u : uint32_t(std::atoi(sx_str.c_str())), 1u, 3u);
+        const uint32_t sy = std::clamp(sy_str.empty() ? 1u : uint32_t(std::atoi(sy_str.c_str())), 1u, 3u);
+        const uint32_t pw = 1280u * sx;
+        const uint32_t ph = 720u * sy;
+        const auto up_str = rex::cvar::GetFlagByName("postprocess_scaling_and_sharpening");
+        const uint8_t want_mv =
+            (!up_str.empty() && up_str != "bilinear" && up_str != "cas" && up_str != "fsr") ? 1u : 0u;
+        if (local_api.prewarm_ex) {
+          (void)local_api.prewarm_ex(local_ctx, pw, ph,
+                                     uint32_t(VK_FORMAT_A2B10G10R10_UNORM_PACK32), want_mv, err,
+                                     sizeof(err));
+        } else if (local_api.prewarm) {
+          (void)local_api.prewarm(local_ctx, pw, ph,
+                                  uint32_t(VK_FORMAT_A2B10G10R10_UNORM_PACK32), err, sizeof(err));
+        }
       }
     }
     if (shutting_down_.load(std::memory_order_acquire)) {
@@ -1518,6 +2390,10 @@ class BridgeState {
       applied_quality_ = desc.quality_preset;
     }
     g_renderer_ready.store(true, std::memory_order_release);
+    const int32_t queued_car = pending_prewarm_car_id_.exchange(0, std::memory_order_acq_rel);
+    if (queued_car > 0) {
+      PrewarmPlayerCar(queued_car, nullptr, 0u);
+    }
   }
 
   bool EnsureRendererInitializedLocked() {
@@ -1545,6 +2421,13 @@ class BridgeState {
     desc.rt_mode = uint8_t(REXCVAR_GET(pinyon_shift_native_renderer_rt));
     desc.quality_preset = uint8_t(REXCVAR_GET(pinyon_shift_native_renderer_quality));
     desc.reverse_z = 1u;
+    std::string pcache_u8;
+    const auto& state_root = pinyon_shift::diagnostics::StateRoot();
+    if (!state_root.empty()) {
+      const auto cache_path = state_root / "cache" / "shift_forzatech_vk_cache.bin";
+      pcache_u8 = cache_path.string();
+      desc.pipeline_cache_path = pcache_u8.c_str();
+    }
 
     char err[512]{};
     if (api_.create(&desc, &ctx_, err, sizeof(err)) != 0 || !ctx_) {
@@ -1683,6 +2566,8 @@ class BridgeState {
     bool want_motion = false;
     bool is_fmv = false;
     bool draw_native_hud = false;
+    bool hud_only_diff = false;
+    bool camera_cut = false;
     float jitter_x = 0.0f;
     float jitter_y = 0.0f;
   };
@@ -1755,7 +2640,15 @@ class BridgeState {
   }
 
   void ExecuteRecord(void* vk_cmd, const RecordPayload& p) {
+    const auto t_lock0 = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> cl(ctx_mutex_);
+    const auto t_lock1 = std::chrono::steady_clock::now();
     if (!ctx_ || !api_.record_frame) return;
+    SyncHotReloadAndLiveryLocked(p.snap);
+    const auto t_sync1 = std::chrono::steady_clock::now();
+    if (p.camera_cut && api_.reset_auto_exposure) {
+      api_.reset_auto_exposure(ctx_);
+    }
     ShiftFrameDesc fd{};
     fd.frame_seq = p.snap.seq;
     std::memcpy(fd.view_proj_d, p.snap.view_proj_d, sizeof(fd.view_proj_d));
@@ -1772,7 +2665,22 @@ class BridgeState {
     fd.real_time_sec = p.snap.real_time_sec;
     fd.dt_sec = p.snap.dt_sec;
     fd.is_paused = p.snap.is_paused ? 1u : 0u;
+    fd.is_showroom = p.snap.is_showroom ? 1u : 0u;
     fd.want_motion_vectors = p.want_motion ? 1u : 0u;
+    fd.track_id = p.snap.track_id;
+    fd.game_mode = p.snap.game_mode;
+    fd.camera_mode = p.snap.camera_mode;
+    fd.is_rewinding = p.snap.is_rewinding ? 1u : 0u;
+    fd.race_started = p.snap.race_started ? 1u : 0u;
+    uint8_t pfx = 0u;
+    if (REXCVAR_GET(disable_motion_blur)) pfx |= SHIFT_POST_FX_DISABLE_MOTION_BLUR;
+    if (REXCVAR_GET(disable_bloom)) pfx |= SHIFT_POST_FX_DISABLE_BLOOM;
+    if (REXCVAR_GET(disable_depth_of_field)) pfx |= SHIFT_POST_FX_DISABLE_DOF;
+    if (p.want_motion) pfx |= SHIFT_POST_FX_TEMPORAL_UPSCALER;
+    if (p.camera_cut) pfx |= SHIFT_POST_FX_CAMERA_CUT;
+    fd.post_fx_flags = pfx;
+    fd.hud_only_diff_mode = p.hud_only_diff ? 1u : 0u;
+    fd.race_time_s = p.snap.race_time_s;
     fd.rearview_mirror_enabled = p.snap.rearview_mirror_enabled ? 1u : 0u;
     std::memcpy(fd.mirror_vp, p.snap.mirror_vp, sizeof(fd.mirror_vp));
     std::memcpy(fd.mirror_eye, p.snap.mirror_eye, sizeof(fd.mirror_eye));
@@ -1786,6 +2694,7 @@ class BridgeState {
     if (p.draw_native_hud) {
       hud_local = p.snap.hud;
       hud_local.blips = p.snap.hud_blips;
+      hud_local.leaderboard = p.snap.hud_leaderboard;
       fd.hud = &hud_local;
     }
 
@@ -1810,6 +2719,26 @@ class BridgeState {
       last_motion_view_.store(info.motion_view, std::memory_order_release);
       last_depth_w_.store(info.depth_width, std::memory_order_release);
       last_depth_h_.store(info.depth_height, std::memory_order_release);
+      pinyon_shift::diagnostics::NativeRecordSample ns{};
+      ns.frame_seq = p.snap.seq;
+      ns.capture_guest_ms = float(last_capture_ms_.load(std::memory_order_relaxed));
+      ns.mutex_wait_ms = float(std::chrono::duration<double, std::milli>(t_lock1 - t_lock0).count());
+      ns.livery_sync_ms = float(std::chrono::duration<double, std::milli>(t_sync1 - t_lock1).count());
+      ns.tod_lut_ms = info.cpu_ms.tod_lut_ms;
+      ns.stream_poll_ms = info.cpu_ms.stream_poll_ms;
+      ns.car_drain_ms = info.cpu_ms.car_drain_ms;
+      ns.world_life_ms = info.cpu_ms.world_life_ms;
+      ns.hud_build_ms = info.cpu_ms.hud_build_ms;
+      ns.vk_record_ms = info.cpu_ms.vk_record_ms;
+      ns.total_native_cpu_ms = info.cpu_ms.total_ms;
+      ns.native_gpu_ms = info.gpu_frame_ms;
+      ns.gpu_pass_count = std::min<uint32_t>(info.gpu_pass_count, 16u);
+      for (uint32_t pi = 0; pi < ns.gpu_pass_count; ++pi) {
+        std::memcpy(ns.gpu_passes[pi].name, info.gpu_passes[pi].name,
+                    sizeof(ns.gpu_passes[pi].name));
+        ns.gpu_passes[pi].gpu_ms = info.gpu_passes[pi].gpu_ms;
+      }
+      pinyon_shift::diagnostics::RecordNativeRenderSample(ns);
       if (api_.get_debug_stats) {
         const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                              std::chrono::steady_clock::now().time_since_epoch())
@@ -1857,14 +2786,21 @@ class BridgeState {
       }
     }
 
-    if (api_.set_car_damage && latest.player_damage.valid &&
-        (latest.player_damage.overall_damage != last_damage_.overall_damage ||
-         latest.player_damage.detached_mask != last_damage_.detached_mask ||
-         latest.player_damage.stable_id != last_damage_.stable_id)) {
-      api_.set_car_damage(ctx_, latest.player_damage.stable_id, latest.player_damage.body_dirt,
-                          latest.player_damage.tyre_dirt, latest.player_damage.overall_damage,
-                          latest.player_damage.detached_mask);
-      last_damage_ = latest.player_damage;
+    if (api_.set_car_damage) {
+      for (uint32_t ci = 0u; ci < latest.car_count; ++ci) {
+        const DamageMirrorState& dmg = latest.car_damages[ci];
+        if (!dmg.valid || !dmg.stable_id) continue;
+        const auto it = last_damage_by_id_.find(dmg.stable_id);
+        const DamageMirrorState prev = (it != last_damage_by_id_.end()) ? it->second : DamageMirrorState{};
+        if (!prev.valid || std::fabs(dmg.overall_damage - prev.overall_damage) > 0.005f ||
+            dmg.detached_mask != prev.detached_mask ||
+            std::fabs(dmg.body_dirt - prev.body_dirt) > 0.02f ||
+            std::fabs(dmg.tyre_dirt - prev.tyre_dirt) > 0.02f) {
+          api_.set_car_damage(ctx_, dmg.stable_id, dmg.body_dirt, dmg.tyre_dirt,
+                              dmg.overall_damage, dmg.detached_mask);
+          last_damage_by_id_[dmg.stable_id] = dmg;
+        }
+      }
     }
 
     if ((api_.set_car_livery_blocks || api_.set_car_livery_rgba) && latest.car_count > 0u) {
@@ -1882,6 +2818,8 @@ class BridgeState {
                               liv.tiled != prev.tiled);
         if (!changed) continue;
         if (liv.has_baked) {
+          // Skip expensive CPU Xenos untiling while this car's async .carbin bake is still in flight.
+          if (api_.has_car_asset && api_.has_car_asset(ctx_, liv.stable_id) == 0) continue;
           char err[256]{};
           uint32_t fmt = SHIFT_LIVERY_FMT_RGBA8;
           if (api_.set_car_livery_blocks &&
@@ -1944,49 +2882,69 @@ class BridgeState {
     const uint32_t compare_mode = REXCVAR_GET(pinyon_shift_native_renderer_compare);
     if (REXCVAR_GET(pinyon_shift_native_renderer) != "native" && compare_mode == 0u) return false;
     if (!g_renderer_ready.load(std::memory_order_acquire)) return false;
+    if (!scene_primed_.load(std::memory_order_acquire)) return false;
     const uint32_t wr = ring_write_.load(std::memory_order_acquire);
     if (wr == 0u) return false;
-    const SceneSnapshot& latest = ring_[(wr - 1u) & (kRingSize - 1u)];
-    if (!latest.valid_3d) return false;
+
+    // Match req.frame_sequence in ring_ so CP never reads 1-2 frames ahead of the frame being swapped.
+    const uint32_t avail = std::min(wr, kRingSize);
+    const SceneSnapshot* chosen = nullptr;
+    const SceneSnapshot* best_le = nullptr;
+    for (uint32_t k = 0; k < avail; ++k) {
+      const SceneSnapshot& s = ring_[(wr - 1u - k) & (kRingSize - 1u)];
+      if (s.seq == req.frame_sequence) {
+        chosen = &s;
+        break;
+      }
+      if (s.seq <= req.frame_sequence && (!best_le || s.seq > best_le->seq)) {
+        best_le = &s;
+      }
+    }
+    const SceneSnapshot& latest =
+        chosen ? *chosen : (best_le ? *best_le : ring_[(wr - 1u) & (kRingSize - 1u)]);
+    const bool holding_exit =
+        (req.frame_sequence <= exit_hold_until_seq_.load(std::memory_order_acquire)) &&
+        has_last_valid_snap_;
+    const SceneSnapshot& use_snap = (!latest.valid_3d && holding_exit) ? last_valid_snap_ : latest;
+    if (!use_snap.valid_3d) return false;
+    if (latest.valid_3d) {
+      last_valid_snap_ = latest;
+      has_last_valid_snap_ = true;
+    }
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (!ctx_) return false;
-    SyncHotReloadAndLiveryLocked(latest);
-    if (latest.track_id != active_track_id_) {
-      const char* wname = (latest.track_id == 1148u) ? "ColoradoDirt" : "colorado";
-      char err[256]{};
-      const double fx = latest.car_count > 0 ? latest.cars[0].position[0] : latest.eye_d[0];
-      const double fz = latest.car_count > 0 ? latest.cars[0].position[2] : latest.eye_d[2];
-      if (api_.set_world(ctx_, wname, fx, fz, err, sizeof(err)) == 0) {
-        active_track_id_ = latest.track_id;
-      }
-    }
 
     const uint32_t slot = target_index_++ % kTargetSlots;
     if (!EnsureTargetLocked(targets_[slot], req.width, req.height)) return false;
 
     RecordPayload& payload = payloads_[slot];
     payload.self = this;
-    payload.snap = latest;
+    payload.snap = use_snap;
     payload.target = targets_[slot];
     payload.want_motion = req.want_motion_vectors;
     payload.is_fmv = false;
-    payload.draw_native_hud = (compare_mode == 0u) &&
-                              g_full_bypass_active.load(std::memory_order_acquire) &&
-                              latest.pure_driving_stage4 && !req.has_hud &&
-                              latest.hud.enabled != 0u;
+    const bool holding_stage4_exit =
+        (req.frame_sequence <= stage4_exit_hold_seq_.load(std::memory_order_acquire));
+    payload.hud_only_diff = (compare_mode == 4u);
+    payload.draw_native_hud =
+        ((compare_mode == 4u) && use_snap.hud.enabled != 0u) ||
+        ((compare_mode == 0u) &&
+         (g_full_bypass_active.load(std::memory_order_acquire) || holding_stage4_exit) &&
+         use_snap.pure_driving_stage4 && !req.has_hud && use_snap.hud.enabled != 0u);
     payload.jitter_x = req.jitter_x;
     payload.jitter_y = req.jitter_y;
 
-    const double dx = latest.eye_d[0] - prev_eye_d_[0];
-    const double dy = latest.eye_d[1] - prev_eye_d_[1];
-    const double dz = latest.eye_d[2] - prev_eye_d_[2];
+    const double dx = use_snap.eye_d[0] - prev_eye_d_[0];
+    const double dy = use_snap.eye_d[1] - prev_eye_d_[1];
+    const double dz = use_snap.eye_d[2] - prev_eye_d_[2];
     const bool camera_cut = !has_prev_eye_ || (dx * dx + dy * dy + dz * dz > 100.0) ||
-                            latest.camera_mode != prev_camera_mode_;
-    prev_eye_d_[0] = latest.eye_d[0];
-    prev_eye_d_[1] = latest.eye_d[1];
-    prev_eye_d_[2] = latest.eye_d[2];
-    prev_camera_mode_ = latest.camera_mode;
+                            use_snap.camera_mode != prev_camera_mode_;
+    payload.camera_cut = camera_cut;
+    prev_eye_d_[0] = use_snap.eye_d[0];
+    prev_eye_d_[1] = use_snap.eye_d[1];
+    prev_eye_d_[2] = use_snap.eye_d[2];
+    prev_camera_mode_ = use_snap.camera_mode;
     has_prev_eye_ = true;
 
     out.active = true;
@@ -1995,9 +2953,9 @@ class BridgeState {
     out.color_image = reinterpret_cast<uint64_t>(targets_[slot].image);
     out.color_view = reinterpret_cast<uint64_t>(targets_[slot].view);
     out.adapted_luminance = last_adapted_lum_.load(std::memory_order_relaxed);
-    out.near_plane = latest.near_plane;
-    out.far_plane = latest.far_plane;
-    out.fov_y = latest.fov_y;
+    out.near_plane = use_snap.near_plane;
+    out.far_plane = use_snap.far_plane;
+    out.fov_y = use_snap.fov_y;
     out.jitter_x = -req.jitter_x;
     out.jitter_y = -req.jitter_y;
     out.cut = camera_cut;
@@ -2088,10 +3046,30 @@ class BridgeState {
     ImGui::Text("  ToD %02d:%02d%s%s  Lum %.3f  XYZ %.0f, %.0f, %.0f", tod_h, tod_m,
                 ds.has_tod ? " TOD" : "", ds.has_lut ? " LUT" : "", ds.adapted_luminance,
                 ds.world_pos[0], ds.world_pos[1], ds.world_pos[2]);
+    // 1-click quality preset switcher including Retail Pure (zero extra post-FX / zero VRS).
+    const uint32_t cur_q = REXCVAR_GET(pinyon_shift_native_renderer_quality);
+    static constexpr struct {
+      uint32_t id;
+      const char* label;
+    } kPresets[] = {
+        {4u, "Retail Pure"}, {0u, "Low"}, {1u, "Med"}, {2u, "High"}, {3u, "Ultra"},
+    };
+    ImGui::TextUnformatted("  Preset:");
+    for (const auto& pr : kPresets) {
+      ImGui::SameLine();
+      const bool sel = (cur_q == pr.id);
+      if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.56f, 0.34f, 1.0f));
+      if (ImGui::SmallButton(pr.label)) {
+        REXCVAR_SET(pinyon_shift_native_renderer_quality, pr.id);
+      }
+      if (sel) ImGui::PopStyleColor();
+    }
   }
 
  private:
   std::mutex mutex_;
+  std::mutex ctx_mutex_;
+  std::mutex prime_mutex_;
   std::mutex fmv_mutex_;
   ShiftRenderContext* fmv_ctx_ = nullptr;
   decltype(&shift_fmv_open_file) fmv_open_file_ = nullptr;
@@ -2107,21 +3085,37 @@ class BridgeState {
   std::atomic<uint64_t> debug_overlay_active_until_ns_{0};
   uint64_t last_debug_stats_poll_ns_ = 0;
   std::thread init_thread_;
+  std::thread prime_thread_;
   std::atomic<bool> init_started_{false};
+  std::atomic<bool> prime_running_{false};
+  std::atomic<bool> scene_primed_{false};
   std::atomic<bool> shutting_down_{false};
+  std::atomic<bool> save_decrypted_{false};
+  std::atomic<int32_t> pending_prewarm_car_id_{0};
+  std::atomic<int32_t> prewarmed_car_id_{0};
+  std::atomic<uint32_t> held_loading_renderer_{0u};
+  std::atomic<uint64_t> held_loading_start_ns_{0ull};
+  std::atomic<uint64_t> held_prime_start_ns_{0ull};
+  uint32_t xenos_3d_frames_before_native_ = 0u;
+  bool had_native_activation_yet_ = false;
   rex::system::IGraphicsSystem* graphics_system_ = nullptr;
   MountConfig mount_{};
   rex::system::NativeVulkanDeviceInfo dev_info_{};
   bool have_device_ = false;
   RenderApi api_{};
   ShiftRenderContext* ctx_ = nullptr;
-  uint32_t active_track_id_ = 317u;
+  std::string active_world_name_;
   TargetSlot targets_[kTargetSlots]{};
   RecordPayload payloads_[kTargetSlots]{};
   uint32_t target_index_ = 0;
 
   SceneSnapshot ring_[kRingSize]{};
   std::atomic<uint32_t> ring_write_{0};
+  SceneSnapshot last_valid_snap_{};
+  bool has_last_valid_snap_ = false;
+  std::atomic<uint64_t> exit_hold_until_seq_{0u};
+  std::atomic<uint64_t> stage4_exit_hold_seq_{0u};
+  uint32_t entry_stable_frames_ = 0u;
   std::atomic<float> last_adapted_lum_{0.5f};
   std::atomic<double> last_capture_ms_{0.0};
   std::atomic<uint64_t> last_depth_view_{0u};
@@ -2132,11 +3126,16 @@ class BridgeState {
   uint32_t applied_shadow_size_ = 2048u;
   uint32_t applied_shadow_cascades_ = 2u;
   uint8_t applied_rt_ = 0u;
-  uint8_t applied_quality_ = 2u;
+  uint8_t applied_quality_ = 4u;
   std::unordered_map<uint64_t, LiveryMirrorEntry> last_liveries_by_id_;
   std::vector<uint8_t> livery_scratch_;
-  DamageMirrorState last_damage_{};
+  std::unordered_map<uint64_t, DamageMirrorState> last_damage_by_id_;
   std::unordered_map<uint64_t, double> car_cg_height_;
+  std::unordered_map<uint64_t, std::array<float, 4>> car_wheel_spin_;
+  int8_t prev_player_gear_ = 0;
+  float prev_player_throttle_ = 0.0f;
+  float prev_player_boost_psi_ = 0.0f;
+  float prev_wheel_pen_[4]{};
   double prev_eye_d_[3]{};
   uint32_t prev_camera_mode_ = 0u;
   bool has_prev_eye_ = false;
@@ -2170,6 +3169,7 @@ BridgeState& State() {
 }  // namespace
 
 void Install(rex::system::IGraphicsSystem* graphics_system, const MountConfig& mount) {
+  pinyon_shift::diagnostics::InstallFrameProfiler();
 #if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
   State().Install(graphics_system, mount);
   rex::ui::RegisterDebugOverlaySection("shift_engine", [] { State().DrawDebugOverlaySection(); });
@@ -2186,6 +3186,7 @@ void Uninstall(rex::system::IGraphicsSystem* graphics_system) {
 #else
   (void)graphics_system;
 #endif
+  pinyon_shift::diagnostics::UninstallFrameProfiler();
 }
 
 void ObserveVdSwap(uint64_t source_frame_seq) {
@@ -2211,6 +3212,10 @@ void SetViewportAspectScale(float scale) {
 }
 
 void SetNarrowView(bool narrow) { g_narrow_view.store(narrow, std::memory_order_relaxed); }
+
+void SetGameViewActive(bool active) {
+  g_game_view_active.store(active, std::memory_order_relaxed);
+}
 
 void SetMapViewActive(bool active) { g_map_view_active.store(active, std::memory_order_relaxed); }
 
@@ -2244,6 +3249,62 @@ bool IsDllLoaded() { return g_renderer_ready.load(std::memory_order_acquire); }
 bool IsNativeActive() { return g_bypass_active.load(std::memory_order_acquire); }
 
 bool IsNativeFullBypassActive() { return g_full_bypass_active.load(std::memory_order_acquire); }
+
+void NotifySaveDecrypted() {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
+  State().NotifySaveDecrypted();
+#endif
+}
+
+void PrewarmPlayerCar(int32_t car_id, const char* media_name, uint64_t stable_id) {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
+  State().PrewarmPlayerCar(car_id, media_name, stable_id);
+#else
+  (void)car_id;
+  (void)media_name;
+  (void)stable_id;
+#endif
+}
+
+bool ShouldHoldLoadingScreenForPriming() {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
+  return State().ShouldHoldLoadingScreenForPriming();
+#else
+  return false;
+#endif
+}
+
+void RegisterLoadingScreenDeadline(uint32_t renderer_guest_addr) {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
+  State().RegisterLoadingScreenDeadline(renderer_guest_addr);
+#else
+  (void)renderer_guest_addr;
+#endif
+}
+
+void TriggerCollisionVfx(const double pos[3], const float normal[3], const float vel[3],
+                         float rel_speed_mps, bool should_spark, bool glass_shatter) {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
+  State().TriggerCollisionVfx(pos, normal, vel, rel_speed_mps, should_spark, glass_shatter);
+#else
+  (void)pos;
+  (void)normal;
+  (void)vel;
+  (void)rel_speed_mps;
+  (void)should_spark;
+  (void)glass_shatter;
+#endif
+}
+
+void PublishGuestRaceStats(const GuestRaceStatsSnapshot& stats) {
+  std::lock_guard<std::mutex> lock(g_race_stats_mutex);
+  g_race_stats_snapshot = stats;
+}
+
+void PublishGuestProfileSettings(const GuestProfileHudSettings& settings) {
+  std::lock_guard<std::mutex> lock(g_race_stats_mutex);
+  g_profile_hud_settings = settings;
+}
 
 namespace {
 

@@ -5,6 +5,10 @@
 #include <string>
 #include <vector>
 
+namespace rex::input {
+class InputSystem;
+}
+
 namespace pinyon_shift::native_audio::forzatech_audio_bridge {
 
 struct MountConfig {
@@ -13,6 +17,7 @@ struct MountConfig {
   std::filesystem::path dlc_dir;
   std::filesystem::path cache_dir;
   std::vector<std::filesystem::path> mod_roots;
+  rex::input::InputSystem* input_system = nullptr;
 };
 
 struct WheelInput {
@@ -20,6 +25,8 @@ struct WheelInput {
   float slip_angle = 0.0f;
   float wheel_rpm = 0.0f;
   float load = 0.0f;
+  float bottom_out_force = 0.0f;
+  float susp_vel = 0.0f;
   int16_t surface_index = 0;
   uint8_t surface_group = 0;
   uint8_t contact = 0;
@@ -43,7 +50,10 @@ struct DrivingAudioInput {
   bool pure_driving = false;
   bool is_paused = false;
   bool in_race = false;
+  bool pre_event = false;
+  bool vo_ducking = false;
   bool is_cockpit = false;
+  uint8_t camera_view = 0;  // 0=Follow, 1=Cockpit, 2=Hood, 3=Bumper
   uint32_t track_id = 317;
   float time_of_day_sec = 45000.0f;
   std::string car_media;
@@ -60,6 +70,21 @@ struct DrivingAudioInput {
   bool shifting = false;
   bool has_turbo = false;
   bool has_supercharger = false;
+  float turbo_psi = 0.0f;
+  float turbo_norm_rpm = 0.0f;
+  bool bov_open = false;
+  float supercharger_norm_rpm = 0.0f;
+  bool sc_is_centrifugal = false;
+  float clutch_pos = 0.0f;
+  float gear_ratio = 0.0f;
+  float top_speed_mph = 215.0f;
+  bool is_electric = false;
+  float engine_damage = 0.0f;
+  float drivetrain_damage = 0.0f;
+  float active_aero_deploy = 0.0f;
+  bool has_dyn_snapshots = false;
+  int32_t dyn_snapshots[9]{-1, -1, -1, -1, -1, -1, -1, -1, -1};
+  float dt_sec = 1.0f / 60.0f;
   WheelInput wheels[4]{};
   std::vector<OtherCarInput> other_cars;
 };
@@ -70,6 +95,36 @@ void Uninstall();
 // Called once per rendered frame from forzatech_bridge::ObserveVdSwap / CaptureGuestScene.
 void UpdateFromGuestScene(const DrivingAudioInput& input);
 void NotifyNotDriving();
+void PlayUiEvent(const char* play_name, const char* scene = nullptr, float gain = 1.0f);
+void TriggerVo(const char* trigger_id, bool interrupt = false, int32_t variant = -1);
+void TriggerCollision(float rel_speed_mps, const float pos[3], bool is_car_on_car, bool is_break,
+                      int16_t surface_type_index = -1, const char* prop_stem = nullptr);
+void TriggerLanding(float impact_speed_mps, float air_time_s, const float pos[3],
+                    uint8_t surface_hint = 0);
+struct ShowcaseAudioInput {
+  bool active = false;
+  uint8_t kind = 0;  // 0=MustangP51, 1=HotAirBalloon, 2=StuntJet, 3=Biplane, 4=Helicopter
+  float position[3]{};
+  float velocity[3]{};
+  float speed_mps = 0.0f;
+  float bank_rad = 0.0f;
+  float pitch_rad = 0.0f;
+};
+
+void TriggerFreeroamStinger(uint32_t kind);
+void PushShowcase(const ShowcaseAudioInput& showcase);
+void TriggerFirework(float dist_m, float pan_lr, float gain = 1.0f);
+
+struct RadioHudSnapshot {
+  int32_t station_id = -1;
+  bool off = true;
+  bool popup_visible = false;
+  float popup_alpha = 0.0f;
+  char station_name[48]{};
+  char track[96]{};
+  char artist[96]{};
+};
+bool GetRadioHudSnapshot(RadioHudSnapshot& out);
 
 bool IsReady();
 bool IsActive();

@@ -955,6 +955,129 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                                      {"pinyon_shift_fh1_env_map_rate", "0.25"},
                                      {"fh1_untile_predicated_tiling", "true"},
                                      {"vulkan_texture_max_size", "256"}});
+  const bool native_active = SameValue(Unquote(Saved("pinyon_shift_native_renderer")), "native");
+  {
+    MenuRow renderer_row = Setting(
+        "3D RENDERER",
+        {{"XENOS", {{"pinyon_shift_native_renderer", "\"xenos\""}}},
+         {"NATIVE FORZATECH", {{"pinyon_shift_native_renderer", "\"native\""}}}});
+    auto base_adjust = std::move(renderer_row.adjust);
+    renderer_row.adjust = [self = shared_from_this(), base = std::move(base_adjust)](int dir) {
+      base(dir);
+      auto next = self->Graphics();
+      next->SetFocus(0);
+      self->host_ui_.ReplaceTop(std::move(next));
+    };
+    rows.push_back(std::move(renderer_row));
+  }
+
+  auto make_resolution_row = [&]() {
+    std::vector<Choice> scales;
+    constexpr int kMaxScale = 4;
+    for (int scale = 1; scale <= kMaxScale; ++scale) {
+      const std::string value = std::to_string(scale);
+      scales.push_back({value + "X",
+                        {{"draw_resolution_scale_x", value}, {"draw_resolution_scale_y", value}}});
+    }
+    MenuRow resolution = Setting("RESOLUTION SCALE", std::move(scales));
+    if (services_.draw_resolution_scale) {
+      resolution.restart_pending = [this] {
+        return std::to_string(services_.draw_resolution_scale()) !=
+               Unquote(Saved("draw_resolution_scale_x"));
+      };
+    }
+    return resolution;
+  };
+
+  auto append_shared_post_rows = [&]() {
+    rows.push_back(Setting("POST-PROCESS AA",
+                           {{"OFF", {{"swap_post_effect", "\"none\""}}},
+                            {"FXAA", {{"swap_post_effect", "\"fxaa\""}}},
+                            {"FXAA EXTREME", {{"swap_post_effect", "\"fxaa_extreme\""}}},
+                            {"SMAA 1X", {{"swap_post_effect", "\"smaa\""}}}}));
+    std::vector<Choice> luts = {{"OFF", {{"scene_lut_path", "\"\""}}}};
+    std::vector<std::filesystem::path> files;
+    std::error_code error;
+    const std::filesystem::path root = services_.mods_root.parent_path() / "luts";
+    for (auto it = std::filesystem::directory_iterator(root, error);
+         !error && it != std::filesystem::directory_iterator(); it.increment(error)) {
+      std::string extension = rex::path_to_utf8(it->path().extension());
+      std::transform(extension.begin(), extension.end(), extension.begin(),
+                     [](unsigned char c) { return char(std::tolower(c)); });
+      if (it->is_regular_file(error) && extension == ".cube") files.push_back(it->path());
+    }
+    std::sort(files.begin(), files.end());
+    for (const auto& file : files) {
+      std::string path = rex::path_to_utf8(file);
+      std::replace(path.begin(), path.end(), '\\', '/');
+      luts.push_back({Upper(rex::path_to_utf8(file.stem())),
+                      {{"scene_lut_path", config::Quote(path)}}});
+    }
+    rows.push_back(Setting("COLOUR LUT", std::move(luts)));
+    std::vector<Choice> strengths;
+    for (int strength : {25, 50, 75, 100}) {
+      strengths.push_back(
+          {std::to_string(strength) + "%", {{"scene_lut_strength", std::to_string(strength)}}});
+    }
+    rows.push_back(Setting("LUT STRENGTH", std::move(strengths)));
+  };
+
+  if (native_active) {
+    rows.push_back(Setting("QUALITY PRESET",
+                           {{"RETAIL PURE", {{"pinyon_shift_native_renderer_quality", "4"}}},
+                            {"LOW", {{"pinyon_shift_native_renderer_quality", "0"}}},
+                            {"MEDIUM", {{"pinyon_shift_native_renderer_quality", "1"}}},
+                            {"HIGH", {{"pinyon_shift_native_renderer_quality", "2"}}},
+                            {"ULTRA", {{"pinyon_shift_native_renderer_quality", "3"}}}}));
+    rows.push_back(Setting("MSAA",
+                           {{"1X", {{"pinyon_shift_native_renderer_msaa", "1"}}},
+                            {"2X", {{"pinyon_shift_native_renderer_msaa", "2"}}},
+                            {"4X", {{"pinyon_shift_native_renderer_msaa", "4"}}}}));
+    rows.push_back(make_resolution_row());
+    rows.push_back(Setting("SHADOW RESOLUTION",
+                           {{"1024", {{"pinyon_shift_native_renderer_shadow_size", "1024"}}},
+                            {"2048", {{"pinyon_shift_native_renderer_shadow_size", "2048"}}},
+                            {"4096", {{"pinyon_shift_native_renderer_shadow_size", "4096"}}}}));
+    rows.push_back(Setting("SHADOW CASCADES",
+                           {{"2", {{"pinyon_shift_native_renderer_shadow_cascades", "2"}}},
+                            {"3", {{"pinyon_shift_native_renderer_shadow_cascades", "3"}}}}));
+    rows.push_back(Setting("RAY TRACING",
+                           {{"OFF", {{"pinyon_shift_native_renderer_rt", "0"}}},
+                            {"HYBRID", {{"pinyon_shift_native_renderer_rt", "1"}}},
+                            {"PATH TRACE", {{"pinyon_shift_native_renderer_rt", "2"}}}}));
+    append_shared_post_rows();
+    const size_t compare_idx = rows.size();
+    {
+      MenuRow cmp_row = Setting(
+          "3D RENDERER COMPARE",
+          {{"OFF", {{"pinyon_shift_native_renderer_compare", "0"}}},
+           {"HALF-HALF", {{"pinyon_shift_native_renderer_compare", "1"}}},
+           {"DIFF HEATMAP", {{"pinyon_shift_native_renderer_compare", "2"}}},
+           {"SIDE-BY-SIDE", {{"pinyon_shift_native_renderer_compare", "3"}}}});
+      auto base_adjust = std::move(cmp_row.adjust);
+      cmp_row.adjust = [self = shared_from_this(), base = std::move(base_adjust),
+                        compare_idx](int dir) {
+        base(dir);
+        auto next = self->Graphics();
+        next->SetFocus(compare_idx);
+        self->host_ui_.ReplaceTop(std::move(next));
+      };
+      rows.push_back(std::move(cmp_row));
+    }
+    if (!SameValue(Unquote(Saved("pinyon_shift_native_renderer_compare")), "0")) {
+      rows.push_back(Setting("COMPARE SPLIT",
+                             {{"25%", {{"pinyon_shift_native_renderer_compare_split", "0.25"}}},
+                              {"50%", {{"pinyon_shift_native_renderer_compare_split", "0.5"}}},
+                              {"75%", {{"pinyon_shift_native_renderer_compare_split", "0.75"}}}}));
+    }
+    auto note = [this, restart = RestartNote(rows)] {
+      const std::string pending = restart ? restart() : std::string();
+      if (!pending.empty()) return pending;
+      return ResolutionLine();
+    };
+    return std::make_unique<MenuScreen>("GRAPHICS", std::move(rows), std::move(note));
+  }
+
   rows.push_back(Setting(
       "GRAPHICS PRESET",
       {{"ULTRA LOW 30", preset("1", "\"bilinear\"", "true", "30", ultra_low)},
@@ -972,33 +1095,6 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
 #else
        {"QUALITY 60", preset("2", "\"bilinear\"", "false", "60")}}));
 #endif
-  std::vector<Choice> renderer_choices = {
-      {"XENOS", {{"pinyon_shift_native_renderer", "\"xenos\""}}},
-      {"NATIVE FORZATECH", {{"pinyon_shift_native_renderer", "\"native\""}}},
-  };
-  rows.push_back(Setting("3D RENDERER", std::move(renderer_choices)));
-  rows.push_back(Setting("3D RENDERER COMPARE",
-                         {{"OFF", {{"pinyon_shift_native_renderer_compare", "0"}}},
-                          {"HALF-HALF", {{"pinyon_shift_native_renderer_compare", "1"}}},
-                          {"DIFF HEATMAP", {{"pinyon_shift_native_renderer_compare", "2"}}},
-                          {"SIDE-BY-SIDE", {{"pinyon_shift_native_renderer_compare", "3"}}}}));
-  rows.push_back(Setting("COMPARE SPLIT",
-                         {{"25%", {{"pinyon_shift_native_renderer_compare_split", "0.25"}}},
-                          {"50%", {{"pinyon_shift_native_renderer_compare_split", "0.5"}}},
-                          {"75%", {{"pinyon_shift_native_renderer_compare_split", "0.75"}}}}));
-  rows.push_back(Setting("NATIVE QUALITY",
-                         {{"LOW", {{"pinyon_shift_native_renderer_quality", "0"}}},
-                          {"MEDIUM", {{"pinyon_shift_native_renderer_quality", "1"}}},
-                          {"HIGH", {{"pinyon_shift_native_renderer_quality", "2"}}},
-                          {"ULTRA", {{"pinyon_shift_native_renderer_quality", "3"}}}}));
-  rows.push_back(Setting("NATIVE MSAA",
-                         {{"1X", {{"pinyon_shift_native_renderer_msaa", "1"}}},
-                          {"2X", {{"pinyon_shift_native_renderer_msaa", "2"}}},
-                          {"4X", {{"pinyon_shift_native_renderer_msaa", "4"}}}}));
-  rows.push_back(Setting("NATIVE RAY TRACING",
-                         {{"OFF", {{"pinyon_shift_native_renderer_rt", "0"}}},
-                          {"HYBRID", {{"pinyon_shift_native_renderer_rt", "1"}}},
-                          {"PATH TRACE", {{"pinyon_shift_native_renderer_rt", "2"}}}}));
   // The game's 4x MSAA, apart from the post-process FXAA row below: off,
   // edges are harder and targets take a quarter of the memory.
   // 2X stores the game's 4x surfaces with two samples each (Vulkan): on the
@@ -1239,6 +1335,9 @@ std::unique_ptr<MenuScreen> SettingsPages::Audio() {
   }
   rows.push_back(Setting("MASTER VOLUME", std::move(volumes)));
   rows.push_back(Toggle("MUTE", "audio_mute"));
+#if !defined(__ANDROID__)
+  rows.push_back(Toggle("NATIVE AUDIO", "pinyon_shift_native_audio"));
+#endif
   // The mixer (#486): the game's own level of each category, scaled; the
   // game reads the levels when it starts.
   const auto mix = [&](std::string label, std::string name) {

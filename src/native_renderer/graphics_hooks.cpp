@@ -198,7 +198,16 @@ void ApplyRenderSettings() {
     for (const RenderScenario& scenario : render_scenarios) SetEnvMapRate(memory, scenario, rate);
     applied_env_rate = rate;
   }
-  if (native_bypass || (!REXCVAR_GET(pinyon_shift_fh1_shadows) && !CarLightsOn())) {
+  if (native_bypass) {
+    // When Native 3D bypass is active, skip Xenos shadow passes once without touching
+    // the Xenos shadow mask or acquiring global_critical_region every frame.
+    if (!shadows_skipped) {
+      for (const RenderScenario& scenario : render_scenarios) {
+        SetShadowsSkipped(memory, scenario, true);
+      }
+      shadows_skipped = true;
+    }
+  } else if (!REXCVAR_GET(pinyon_shift_fh1_shadows) && !CarLightsOn()) {
     KeepShadowsOff(memory);
   } else if (shadows_skipped) {
     for (const RenderScenario& scenario : render_scenarios) {

@@ -30,6 +30,7 @@
 // update, 2 the +52 call, 3 the +64 call).
 
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstdint>
 #include <cstring>
@@ -41,6 +42,11 @@
 
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
+
+#if !defined(PINYON_SHIFT_TITLE_UPDATE_V4) || !PINYON_SHIFT_TITLE_UPDATE_V4
+extern "C" REX_FUNC(__imp__sub_8249BE98);
+extern "C" REX_FUNC(__imp__sub_82BAE4B0);
+#endif
 
 REXCVAR_DEFINE_UINT32(pinyon_shift_audio_update_interval, 4, "Pinyon Shift",
                       "Run the game's per-frame audio updates (car audio models, the audio "
@@ -103,6 +109,40 @@ struct State {
   float frame_time = 0.0f;  // the last frame time a timed update was given
 };
 State state;
+std::atomic<int32_t> g_guest_radio_station{-1};
+std::atomic<int32_t> g_guest_radio_off_index{3};
+std::atomic<bool> g_guest_vo_passthrough{false};
+bool g_last_native_audio_on_thread = false;
+
+bool GuestAddrValid(uint32_t addr) {
+  return addr >= 0x00010000u && addr < 0xE0000000u && (addr & 3u) == 0u;
+}
+
+#if !defined(PINYON_SHIFT_TITLE_UPDATE_V4) || !PINYON_SHIFT_TITLE_UPDATE_V4
+void ApplyGuestCategoryIsolation(const PPCContext& ctx, uint8_t* base, bool mute_driving) {
+  const uint32_t dynamics = Load32(base, 0x83439494u);
+  if (!GuestAddrValid(dynamics)) return;
+  // Categories 0..16 (vehicle/tyre/wind/ambience/music) and 20 (DJModifier) are owned by
+  // shift_forzatech_audio.dll; categories 17..19 (GameUI/321 Countdowns, VO, SatNav) stay 1:1 retail.
+  for (uint32_t cat = 0u; cat <= 20u; ++cat) {
+    if (cat >= 17u && cat <= 19u) continue;
+    float gain = 0.0f;
+    if (!mute_driving) {
+      gain = 1.0f;
+      for (uint32_t g = 0u; g < 9u; ++g) {
+        gain *= LoadF32(base, dynamics + 8u + g * 84u + cat * 4u);
+      }
+      if (!(gain >= 0.0f)) gain = 0.0f;
+      if (gain > 1.0f) gain = 1.0f;
+    }
+    PPCContext sub = ctx;
+    sub.r3.u64 = dynamics;
+    sub.r4.u64 = cat;
+    sub.f1.f64 = double(gain);
+    __imp__sub_82BAE4B0(sub, base);
+  }
+}
+#endif
 
 // Calls to run one in, so that the updates keep at least the console's
 // 30 Hz: 2 from about 57 fps, 1 (every call) below that or before a frame
@@ -146,31 +186,92 @@ bool Gate(PPCContext& ctx, uint8_t* base) {
   if (object == 0) return false;
   const uint32_t table = Load32(base, object);
   if (table == 0 || Load32(base, table + c.slot_offset) != c.target) return false;
+  if (kIndex == 1 && GuestAddrValid(object)) {
+    const uint32_t radio_sys = Load32(base, object + 52u);
+    if (GuestAddrValid(radio_sys)) {
+      const int32_t cur = static_cast<int32_t>(Load32(base, radio_sys + 164u));
+      const int32_t off = static_cast<int32_t>(Load32(base, radio_sys + 168u));
+      if (cur >= 0 && cur <= 8 && off >= 0 && off <= 8) {
+        g_guest_radio_off_index.store(off, std::memory_order_relaxed);
+        g_guest_radio_station.store(cur, std::memory_order_release);
+      }
+    }
+  }
   if (c.timed) {
     const float dt = LoadF32(base, ctx.r4.u32 + 4);
     if (dt > 0.0f && dt < 1.0f) state.frame_time = dt;
   }
   const bool native_audio = IsNativeAudioEngineActive();
+  const bool native_toggled = (native_audio != g_last_native_audio_on_thread);
+  // Immediately un-throttle all 4 updates when native audio hands back to guest FMOD
+  // so Pause / Map / Rewind / Garage never suffer a 50-130 ms silence gap.
+  if (!native_audio && g_last_native_audio_on_thread) {
+    for (size_t i = 0; i < state.count; ++i) {
+      state.entries[i].skipped = ~0u;
+    }
+  }
   // While shift_forzatech_audio.dll owns driving playback, throttle all 4
   // CAudioThread updates (including car_models, which hosts the pose hook)
-  // to 1-in-32 (~4.5 Hz at 144 fps) so guest CAudioThread idles near ~0% CPU
-  // while pose observers and event listeners stay live.
-  const uint32_t interval = native_audio ? 32u : Interval();
+  // to 1-in-8 (~18 Hz at 144 fps) so guest CAudioThread retires ~75% CPU
+  // while pose observers, VO/countdown cues, and CRadioSystem stay responsive.
+  const uint32_t interval = native_audio ? 8u : Interval();
   const bool on =
       interval > 1 && (native_audio || ((REXCVAR_GET(pinyon_shift_audio_update_mask) >> kIndex) & 1));
-  if (!on && state.carrying == 0) return false;
+  if (!on && state.carrying == 0 && !native_toggled) {
+#if !defined(PINYON_SHIFT_TITLE_UPDATE_V4) || !PINYON_SHIFT_TITLE_UPDATE_V4
+    if constexpr (kIndex == 1) {
+      if (native_audio) {
+        __imp__sub_8249BE98(ctx, base);
+        ApplyGuestCategoryIsolation(ctx, base, true);
+        g_guest_vo_passthrough.store(true, std::memory_order_release);
+        g_last_native_audio_on_thread = true;
+        return true;
+      }
+    }
+#endif
+    return false;
+  }
   Entry* e = Find(kIndex, object, on);
   if (e == nullptr) return false;
   const bool flag_changed = c.flagged && *Host(base, ctx.r4.u32 + 8) != e->flag;
-  if (on && !flag_changed && e->skipped + 1 < interval) {
+  if (on && !flag_changed && !native_toggled && e->skipped + 1 < interval) {
     ++e->skipped;
-    if (c.timed) {
+    if (kIndex == 1 && GuestAddrValid(object)) {
+    const uint32_t radio_sys = Load32(base, object + 52u);
+    if (GuestAddrValid(radio_sys)) {
+      const int32_t cur = static_cast<int32_t>(Load32(base, radio_sys + 164u));
+      const int32_t off = static_cast<int32_t>(Load32(base, radio_sys + 168u));
+      if (cur >= 0 && cur <= 8 && off >= 0 && off <= 8) {
+        g_guest_radio_off_index.store(off, std::memory_order_relaxed);
+        g_guest_radio_station.store(cur, std::memory_order_release);
+      }
+    }
+  }
+  if (c.timed) {
       if (e->carried == 0.0f) ++state.carrying;
       e->carried += LoadF32(base, ctx.r4.u32 + 4);
     }
     return true;  // this frame's call waits for the next run
   }
   Run(*e, c, ctx, base);
+#if !defined(PINYON_SHIFT_TITLE_UPDATE_V4) || !PINYON_SHIFT_TITLE_UPDATE_V4
+  if constexpr (kIndex == 1) {
+    if (native_audio) {
+      __imp__sub_8249BE98(ctx, base);
+      ApplyGuestCategoryIsolation(ctx, base, true);
+      g_guest_vo_passthrough.store(true, std::memory_order_release);
+      g_last_native_audio_on_thread = true;
+      return true;
+    }
+    if (g_last_native_audio_on_thread ||
+        g_guest_vo_passthrough.exchange(false, std::memory_order_acq_rel)) {
+      g_last_native_audio_on_thread = false;
+      __imp__sub_8249BE98(ctx, base);
+      ApplyGuestCategoryIsolation(ctx, base, false);
+      return true;
+    }
+  }
+#endif
   return false;  // the original runs, with the carried time
 }
 
@@ -208,6 +309,16 @@ PINYON_AUDIO_REPLACEMENT(slot64_replacement, 3, "audio.update_rate.slot64", 0x82
 #undef PINYON_AUDIO_REPLACEMENT
 
 }  // namespace
+
+int32_t GetGuestRadioStation(int32_t* out_off_index) {
+  if (out_off_index) *out_off_index = g_guest_radio_off_index.load(std::memory_order_relaxed);
+  return g_guest_radio_station.load(std::memory_order_acquire);
+}
+
+bool IsGuestVoPassthroughActive() {
+  return g_guest_vo_passthrough.load(std::memory_order_acquire);
+}
+
 }  // namespace pinyon_shift::guest_native
 
 PINYON_GUEST_NATIVE(82BB9CD8, 82C78718, ::pinyon_shift::guest_native::car_models_replacement)

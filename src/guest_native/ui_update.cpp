@@ -114,7 +114,9 @@ bool UiUpdateNative(PPCContext& ctx, uint8_t* base) {
   // max_hz rate capping.
   bool should_skip = false;
   if (stage4_hud && !PinyonShiftIsNarrowView() && dt > 0.0 && dt < 0.05) {
-    should_skip = (state.carried + dt) < 0.05 && state.skipped < 12;
+    // Keep button input & Start/Pause transitions within 16 ms (~60 Hz) while
+    // skipping custom-renderer submits (CustomRendererNative returns true).
+    should_skip = (state.carried + dt) < 0.016 && state.skipped < 2;
   } else if (state.control_count != 0) {
     if (explicit_interval > 1) {
       should_skip = (state.skipped + 1) < explicit_interval;

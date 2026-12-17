@@ -124,6 +124,15 @@ bool IsNativeFmvAudioActive();
 void SetNativeAudioEngineSource(NativeFmvAudioFn fn, void* user);
 bool IsNativeAudioEngineActive();
 
+// Live station index observed from guest CRadioSystem (0=Bass Arena, 1=Pulse,
+// 2=Rocks, 3=Off; -1 if not yet observed).
+int32_t GetGuestRadioStation(int32_t* out_off_index = nullptr);
+
+// True once CAudioThread has muted guest driving/music categories (0..16) while
+// Native Audio is active, leaving pure retail GameUI/321 Countdown/VO/SatNav/DJ
+// categories (17..20) live for additive mixing in fmod_output.cpp.
+bool IsGuestVoPassthroughActive();
+
 }  // namespace pinyon_shift::guest_native
 
 #if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4

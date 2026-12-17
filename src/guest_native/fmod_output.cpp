@@ -790,15 +790,28 @@ class FmodFrameSource final : public rex::audio::HostFrameSource {
         const float fade_step = want_engine ? 0.5f : -0.5f;  // 2 blocks = 512 samples (10.6 ms)
         const float fade_end = std::clamp(fade_start + fade_step, 0.0f, 1.0f);
         if (got_engine && fade_start >= 1.0f && fade_end >= 1.0f) {
-          // Pure Shift Engine native driving audio: write Front L/R directly and
-          // freeze s.host_counter so guest FMOD + XMA2 sleep at ~0% CPU.
-          for (uint32_t i = 0; i < kBlock; ++i) {
-            frame[i] = std::byteswap(std::bit_cast<uint32_t>(std::clamp(eng_lr[i * 2u], -1.0f, 1.0f)));
-            frame[kBlock + i] =
-                std::byteswap(std::bit_cast<uint32_t>(std::clamp(eng_lr[i * 2u + 1u], -1.0f, 1.0f)));
+          if (IsGuestVoPassthroughActive()) {
+            // Guest categories 0..16 (cars/tyres/wind/ambience/music) are muted on
+            // CAudioThread, leaving pure retail GameUI/321 Countdown/VO/SatNav/DJ
+            // categories (17..20) to sum cleanly with Shift Engine native driving audio.
+            ReadBlock(s.host_counter.load(std::memory_order_relaxed), frame, true);
+            for (uint32_t i = 0; i < kBlock; ++i) {
+              const float fl = std::clamp(Float(frame[i]) + eng_lr[i * 2u], -1.0f, 1.0f);
+              const float fr = std::clamp(Float(frame[kBlock + i]) + eng_lr[i * 2u + 1u], -1.0f, 1.0f);
+              frame[i] = std::byteswap(std::bit_cast<uint32_t>(fl));
+              frame[kBlock + i] = std::byteswap(std::bit_cast<uint32_t>(fr));
+            }
+          } else {
+            // Pure Shift Engine native driving audio before category mute engages.
+            for (uint32_t i = 0; i < kBlock; ++i) {
+              frame[i] = std::byteswap(std::bit_cast<uint32_t>(std::clamp(eng_lr[i * 2u], -1.0f, 1.0f)));
+              frame[kBlock + i] =
+                  std::byteswap(std::bit_cast<uint32_t>(std::clamp(eng_lr[i * 2u + 1u], -1.0f, 1.0f)));
+            }
+            std::fill(frame + 2u * kBlock, frame + kFrameWords, 0u);
           }
-          std::fill(frame + 2u * kBlock, frame + kFrameWords, 0u);
           MixNativeFmvAudio(frame);
+          s.host_counter.fetch_add(kBlock, std::memory_order_acq_rel);
         } else {
           ReadBlock(s.host_counter.load(std::memory_order_relaxed), frame, true);
           if (got_engine && (fade_start > 0.0f || fade_end > 0.0f)) {

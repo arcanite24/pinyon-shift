@@ -38,6 +38,7 @@ bool ShouldSkipDirect3dDraw(uint32_t device, const uint8_t* base);
 // Synced from PinyonShiftRuntimeHooks Hor+ / pause-map / pause-menu trackers.
 void SetViewportAspectScale(float scale);
 void SetNarrowView(bool narrow);
+void SetGameViewActive(bool active);
 void SetMapViewActive(bool active);
 void SetPauseMenuOpen(bool open);
 
@@ -51,5 +52,33 @@ void CloseNativeFmv();
 bool IsDllLoaded();
 bool IsNativeActive();
 bool IsNativeFullBypassActive();
+
+// Track 2 instant save-load Native priming hooks.
+void NotifySaveDecrypted();
+void PrewarmPlayerCar(int32_t car_id, const char* media_name, uint64_t stable_id);
+bool ShouldHoldLoadingScreenForPriming();
+void RegisterLoadingScreenDeadline(uint32_t renderer_guest_addr);
+void TriggerCollisionVfx(const double pos[3], const float normal[3], const float vel[3],
+                         float rel_speed_mps, bool should_spark, bool glass_shatter);
+
+// Published on the guest game thread from CRaceStatistics (sub_8262B348) & ForzaProfile.
+struct GuestRaceStatsSnapshot {
+  double race_time_s = 0.0;
+  double final_time_s = 0.0;
+  float progress_01 = 0.0f;
+  uint32_t place = 0u;
+  uint32_t total_cars = 0u;
+  uint8_t ended = 0u;
+  uint8_t valid = 0u;
+};
+void PublishGuestRaceStats(const GuestRaceStatsSnapshot& stats);
+
+struct GuestProfileHudSettings {
+  uint8_t metric_units = 1u;
+  uint8_t tcs_enabled = 1u;
+  uint8_t stm_enabled = 0u;
+  uint8_t valid = 0u;
+};
+void PublishGuestProfileSettings(const GuestProfileHudSettings& settings);
 
 }  // namespace pinyon_shift::native_renderer::forzatech_bridge
