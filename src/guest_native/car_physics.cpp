@@ -288,13 +288,6 @@ void OracleWrite(uint8_t* base, uint32_t body, uint64_t frame, double dt, double
   record.size = kBodySize;
   record.path = LoadU32(base, body + 2756);
   record.substeps = LoadU32(base, body + 0x502C);
-  // The full step's substep rate words, [0x834AA248 + 0x170] and +0x174
-  // (the second when body+0x5018 is 1); base disc only, no v4 mapping yet.
-  constexpr uint32_t kRateTable = FH1_BASE_ONLY_ADDR(0x834AA248u);
-  if constexpr (kRateTable != 0) {
-    record.rate[0] = LoadU32(base, kRateTable + 0x170);
-    record.rate[1] = LoadU32(base, kRateTable + 0x174);
-  }
   record.host_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                 std::chrono::steady_clock::now().time_since_epoch())
                                 .count());

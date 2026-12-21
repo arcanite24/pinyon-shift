@@ -66,9 +66,6 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/guest_native/fmod_output.cpp
     src/guest_native/reference_verify.cpp
     src/guest_native/region_oracle.cpp
-    src/dlc/rally_progress.cpp
-    src/dlc/rally_pace_notes.cpp
-    src/dlc/rally_audio_probe.cpp
     src/stall_dump.cpp
     src/save/car_cards.cpp
     src/save/live_profile.cpp
@@ -89,6 +86,8 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/ui/settings_menu.cpp
     src/ui/music.cpp
     src/ui/photo_export.cpp
+    src/ui/bug_report_capture.cpp
+    src/ui/debug_hud_panel.cpp
     src/ui/png_writer.cpp
     src/ui/xam_dialogs.cpp
     src/ui/achievements_menu.cpp
@@ -103,9 +102,6 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/platform/host_platform.cpp
     src/platform/sha256.cpp
     ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/crypto/sha256.cpp
-    src/native_renderer/d3d_census.cpp
-    src/native_renderer/d3d_draw.cpp
-    src/native_renderer/d3d_program.cpp
     src/native_audio/forzatech_audio_bridge.cpp
     src/native_renderer/forzatech_bridge/forzatech_bridge.cpp
     src/native_renderer/graphics_hooks.cpp
@@ -199,29 +195,9 @@ elseif(ANDROID)
     # file from a v4 probe build's drive (PINYON_SHIFT_RECOMP_PROBE with
     # PINYON_SHIFT_TITLE_UPDATE_V4, #745); the base list translated to v4
     # addresses missed too many entered functions to help.
-    if(PINYON_SHIFT_TITLE_UPDATE_V4)
-        set(_pinyon_symbol_order_default "${CMAKE_CURRENT_SOURCE_DIR}/config/performance/symbol-order-v4.txt")
-    else()
-        set(_pinyon_symbol_order_default "${CMAKE_CURRENT_SOURCE_DIR}/config/performance/symbol-order-base.txt")
-    endif()
-    # A cache keeps its value when the default changes, so a build directory
-    # still holding the previous default takes the new one. Caches from
-    # before #745 recorded no default; v4's was empty then.
-    if(DEFINED CACHE{PINYON_SHIFT_SYMBOL_ORDER_DEFAULT_USED})
-        set(_pinyon_symbol_order_previous "$CACHE{PINYON_SHIFT_SYMBOL_ORDER_DEFAULT_USED}")
-    elseif(PINYON_SHIFT_TITLE_UPDATE_V4)
-        set(_pinyon_symbol_order_previous "")
-    else()
-        set(_pinyon_symbol_order_previous "${_pinyon_symbol_order_default}")
-    endif()
-    if(DEFINED CACHE{PINYON_SHIFT_SYMBOL_ORDER_FILE} AND
-       "$CACHE{PINYON_SHIFT_SYMBOL_ORDER_FILE}" STREQUAL "${_pinyon_symbol_order_previous}")
-        set_property(CACHE PINYON_SHIFT_SYMBOL_ORDER_FILE PROPERTY VALUE "${_pinyon_symbol_order_default}")
-    endif()
+    set(_pinyon_symbol_order_default "${CMAKE_CURRENT_SOURCE_DIR}/config/performance/symbol-order-v4.txt")
     set(PINYON_SHIFT_SYMBOL_ORDER_FILE "${_pinyon_symbol_order_default}" CACHE FILEPATH
         "lld symbol ordering file for libmain (tools/make-symbol-order.py); empty for none")
-    set(PINYON_SHIFT_SYMBOL_ORDER_DEFAULT_USED "${_pinyon_symbol_order_default}" CACHE INTERNAL
-        "the symbol ordering default this build directory last configured with")
     if(PINYON_SHIFT_SYMBOL_ORDER_FILE)
         target_link_options(pinyon_shift PRIVATE
             "-Wl,--symbol-ordering-file=${PINYON_SHIFT_SYMBOL_ORDER_FILE}"
@@ -310,19 +286,6 @@ add_executable(pinyon_shift_car_recovery_tests EXCLUDE_FROM_ALL
 target_include_directories(pinyon_shift_car_recovery_tests PRIVATE src)
 target_link_libraries(pinyon_shift_car_recovery_tests PRIVATE rex::runtime)
 
-add_executable(pinyon_shift_rally_progress_tests EXCLUDE_FROM_ALL
-    tests/dlc/rally_progress_test.cpp
-    src/dlc/rally_progress.cpp src/platform/host_platform.cpp)
-target_include_directories(pinyon_shift_rally_progress_tests PRIVATE src)
-target_include_directories(pinyon_shift_rally_progress_tests SYSTEM PRIVATE
-    ${REXSDK_DIR}/thirdparty/tomlplusplus/include)
-
-add_executable(pinyon_shift_rally_pace_tests EXCLUDE_FROM_ALL
-    tests/dlc/rally_pace_notes_test.cpp src/dlc/rally_pace_notes.cpp)
-target_include_directories(pinyon_shift_rally_pace_tests PRIVATE src)
-target_include_directories(pinyon_shift_rally_pace_tests SYSTEM PRIVATE
-    ${REXSDK_DIR}/thirdparty/tomlplusplus/include)
-
 add_executable(pinyon_shift_car_cards_tests EXCLUDE_FROM_ALL
     tests/save/car_cards_test.cpp
     src/save/car_cards.cpp
@@ -371,6 +334,9 @@ target_link_libraries(pinyon_shift_head_tracking_tests PRIVATE rex::runtime)
 if(WIN32)
     target_link_libraries(pinyon_shift_head_tracking_tests PRIVATE ws2_32)
 endif()
+add_executable(pinyon_shift_pad_chord_tests EXCLUDE_FROM_ALL
+    tests/input/pad_chord_test.cpp)
+target_link_libraries(pinyon_shift_pad_chord_tests PRIVATE rex::runtime)
 
 add_custom_target(pinyon_shift_host_tests)
 add_dependencies(pinyon_shift_host_tests
@@ -383,8 +349,6 @@ add_dependencies(pinyon_shift_host_tests
     pinyon_shift_host_config_tests
     pinyon_shift_profile_body_tests
     pinyon_shift_car_recovery_tests
-    pinyon_shift_rally_progress_tests
-    pinyon_shift_rally_pace_tests
     pinyon_shift_car_cards_tests
     pinyon_shift_save_backups_tests
     pinyon_shift_content_roots_tests
@@ -392,6 +356,7 @@ add_dependencies(pinyon_shift_host_tests
     pinyon_shift_overlay_device_tests
     pinyon_shift_fh1_edram_tiles_tests
     pinyon_shift_head_tracking_tests
+    pinyon_shift_pad_chord_tests
     pinyon_shift_mod_hello_telemetry)
 if(TARGET pinyon_shift_shader_override_tests)
     add_dependencies(pinyon_shift_host_tests pinyon_shift_shader_override_tests)

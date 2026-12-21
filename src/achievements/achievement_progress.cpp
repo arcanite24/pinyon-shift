@@ -9,6 +9,7 @@
 
 #include "cheats_map.h"
 #include "mod/mod_host.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "pinyon_shift_diagnostics.h"
 #include "save/profile_body.h"
 
@@ -144,6 +145,8 @@ void ObserveProfile(const uint8_t* body, size_t size) {
     if (discount) snapshot.upgrade_discount = *discount;
     if (encounters) snapshot.race_encounters = *encounters;
   });
+  native_renderer::forzatech_bridge::PublishGuestWristbandTier(
+      uint8_t(std::min<uint32_t>(*level + kWristbandLevelOffset, 7u)));
 }
 
 void Update() {

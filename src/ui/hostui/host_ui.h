@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -17,7 +18,6 @@
 #include "ui/hostui/menu.h"
 #include "ui/hostui/painter.h"
 #include "ui/hostui/vector_font.h"
-#include "dlc/rally_pace_notes.h"
 
 namespace rex {
 class ReXApp;
@@ -86,7 +86,9 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
     float progress = -1.0f;   // 0 to 1 (kMilestone)
     std::string badge;        // Horizon.zip member (kBanner, kLarge)
     UvRect badge_uv;
-    float badge_aspect = 1.0f;  // width over height of badge_uv
+    float badge_aspect = 1.0f;    // width over height of badge_uv
+    std::string replace_key;      // kPlain coalescing key (defaults to heading)
+    float duration_seconds = 0.0f;  // optional override (<= 0 uses style default)
   };
   void ShowToast(ToastSpec spec);
 
@@ -108,11 +110,6 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
     float x = 0.0f, y = 0.0f, size = 24.0f;
   };
   void SetHudSource(std::function<std::vector<HudText>()> source) { hud_source_ = std::move(source); }
-  // Private base-disc Rally adapter, using the player's owned icon atlas.
-  void SetRallyPaceSource(std::function<rally::PaceHud()> source, std::filesystem::path atlas) {
-    rally_pace_source_ = std::move(source);
-    rally_pace_atlas_path_ = std::move(atlas);
-  }
   // Discs drawn over the game while no menu is open (the touch controls), in
   // window pixels; pressed ones are brighter.
   struct OverlayDisc {
@@ -182,7 +179,6 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
   // The batch to append to for `texture` under the current clip.
   Batch& BatchFor(rex::ui::ImmediateTexture* texture);
   void DrawHud(rex::ui::UIDrawContext& context);
-  void DrawRallyPace(rex::ui::UIDrawContext& context);
   void DrawOverlay(rex::ui::UIDrawContext& context);
   void DrawDisc(float x, float y, float radius, uint32_t color);
   bool HasHud() const;
@@ -238,15 +234,9 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
   // (menus or notifications on screen).
   bool registered_ = false;
   bool drawer_registered_ = false;
-  std::vector<Toast> toasts_;
+  std::deque<Toast> toasts_;
   std::function<TrackChip()> track_source_;
   std::function<std::vector<HudText>()> hud_source_;
-  std::function<rally::PaceHud()> rally_pace_source_;
-  std::filesystem::path rally_pace_atlas_path_;
-  std::unique_ptr<rex::ui::ImmediateTexture> rally_pace_atlas_;
-  bool rally_pace_atlas_attempted_ = false;
-  rally::PaceHud rally_pace_drawn_;
-  float rally_pace_drawn_scale_ = 0;
   std::function<std::vector<OverlayDisc>()> overlay_source_;
   // Closed, waiting for held buttons and keys to be released.
   bool draining_ = false;

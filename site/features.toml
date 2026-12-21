@@ -28,7 +28,7 @@ pinyon = "60 or 120 fps at the correct game speed, and FSR 3 frame generation"
 feature = "Graphics"
 link = "playing.md#graphics-presets"
 xbox = "Fixed"
-pinyon = "Presets, optional [native ForzaTech Vulkan 1.3 3D renderer](renderer.md#native-forzatech-3d-renderer), MSAA up to 4x with [measured Vulkan GPU savings](performance.md#the-race), FXAA or SMAA 1x on the world only, anisotropic filtering, a texture size cap for small graphics memory, a colour LUT, optional bloom, motion blur and depth of field; HUD scale, safe zone and update rate"
+pinyon = "Presets, default [native ForzaTech Vulkan 1.3 3D renderer](renderer.md#native-forzatech-3d-renderer) on Windows TU4 builds (with Xenos retained for menus/World Map/Photo Mode/Stage 3 UI4/lockstep compare), MSAA up to 4x with [measured Vulkan GPU savings](performance.md#the-race), FXAA or SMAA 1x on the world only, anisotropic filtering, a texture size cap for small graphics memory, a colour LUT, optional bloom, motion blur and depth of field; HUD scale, safe zone and update rate"
 
 [[original]]
 feature = "HDR"
@@ -76,7 +76,7 @@ pinyon = "Asset, database, texture, Vulkan shader and native mods, installed, sw
 feature = "DLC and title update"
 link = "dlc.md"
 xbox = "Bought on Xbox Live"
-pinyon = "Your own packages, verified and imported; UDLC v1.2 and its Traffic Car Unlocker through Download from ModDB or Install UDLC in the DLC panel; Treasure Map included; Horizon Rally and 1000 Club on the optional title update v4 build"
+pinyon = "Your own packages, verified and imported; UDLC v1.2 and its Traffic Car Unlocker through Download from ModDB or Install UDLC in the DLC panel; Treasure Map included; Title Update v4 (`0.0.4.10`) required, with Horizon Rally and 1000 Club supported"
 
 [[original]]
 feature = "Controls"

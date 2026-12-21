@@ -34,6 +34,7 @@ void ObserveVdSwap(uint64_t source_frame_seq);
 bool ShouldBypassGuest3dDisplayLists();
 bool ShouldBypassGuestDirect3dDraws();
 bool ShouldSkipDirect3dDraw(uint32_t device, const uint8_t* base);
+bool ShouldSkipRunCommandBuffer(uint32_t device, uint32_t cmdbuf, const uint8_t* base);
 
 // Synced from PinyonShiftRuntimeHooks Hor+ / pause-map / pause-menu trackers.
 void SetViewportAspectScale(float scale);
@@ -80,5 +81,95 @@ struct GuestProfileHudSettings {
   uint8_t valid = 0u;
 };
 void PublishGuestProfileSettings(const GuestProfileHudSettings& settings);
+void PublishGuestWristbandTier(uint8_t tier);
+
+// Lockstep dual-renderer (Xenos + Native) bug-report capture coordination.
+struct DualCaptureMeta {
+  uint64_t frame_seq = 0u;
+  uint32_t track_id = 0u;
+  uint32_t game_mode = 0u;
+  uint32_t camera_mode = 0u;
+  uint32_t car_id = 0u;
+  uint32_t width = 0u;
+  uint32_t height = 0u;
+  uint32_t resident_draws = 0u;
+  uint32_t draws_drawn = 0u;
+  uint32_t draws_culled = 0u;
+  uint32_t hiz_culled = 0u;
+  uint32_t shadow_draws = 0u;
+  uint32_t world_chunks = 0u;
+  uint32_t world_tex_count = 0u;
+  uint32_t upload_queue = 0u;
+  uint32_t loaded_cars = 0u;
+  uint32_t msaa = 0u;
+  uint64_t vram_used_bytes = 0u;
+  uint64_t vram_budget_bytes = 0u;
+  float time_of_day_sec = 0.0f;
+  float adapted_luminance = 0.0f;
+  float gpu_frame_ms = 0.0f;
+  double eye_world[3]{};
+  double car_world[3]{};
+  bool is_paused = false;
+  bool is_showroom = false;
+  bool valid = false;
+  char car_media_name[64]{};
+  char world_name[32]{};
+  char prior_renderer[16]{};
+  char device_name[128]{};
+};
+
+bool BeginDualCapture(std::string* reason_out = nullptr);
+bool WaitForDualCaptureReady(DualCaptureMeta& out_meta, uint32_t timeout_ms = 5000u);
+void EndDualCapture();
+bool IsDualCaptureActive();
+
+// Thread-safe render telemetry snapshot for the overhauled F3 Debug UI.
+struct NativeRenderUiSnapshot {
+  bool dll_loaded = false;
+  bool renderer_ready = false;
+  bool native_active = false;
+  bool full_bypass = false;
+  bool has_stats = false;
+  bool streaming_active = false;
+  bool has_tod = false;
+  bool has_lut = false;
+  uint32_t render_w = 0u;
+  uint32_t render_h = 0u;
+  uint32_t output_w = 0u;
+  uint32_t output_h = 0u;
+  uint32_t msaa = 0u;
+  uint32_t resident_draws = 0u;
+  uint32_t draws_drawn = 0u;
+  uint32_t draws_culled = 0u;
+  uint32_t hiz_culled = 0u;
+  uint32_t shadow_draws = 0u;
+  uint32_t world_triangles = 0u;
+  uint32_t world_chunks = 0u;
+  uint32_t world_tex_count = 0u;
+  uint32_t upload_queue = 0u;
+  uint32_t loaded_cars = 0u;
+  uint32_t live_particles = 0u;
+  uint32_t skid_segments = 0u;
+  uint32_t crowd_spectators = 0u;
+  uint32_t active_debris = 0u;
+  uint32_t broken_props = 0u;
+  uint64_t vram_used_bytes = 0u;
+  uint64_t vram_budget_bytes = 0u;
+  uint64_t world_tex_bytes = 0u;
+  float tod_hours = 0.0f;
+  float adapted_luminance = 0.0f;
+  float gpu_frame_ms = 0.0f;
+  double capture_ms = 0.0;
+  double world_pos[3]{};
+  char device_name[128]{};
+  char features[96]{};
+};
+void GetNativeRenderUiSnapshot(NativeRenderUiSnapshot& out);
+void NotifyDebugOverlayVisible(bool visible);
+
+// Live TU4 CParticleSystemManagerNew* (comp + 16) observed from sub_82DCDA80 / sub_82EAC430
+// and cleared on ~CParticleManagerComponent (sub_82EABD18).
+void ObserveParticleSystemManager(uint32_t pmgr_guest_addr);
+void ClearParticleSystemManager(uint32_t pmgr_guest_addr);
 
 }  // namespace pinyon_shift::native_renderer::forzatech_bridge

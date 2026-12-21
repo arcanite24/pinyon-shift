@@ -328,7 +328,8 @@ def symbol_table() -> tuple[list[dict], list[dict]]:
         match = re.match(r'"([^"]+)"\s*=\s*\S+\s*#\s*(.+)', line)
         if match:
             comments[match.group(1)] = match.group(2).strip()
-    base, v4 = "src/mod/fh1_symbols.inc", "src/mod/fh1_symbols_v4.inc"
+    base = "src/mod/fh1_symbols.inc"
+    v4 = "src/mod/fh1_symbols_v4.inc" if (ROOT / "src/mod/fh1_symbols_v4.inc").exists() else base
     v4_symbols, v4_offsets = entries(v4, "SYMBOL"), entries(v4, "OFFSET")
     symbols = [{"name": n, "base": a, "v4": v4_symbols.get(n),
                 "kind": "hook" if n.startswith("hook.") else "symbol",

@@ -1577,3 +1577,36 @@ PINYON_GUEST_NATIVE(8243EE58, 8246EF60, ::pinyon_shift::guest_native::model_cull
 PINYON_GUEST_NATIVE(824414E8, 824715F0, ::pinyon_shift::guest_native::model_push_recorder)
 PINYON_GUEST_NATIVE(8243EE18, 8246EF20, ::pinyon_shift::guest_native::mark_recorder)
 PINYON_GUEST_NATIVE(82B52C18, 82EEC158, ::pinyon_shift::guest_native::probe_recorder)
+
+// Upstream render-thread scene-walk entry (0x82440CF8): elides traversing all
+// world sectors and procedural lists into no-op scene.pass_cull / model_pass_cull
+// stubs whenever the native ForzaTech renderer owns 3D display lists.
+bool PinyonShiftSceneWalkEarlyReturn() {
+  return pinyon_shift::native_renderer::forzatech_bridge::ShouldBypassGuest3dDisplayLists();
+}
+
+#if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4
+// Thin TU4 lifecycle observers for CParticleManagerComponent / CParticleSystemManagerNew:
+// record the live guest particle manager address on update/creation and clear on destruction.
+extern "C" REX_FUNC(__imp__sub_82DCDA80);
+extern "C" REX_FUNC(sub_82DCDA80) {
+  pinyon_shift::native_renderer::forzatech_bridge::ObserveParticleSystemManager(ctx.r4.u32);
+  __imp__sub_82DCDA80(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__sub_82EAC430);
+extern "C" REX_FUNC(sub_82EAC430) {
+  __imp__sub_82EAC430(ctx, base);
+  if (ctx.r3.u32 != 0u) {
+    pinyon_shift::native_renderer::forzatech_bridge::ObserveParticleSystemManager(ctx.r3.u32 + 16u);
+  }
+}
+
+extern "C" REX_FUNC(__imp__sub_82EABD18);
+extern "C" REX_FUNC(sub_82EABD18) {
+  if (ctx.r3.u32 != 0u) {
+    pinyon_shift::native_renderer::forzatech_bridge::ClearParticleSystemManager(ctx.r3.u32 + 16u);
+  }
+  __imp__sub_82EABD18(ctx, base);
+}
+#endif

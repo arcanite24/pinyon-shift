@@ -1,0 +1,55 @@
+pinyon-shift-fh1-render-test-v1
+# clock-hz 60
+# Global Parity Suite 03: Colorado Biomes & Time-of-Day Sweep (Redrock, Finlay Dam, Maintown Golden/Midnight, Brekenridge Dawn).
+# Requires --pinyon_shift_cheats=true.
+input 0 0000 0 0 0 0 0 0
+input 360 1000 0 0 0 0 0 0
+input 366 0000 0 0 0 0 0 0
+input 480 1000 0 0 0 0 0 0
+input 486 0000 0 0 0 0 0 0
+input 600 1000 0 0 0 0 0 0
+input 606 0000 0 0 0 0 0 0
+input 720 1000 0 0 0 0 0 0
+input 726 0000 0 0 0 0 0 0
+wait 960 3600 freeroam
+
+# 1. Red Rock Canyon (Noon, Redrock.dds LUT & Redrock fog)
+cvar 1140 cheat_time_of_day 12
+input 1200 0020 0 0 0 0 0 0
+input 1230 0000 0 0 0 0 0 0
+cvar 1350 cheat_teleport_destination -6058,277,-3923
+input 1530 1000 0 0 0 0 0 0
+input 1560 0000 0 0 0 0 0 0
+capture 1980 biome_redrock_noon
+
+# 2. Finlay Dam & Lake (Afternoon, water reflections & Mountains LUT/fog)
+cvar 2040 cheat_time_of_day 15
+input 2100 0020 0 0 0 0 0 0
+input 2130 0000 0 0 0 0 0 0
+cvar 2250 cheat_teleport_destination 6673,245,-709
+input 2430 1000 0 0 0 0 0 0
+input 2460 0000 0 0 0 0 0 0
+capture 2880 biome_dam_afternoon
+
+# 3. Maintown / Carson (Golden Hour buildings, reflective windows, street signs)
+cvar 2940 cheat_time_of_day 17.5
+input 3000 0020 0 0 0 0 0 0
+input 3030 0000 0 0 0 0 0 0
+cvar 3150 cheat_teleport_destination -4277,-7,1196
+input 3330 1000 0 0 0 0 0 0
+input 3360 0000 0 0 0 0 0 0
+capture 3780 biome_maintown_golden
+
+# 4. Maintown Midnight (building emissive windows, streetlights, headlights, moon/stars, night LUT)
+cvar 3840 cheat_time_of_day 23
+capture 4020 biome_maintown_midnight
+
+# 5. Brekenridge Alpine Forest (Dawn 07:00, dense pines, road wear decals)
+cvar 4080 cheat_time_of_day 7
+input 4140 0020 0 0 0 0 0 0
+input 4170 0000 0 0 0 0 0 0
+cvar 4290 cheat_teleport_destination 3376,126,2797
+input 4470 1000 0 0 0 0 0 0
+input 4500 0000 0 0 0 0 0 0
+capture 4920 biome_brekenridge_dawn
+stop 5000

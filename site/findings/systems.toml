@@ -11,7 +11,7 @@ name = """launch-option table"""
 what = """About 300 developer option names. `sub_824F8150`, slot 5 of the options object's vtable, is a per-token visitor: it offers one token to the matcher `sub_82C096E0` for each option (about 246 calls). A bare name toggles the option's byte flag and `name=true` or `name=1` sets it; `sub_82C09468` also takes part in matching `name=value` tokens. The names cover race setup (`launch`, `trackname`, `numlaps`, `numaicars`, `aiskill`, `timeofdayindex`, `numtrafficcars`), convenience (`skiptutorials`, `allowskipvoiceover`, `disablesplashintro`, `nohud`, `hidecockpitglass`, `NoHandOfGodReset`), restrictions (`eventrestrictions`, `showallcars`), photo mode, modes (`splitscreenlaunch`, `MultiscreenView`), debug menus (`forceEnableDebugMenus`, `debugmenudescriptions`) and performance (`highrescubemap`, `frontend30fps`, `mainthread30fps`, `framesperrender`, `maxaicars`, at `0x82010A2C`-`0x82010D84`)."""
 how = """String xrefs; the visitor and matchers read in the generated code."""
 confidence = """confirmed"""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/NATIVE_PORT_BACKLOG.md NP-8.1"""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"""
 
 [[finding]]
 group = """Launch options"""
@@ -22,7 +22,7 @@ what = """A static singleton at `0x832E29A0`, built by its getter on the first c
 how = """Constructor and getter read in the generated code; probe mod reading the bytes at frames 1, 300 and 1200."""
 confidence = """confirmed"""
 note = """The two addresses quoted before (`0x832E2680` in NP-8.1, `0x832E29A0` here) are both right: the first is the pointer word the getter fills, the second the object."""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/NATIVE_PORT_BACKLOG.md NP-8.1, NP-8.4"""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1, NP-8.4"""
 
 [[finding]]
 group = """Launch options"""
@@ -112,7 +112,7 @@ what = """Feeding the visitor tokens from the host at the first frame tick (`tim
 how = """Host tokens injected at the first frame tick; captures."""
 confidence = """confirmed"""
 negative = true
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.1"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"""
 
 [[finding]]
 group = """Launch options"""
@@ -122,7 +122,7 @@ what = """The retail title does not import the kernel command line and does not 
 how = """Probe mod reading the flags with and without `cl`; captures."""
 confidence = """confirmed"""
 negative = true
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/NATIVE_PORT_BACKLOG.md NP-8.1"""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"""
 
 [[finding]]
 group = """Launch options"""
@@ -132,7 +132,7 @@ what = """`sub_82C0A420`, the options base constructor, keeps the default path o
 how = """Kernel open log; probe run with the file present."""
 confidence = """confirmed"""
 negative = true
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/NATIVE_PORT_BACKLOG.md NP-8.1"""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"""
 
 [[finding]]
 group = """Launch options"""
@@ -142,7 +142,7 @@ what = """`sub_825CEAD0` reads the `timeofdayindex` option (+2412 of the options
 how = """Hook and experiment on the free-roam route."""
 confidence = """confirmed"""
 negative = true
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4"""
 
 [[finding]]
 group = """Launch options"""
@@ -163,7 +163,7 @@ name = """debug menus"""
 what = """Option flags (`forceEnableDebugMenus` and `debugmenudescriptions`, read at `824F81FC` and `824F81E8`), console and skip classes, and UI scenes for developer menus remain. The menus themselves may be compiled out: setting the flag from the host showed nothing."""
 how = """Strings; `UI.zip` listing; host token experiment (NP-8.1)."""
 confidence = """guess"""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/NATIVE_PORT_BACKLOG.md NP-8.1"""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"""
 
 [[finding]]
 group = """Debug and developer features"""
@@ -290,7 +290,7 @@ what = """The title opens network sockets (system link, by our earlier reading) 
 how = """Crash analysis on Android."""
 confidence = """confirmed"""
 note = """Confirmed for the socket opening and the null dereference; that the sockets serve system link is probable (see "multiplayer is LIVE sessions")."""
-source = """docs/ANDROID_PORT_BACKLOG.md No socket permission, no single player"""
+source = """docs/archive/ANDROID_PORT_BACKLOG.md No socket permission, no single player"""
 
 [[finding]]
 group = """Online services"""
@@ -398,7 +398,7 @@ group = """Gameplay systems"""
 base = """0x832FF1D8, sub_8262B348, sub_8262B760, sub_82982870"""
 v4 = """0x833EDDA4, sub_826D3068"""
 name = """race statistics and finish"""
-what = """The global at `0x832FF1D8` is the race statistics manager; `sub_8262B348(statistics, car)` returns a car's timing record by scanning the live standings pointer vector at `statistics + 864` (`begin`)..`+ 868` (`end`), which `sub_826345B8` bubble-sorts in-place in race standings order using `sub_8262D460`. Each `CRaceStatRecord` holds `CCar*` at +16, current lap byte at +64, the race time double at +72 (which freezes at the finish), final time at +88 (the two agree at a valid finish), current/last lap time at +104, best lap time at +112, completed laps u32 at +124, 1-based race `place` byte at +136 (`sub_8262A818`), field `total_cars` byte at +137 (`sub_8262A820`), and end reason at +168 (1 = success, 2 = DNF), written by `sub_8262B760`. Each car's route progress tracker lives at `lp = [car + 11740]` (`sub_824A3B78`): `lp + 64`/`+ 68` store `start_line`/`finish_line` floats (`sub_82E563B0` tests `!= 0.0 || != 1.0` for point-to-point vs circuit), `lp + 80` (`f64`, `sub_82E56358`) holds circuit lap+fraction progress and `lp + 104` (`f64`, `sub_82E571A8`) holds point-to-point sprint progress. The car's end flag at +14603 becomes 1 at the finish. `CWaitForEndCondition` (`sub_82982870`) watches the same player and flag. The race manager (game object +4) has a race-started byte at +14 and a time double at +32 that keeps running after the finish, so it is not the result. The race time starts from 0 at the start signal, and during a race it equals the manager time minus a constant: the pre-start time, 16.40 and 20.32 s in two runs. A driver's gas can open within one physics step of race time 0."""
+what = """The global at `0x832FF1D8` is the race statistics manager; `sub_8262B348(statistics, car)` returns a car's timing record by scanning the live standings pointer vector at `statistics + 864` (`begin`)..`+ 868` (`end`), which `sub_826345B8` bubble-sorts in-place in race standings order using `sub_8262D460`. Each `CRaceStatRecord` holds `CCar*` at +16, driver display-name intrusive wide-string handles at +40 and +44 (copied via `sub_82630200` from `CCar + 12472`/`+ 12476`; each 16-byte handle initialized by `sub_82CAC8D8`/`sub_82CAC2C8` stores vtable at +0, `wchar_t*` UTF-16BE buffer pointer at +4, capacity at +8, refcount at +12), current lap byte at +64, the race time double at +72 (which freezes at the finish), final time at +88 (the two agree at a valid finish), current/last lap time at +104, best lap time at +112, completed laps u32 at +124, 1-based race `place` byte at +136 (`sub_8262A818`), field `total_cars` byte at +137 (`sub_8262A820`), and end reason at +168 (1 = success, 2 = DNF), written by `sub_8262B760`. Each car's live race progress is returned by `sub_824A37C8` from `[car + 11776] -> + 20` (`f32`, `[0..1]`), with route tracker `lp = [car + 11740]` (`sub_824A3B78`) providing `start_line`/`finish_line` floats at `+ 64`/`+ 68` (`sub_82E563B0` tests `!= 0.0 || != 1.0` for point-to-point vs circuit), circuit lap progress at `lp + 80` (`f64`, `sub_82E56358`), and point-to-point spline projection at `lp + 104` (`f64`, `sub_82E571A8`, which can drop to `0.0` during off-spline/wall-scrape ticks). The car's end flag at +14603 becomes 1 at the finish. `CWaitForEndCondition` (`sub_82982870`) watches the same player and flag. The race manager (game object +4) has a race-started byte at +14 and a time double at +32 that keeps running after the finish, so it is not the result. The race time starts from 0 at the start signal, and during a race it equals the manager time minus a constant: the pre-start time, 16.40 and 20.32 s in two runs. A driver's gas can open within one physics step of race time 0."""
 how = """Observer read every few frames during Rally and festival races; the record froze at the finish while the HUD time matched, and stage completions were saved from these fields; a trace of the Rally event flow. Body oracle traces of the M3 oracle lap tied race time 0 to the AI's first gas step (0.0035 and 0.0052 s apart) and the finish to a line crossing (docs/specs/CAR_PHYSICS.md#oracle-lap-for-the-m3-gate)."""
 confidence = """confirmed"""
 source = """src/pinyon_shift_runtime_hooks.cpp QueueRallyRaceTrace; docs/DLC_BACKLOG.md Native stage timing and launcher recovery; src/pinyon_shift_runtime_hooks.cpp Rally comments"""
@@ -449,7 +449,7 @@ name = """rewind has unlimited uses"""
 what = """FH1's rewind is an assist with unlimited uses; its `RewindCoolDown` tunable only paces the first-career hint."""
 how = """Reading the tunables."""
 confidence = """probable"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.5; docs/specs/REWIND.md"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.5; docs/specs/REWIND.md"""
 
 [[finding]]
 group = """Gameplay systems"""
@@ -896,3 +896,12 @@ how = """The files and the merged database read 2026-11-21; the bar's update in 
 confidence = """probable"""
 note = """Confirmed as data; that PopularityPointsReq is a rank (not points) is probable from its values. `OnlineFame.xml` (ranks 2-5 at 500-10,000) is the online ladder."""
 source = """docs/specs/SKILLS_POPULARITY.md#popularity"""
+
+[[finding]]
+group = """Gameplay systems"""
+base = """0x832FEBF4 (CAirborneChallengeComponent singleton), vtable 0x8202D134 / 0x8202D14C, ctor sub_82610308, XML loader sub_8260F458, setup sub_8260B8C0, reset sub_8260FFB0, update sub_825FDDB8 -> sub_825FD0E0, runtime query sub_82DF69F8, Granny2 composite sub_82E02740, vertex decl sub_82E031E8"""
+name = """airborne showcase component (CAirborneChallengeComponent) and kind-4 .pgeo runtime"""
+what = """Drives airborne showcase opponents (P-51 Mustang events 101/222, Chopper 168/220, Biplane 172/246, Balloon 223) from `media/tracks/colorado/airborne_challenges.xml`. Event 101 ("Mustang vs. Mustang") loads `ANIM_Timed_Event_Test_Animation.pgeo` with `IDS_Pilot2` ("Plane") and inserts a synthetic `CRaceStatRecord` (`car == 0`) into `CRaceStatistics`. Key component fields: `+12` `CProceduralAnimatedObject*` (`+84 == 5`, `+88 -> +8` `CRuntimeAnimatedScene*`), `+200`/`+228` SSO strings for pilot/vehicle loc keys, `+380` SSO string `objectfilename`, `+436` query (`+332` instance `idx`), `+448..+511` raw world pose (reset to identity by `sub_8260FFB0` while `+592 == 0` and overwritten by dummy emitter `mesh[2]` / bone 4 during `sub_82DF69F8`), `+520` `f32 anim_time_s`, `+592..+594` started/finished/active flags, and `+600` `s32 active_event_id` (`-1` when inactive). Live per-mesh Granny2 composite matrices `M_comp[m] = M_inv_bind[bone] * M_world_pose[bone]` (row-vector 4x4) live at `mesh_rt + 16 + slot*64` (stride 416 B, triple-buffered slot at `rt_obj + 44`) and multiply `M_scene` at `scene+132 -> +16 + idx*128`. Kind-4 showcase `.pgeo` 12-byte vertices use `D3DDECLTYPE_FLOAT16_4` (`x, y, z, U`) at `+0..+7` and `D3DDECLTYPE_BYTE4N` (`V_snorm8, nz, ny, nx`) at `+8..+11`, with per-mesh opaque/alpha draw counts `n_op`/`n_al` at mesh descriptor `+12`/`+16`."""
+how = """Generated code analysis (`sub_8260FFB0`, `sub_825FD0E0`, `sub_82DF69F8`, `sub_82E02740`, `sub_82E031E8`) plus retail `airborne_challenges.xml`, `AirChallenges.str`, and `ANIM_Timed_Event_Test_Animation.pgeo` / `P-51_Mustang_2_Propeller.xds` inspection."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""

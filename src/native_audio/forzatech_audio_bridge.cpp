@@ -265,6 +265,7 @@ class AudioBridgeState {
   void Uninstall() {
     shutting_down_.store(true, std::memory_order_release);
     SetOwned(false);
+    pinyon_shift::guest_native::SetNativeAudioEngineSource(nullptr, nullptr);
     g_ready.store(false, std::memory_order_release);
     JoinThreads();
     std::lock_guard<std::mutex> lock(mutex_);
@@ -285,20 +286,24 @@ class AudioBridgeState {
       const int32_t hmode = (in.track_id == 300u)
                                 ? 1
                                 : ((in.track_id == 301u) ? 2 : ((in.track_id == 304u) ? 3 : 0));
-      if (g_ready.load(std::memory_order_acquire) && ctx_) {
+      const bool fmv = pinyon_shift::native_renderer::forzatech_bridge::IsNativeFmvActive();
+      if (g_ready.load(std::memory_order_acquire) && ctx_ && !fmv) {
         if (api_.set_homespace_mode && hmode != last_homespace_mode_) {
           api_.set_homespace_mode(ctx_, hmode);
           last_homespace_mode_ = hmode;
         }
-        if (hmode > 0 && !in.is_paused &&
-            !pinyon_shift::native_renderer::forzatech_bridge::IsNativeFmvActive()) {
-          if (api_.set_snapshot_mode && last_snap_ != SHIFT_AUDIO_SNAP_UI_INTERIOR) {
-            api_.set_snapshot_mode(ctx_, SHIFT_AUDIO_SNAP_UI_INTERIOR);
-            last_snap_ = SHIFT_AUDIO_SNAP_UI_INTERIOR;
-          }
-          if (api_.sync_dynamics_snapshots && in.has_dyn_snapshots) {
-            api_.sync_dynamics_snapshots(ctx_, in.dyn_snapshots);
-          }
+        const uint32_t snap =
+            in.is_paused ? SHIFT_AUDIO_SNAP_PAUSED
+                         : ((hmode > 0) ? SHIFT_AUDIO_SNAP_UI_INTERIOR : SHIFT_AUDIO_SNAP_LOADING);
+        if (api_.set_snapshot_mode && last_snap_ != snap) {
+          api_.set_snapshot_mode(ctx_, snap);
+          last_snap_ = snap;
+        }
+        if (api_.sync_dynamics_snapshots && in.has_dyn_snapshots) {
+          api_.sync_dynamics_snapshots(ctx_, in.dyn_snapshots);
+        }
+        if (owned_once_ || hmode > 0) {
+          owned_once_ = true;
           SetOwned(true);
           return;
         }
@@ -356,6 +361,14 @@ class AudioBridgeState {
     vf.engine_damage = in.engine_damage;
     vf.drivetrain_damage = in.drivetrain_damage;
     vf.active_aero_deploy = in.active_aero_deploy;
+    vf.has_camera_pose = in.has_camera_pose ? 1u : 0u;
+    if (in.has_camera_pose) {
+      for (int i = 0; i < 3; ++i) {
+        vf.camera_position[i] = in.camera_position[i];
+        vf.camera_right[i] = in.camera_right[i];
+        vf.camera_forward[i] = in.camera_forward[i];
+      }
+    }
     for (int w = 0; w < 4; ++w) {
       vf.wheels[w].slip_ratio = in.wheels[w].slip_ratio;
       vf.wheels[w].slip_angle = in.wheels[w].slip_angle;
@@ -389,13 +402,26 @@ class AudioBridgeState {
           d.is_traffic = s.is_traffic;
           d.archetype = s.archetype;
           d.surface_group = s.surface_group;
+          if (!s.media_name.empty()) {
+            const size_t n = std::min(s.media_name.size(), sizeof(d.media_name) - 1u);
+            std::memcpy(d.media_name, s.media_name.data(), n);
+            d.media_name[n] = '\0';
+          }
+          d.idle_rpm = s.idle_rpm;
+          d.redline_rpm = s.redline_rpm;
         }
         api_.push_other_cars(ctx_, other_scratch_.data(), uint32_t(n));
       }
+      if (api_.set_rewinding && in.is_rewinding != last_rewinding_) {
+        api_.set_rewinding(ctx_, in.is_rewinding ? 1u : 0u);
+        last_rewinding_ = in.is_rewinding;
+      }
       if (api_.set_snapshot_mode) {
-        const uint32_t snap = in.is_paused ? SHIFT_AUDIO_SNAP_PAUSED
-                                           : (in.in_race ? SHIFT_AUDIO_SNAP_RACE
-                                                         : SHIFT_AUDIO_SNAP_FREEROAM);
+        const uint32_t snap =
+            in.is_rewinding ? SHIFT_AUDIO_SNAP_REWIND
+                            : (in.is_paused ? SHIFT_AUDIO_SNAP_PAUSED
+                                            : (in.in_race ? SHIFT_AUDIO_SNAP_RACE
+                                                          : SHIFT_AUDIO_SNAP_FREEROAM));
         if (snap != last_snap_) {
           api_.set_snapshot_mode(ctx_, snap);
           last_snap_ = snap;
@@ -454,22 +480,35 @@ class AudioBridgeState {
       SyncMixAndRadioLocked(in);
     }
 
-    const bool want_own =
-        in.pure_driving && !in.is_paused &&
-        !pinyon_shift::native_renderer::forzatech_bridge::IsNativeFmvActive();
-    if (want_own) {
-      if (stable_frames_ < 4u) ++stable_frames_;
+    const bool fmv = pinyon_shift::native_renderer::forzatech_bridge::IsNativeFmvActive();
+    if (!fmv) {
+      if (in.pure_driving && stable_frames_ < 4u) ++stable_frames_;
+      if (stable_frames_ >= 4u) owned_once_ = true;
     } else {
       stable_frames_ = 0u;
     }
-    SetOwned(want_own && stable_frames_ >= 4u);
+    SetOwned(!fmv && owned_once_);
   }
 
   void NotifyNotDriving() {
-    stable_frames_ = 0u;
     have_prev_vel_ = false;
     airborne_s_ = 0.0f;
-    SetOwned(false);
+    const bool fmv = pinyon_shift::native_renderer::forzatech_bridge::IsNativeFmvActive();
+    if (!REXCVAR_GET(pinyon_shift_native_audio) || shutting_down_.load(std::memory_order_acquire) ||
+        !g_ready.load(std::memory_order_acquire) || !ctx_ || !owned_once_ || fmv) {
+      stable_frames_ = 0u;
+      SetOwned(false);
+      return;
+    }
+    if (api_.set_rewinding && last_rewinding_) {
+      api_.set_rewinding(ctx_, 0u);
+      last_rewinding_ = false;
+    }
+    if (api_.set_snapshot_mode && last_snap_ != SHIFT_AUDIO_SNAP_LOADING) {
+      api_.set_snapshot_mode(ctx_, SHIFT_AUDIO_SNAP_LOADING);
+      last_snap_ = SHIFT_AUDIO_SNAP_LOADING;
+    }
+    SetOwned(true);
   }
 
   void PlayUiEvent(const char* play_name, const char* scene, float gain) {
@@ -529,6 +568,7 @@ class AudioBridgeState {
     out.off = (st.radio_off != 0u);
     out.popup_alpha = std::clamp(st.radio_popup_alpha, 0.0f, 1.0f);
     out.popup_visible = (out.popup_alpha > 0.005f);
+    out.is_press = (st.radio_popup_is_press != 0u);
     std::snprintf(out.station_name, sizeof(out.station_name), "%s", st.radio_station_name);
     std::snprintf(out.track, sizeof(out.track), "%s", st.radio_track);
     std::snprintf(out.artist, sizeof(out.artist), "%s", st.radio_artist);
@@ -569,6 +609,32 @@ class AudioBridgeState {
     }
   }
 
+  void GetDebugUiSnapshot(AudioDebugUiSnapshot& out) {
+    out = {};
+    out.enabled = REXCVAR_GET(pinyon_shift_native_audio);
+    out.ready = g_ready.load(std::memory_order_acquire);
+    out.active = g_active.load(std::memory_order_acquire);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (out.ready && ctx_ && api_.get_stats) {
+      ShiftAudioStats st{};
+      if (api_.get_stats(ctx_, &st) == 0) {
+        out.has_stats = true;
+        out.blocks_rendered = st.blocks_rendered;
+        out.peak = st.peak;
+        out.avg_block_ms = st.avg_block_ms;
+        std::snprintf(out.active_car, sizeof(out.active_car), "%s", st.active_car);
+        std::snprintf(out.now_playing, sizeof(out.now_playing), "%s", st.now_playing);
+      }
+    }
+  }
+
+  void PressRadioFromUi(int dir) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (g_ready.load(std::memory_order_acquire) && ctx_ && api_.radio_press) {
+      api_.radio_press(ctx_, dir < 0 ? -1 : +1);
+    }
+  }
+
  private:
   static int RenderStereoThunk(void* user, float* out_lr, int frames) {
     auto* self = static_cast<AudioBridgeState*>(user);
@@ -582,8 +648,10 @@ class AudioBridgeState {
   void SetOwned(bool own) {
     const bool prev = g_active.exchange(own, std::memory_order_acq_rel);
     if (prev != own) {
+      // Pass `this` on handback so fmod_output finishes its 10.6 ms crossfade without hard-cutting;
+      // Uninstall() clears with (nullptr, nullptr) before tearing down ctx_.
       pinyon_shift::guest_native::SetNativeAudioEngineSource(own ? &RenderStereoThunk : nullptr,
-                                                             own ? this : nullptr);
+                                                             this);
       diagnostics::RecordEvent("audio.forzatech_native_mode",
                                {{"active", own ? "1" : "0"}});
     }
@@ -823,6 +891,8 @@ class AudioBridgeState {
   float airborne_s_ = 0.0f;
   float collision_cooldown_s_ = 0.0f;
   uint32_t stable_frames_ = 0u;
+  bool owned_once_ = false;
+  bool last_rewinding_ = false;
   uint16_t prev_buttons_ = 0u;
   int32_t last_guest_station_ = -2;
   bool mix_synced_ = false;
@@ -950,6 +1020,22 @@ bool GetRadioHudSnapshot(RadioHudSnapshot& out) {
 #else
   out = {};
   return false;
+#endif
+}
+
+void GetAudioDebugUiSnapshot(AudioDebugUiSnapshot& out) {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
+  State().GetDebugUiSnapshot(out);
+#else
+  out = {};
+#endif
+}
+
+void PressRadioFromUi(int dir) {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
+  State().PressRadioFromUi(dir);
+#else
+  (void)dir;
 #endif
 }
 

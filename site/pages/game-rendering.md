@@ -31,7 +31,7 @@ The main-scene sky already follows depth-writing geometry in each tile. It
 tests the populated scene depth, writes stencil, and is followed immediately
 by blended stars, then sun and cloud layers. Moving it later therefore does
 not have the simple image-preservation argument of an opaque sky drawn over
-empty depth. The [sky-order study](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/native-renderer/SKY_DRAW_ORDER.md)
+empty depth. The [sky-order study](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/archive/xenos-era/SKY_DRAW_ORDER.md)
 records the shader identities and measured ordering.
 
 The tiling comes from a small static table of scenarios (4x in three bands, 2x in two, one tile at 1x, a reduced one-tile `Small2xMSAA`, split screen), picked by name from the render settings. The full-screen textures the frame renders into are another static table, mostly sized as a divisor of the 1280x720 screen. Changing both at launch renders the frame at a smaller size. A one-tile scenario at any size loses the road and terrain, because the static world's command lists are recorded for the 720p three-band tiling: each replay sets its band's 720p window offset and scissor itself. Keeping the three bands, scaling their rows and rewriting those window values in the GPU decoder (`pinyon_shift_fh1_scene_size`, the **SCENE RESOLUTION** setting) draws the whole world at 960x540; on the UHD 620 the frame takes 15.6 % less GPU time than tiled 720p. Its exposure and sun glare still differ from 720p, because a small luminance pass keeps the 720p size. The measurements are on the [Lessons](lessons.md#what-didnt-pay-off-here) page.
@@ -64,7 +64,7 @@ identify foliage in FH1's shadow targets. Some flagged draws execute without
 a pixel shader. A target-filtered experiment that removed all of them also
 removed the player car's self-shadowing, restored when the filter was switched
 off again. Count raw flags separately from draws whose effective pixel shader
-uses alpha coverage. The [R03 experiment](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/PERFORMANCE_BACKLOG.md#r03-alpha-tested-shadow-casters)
+uses alpha coverage. The [R03 experiment](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/archive/PERFORMANCE_BACKLOG.md#r03-alpha-tested-shadow-casters)
 records the selectors, measurements and image checks.
 
 ## Sky, time of day and fog

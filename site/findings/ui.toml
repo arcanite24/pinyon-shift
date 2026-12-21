@@ -11,7 +11,7 @@ name = """Anark Gameface UI"""
 what = """The game's UI is Anark Gameface (UI4 in the code): `AnarkBGF` scenes under `Scenes/ui4` in `media/UI.zip`, driven by Lua scripts, with text from LSB2 string tables. Each scene is a triple of `.bgf`, `.bsg` and `.fbf` members. Same-length label rewrites and hiding rows work; adding a row needs coordinated changes to all three members and the scene's bindings."""
 how = """Archive contents, label rewrite and row-hiding experiments, and row insertion attempts."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md Where the code stands, NP-11.3; docs/UI_API_PLAN.md"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md Where the code stands, NP-11.3; docs/UI_API_PLAN.md"""
 
 [[finding]]
 group = """UI system"""
@@ -89,7 +89,7 @@ name = """UI render pass"""
 what = """The UI renders into EDRAM surface `0x14000500`, color format 10 (`0x000A0000`), 1280x720, with about 166 draws over a few shader pairs. Some frames emit no UI pass and leave the previous frame's HUD in the target."""
 how = """Ordered UI capture and replay in the race pilot; frame census."""
 confidence = """confirmed"""
-source = """docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/native-renderer/RESEARCH.md Rayman and scene-native era"""
+source = """docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/archive/xenos-era/RESEARCH.md Rayman and scene-native era"""
 
 [[finding]]
 group = """UI system"""
@@ -215,7 +215,7 @@ name = """CPauseMenu action switch"""
 what = """`CPauseMenu` (vtable `8205109C`; the owner is also seen with `82059E8C`) handles a row activation in `sub_82739D00` (r3 the menu, r4 notification 2 on activation, r6 the action). Action 3 is Resume, with its activation sound and done callback. Case 6 (`0x82739DB0`) is MULTIPLAYER, which shows MULTIPLAYER UNAVAILABLE offline, and every case meets at a common exit (`0x8273A10C`) that records the row as the last selection in a field at +0xD48. v4 inserts Horizon Rally as a new case 6, so the old case 6 becomes case 7 and later actions move up by one; it switches to a halfword jump table at `0x82060DD8`, and the field moves to +0xD68 because the object grew by 0x20 bytes. The 1000 CLUB action is case 19 of the v4 switch."""
 how = """Midasm hooks on case 6 that open another screen and jump to the common exit (the pause menu stays open and `fh1-pause` passes); rewriting the action to 3 resumed the title; v4 comparison (both cases have identical instructions and the same exit)."""
 confidence = """confirmed"""
-source = """config/rexglue/analysis-v4/overrides.toml; docs/NATIVE_PORT_BACKLOG.md NP-1.5; docs/TITLE_UPDATE_V4_BACKLOG.md TU-3, TU-7; src/pinyon_shift_runtime_hooks.cpp PinyonShiftPauseSettingsActivate"""
+source = """config/rexglue/analysis-v4/overrides.toml; docs/archive/NATIVE_PORT_BACKLOG.md NP-1.5; docs/TITLE_UPDATE_V4_BACKLOG.md TU-3, TU-7; src/pinyon_shift_runtime_hooks.cpp PinyonShiftPauseSettingsActivate"""
 
 [[finding]]
 group = """Pause menu"""
@@ -255,7 +255,7 @@ name = """SUPER_STACKER, SUPER_STACKER_LINKAGE, and CMenuCtrl SIZE%u events"""
 what = """`CSuperStackerCtrl` (vt `0x820708A4`, init `sub_8281BBA8`, bind `sub_82814BE8`, update `sub_8281E348`, updated via `sub_82E751D0`) implements horizontal (X-axis) text-delta reflow over up to 20 elements (`ELEMENT_0..19`, `sub_82814C90`) and up to 10 background scalers (`SCALER_0..9`, `sub_8281BFB8`) with center/left/right alignment (`0/1/2`), optional `POSITION_TEXT`, and 3 scaler modes: Mode 0 (geometry `scale.x` + centered X shift), Mode 1/`UVMAGIC` (clamped `tex0.u_offset` crop without scaling geometry), and Mode 2 (geometry scale + proportional `tex0.u_scale`/`u_offset`). `CSuperStackerLinkageCtrl` (vt `0x8207096C`, `sub_82814DE0`/`sub_82817460`/`sub_8281C3B0`) coordinates up to 8 linked stackers, setting `stacker+889 = 1`, taking `max_delta = max_k(total_delta_k - gap_k)`, and distributing `0.5 * slack` to `[center..right-1]` and `+1.0 * slack` to `[right..N]`. Vertical `Option_List` height in `925_PAUSE_MENU` is driven separately by `CMenuCtrl::SetDataSource` (`sub_8280E0B0`), which checks `BOOLEAN_FIRE_SIZE_EVENTS` and fires `"SIZE%u"` with `min(data_count, max_visible_slots)`."""
 how = """Generated PPC trace of `CSuperStackerCtrl`, `CSuperStackerLinkageCtrl`, and `CMenuCtrl`; string xrefs for `ELEMENT_%d`/`SCALER_%d`/`STACKER_%d`/`SIZE%u`."""
 confidence = """confirmed"""
-source = """docs/formats/UI_SCENES.md; docs/NATIVE_PORT_BACKLOG.md NP-11.3"""
+source = """docs/formats/UI_SCENES.md; docs/archive/NATIVE_PORT_BACKLOG.md NP-11.3"""
 
 [[finding]]
 group = """Pause menu"""
@@ -355,6 +355,16 @@ how = """Scripted routes with the server check answered; manual play (2026-10-07
 confidence = """confirmed"""
 source = """docs/TITLE_UPDATE_V4_BACKLOG.md TU-7"""
 
+[[finding]]
+group = """HUD and map"""
+base = """0x832FF044 (CMapEntitySourceBarnFindHint), 0x832FF0A4 (CMapEntitySourceActivity), 0x832FEE94 (CHudInterfaceComponent), 0x832FEEBC (CRaceFeatComponent), 0x8201FA48"""
+v4 = """open"""
+name = """minimap barn-find hints, activity entity state, HUD statuses and skill feats"""
+what = """Live minimap barn-find search ellipses are stored on `CMapEntitySourceBarnFindHint` (`[0x832FF044]`, 80-byte entries) with `HintRegion` ellipse radii at `+0x290..+0x2A0` (drawn via `MapProfileMinimap.xml` `barn_find_boundary` `ellipse`/`ellipse_alpha`). Live map activity icons are stored on `CMapEntitySourceActivity` (`[0x832FF0A4]`, 96-byte entries: `+44` activity type, `+52` `on_map` flag, `+64` `CareerEventState` carrying `is_new`/`is_completed`/wristband index, `+88` `PRStuntState`, `+92` `loc_new`). `CHudInterfaceComponent` (`[0x832FEE94]`) owns live HUD status widgets differentiated by vtable (`CHudStatusDrivingFeatChainScore` `0x8207AD08`, `CHudStatusDrivingFeat` `0x8207ACE8`, `CHudStatusRadio` `0x82017AE0`, `CHudStatusCountdown` `0x820805C4`), while `CRaceFeatComponent` (`[0x832FEEBC]`) holds `ActiveFeatHUDEntry`/`PendingFeat` referencing the 54-skill name table at `0x8201FA48`."""
+how = """Generated-code inspection and live Stage 4 HUD bridge verification on `suite_05_hud` (`IoU` improved `0.598 -> 0.756`, `Prec = 0.896`)."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
+
 # -------------------------------------------------------- Strings and fonts
 
 [[finding]]
@@ -363,7 +373,7 @@ name = """language selection and string tables"""
 what = """FH1 reads the console language and country through `ExGetXConfigSetting`, mounts all 22 `stringtables` archives and loads the `.str` tables of one. (language, country) pairs select the 20 player tables: EN (1,103), GB (1,35), FR (4,34), DE (3,24), IT (6,50), ES (5,31), MX (5,71), BR (9,13), NL (16,74), DA (1,25), NB (15,75), SV (13,90), FI (1,32), PL (11,82), CZ (1,23), HU (1,42), RU (12,88), JP (2,53), KO (7,56), CHT (8,101). Japanese, Korean and Chinese text use a vertex shader that English never uses."""
 how = """Title-screen probe of 22 pairs; shader misses recorded in those languages."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-5.4"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-5.4"""
 
 [[finding]]
 group = """Strings and fonts"""
@@ -428,7 +438,7 @@ name = """movies"""
 what = """Boot plays `media/ui/videos/splash_intros/*.wmv`; `PressStart.wmv` loops behind the Press Start and single-player menus. Only one movie plays at a time. The guest decodes movie frames into 8-bit texture planes drawn as ordinary textured draws (about 53 draws and 5 shader pairs a frame) through the XMedia wrapper `sub_82E5D868`. The new-player opening (Press Start, single player, the controls screen, the intro and the first drive) opens no `FMV_*.wmv`, so the story movies play later, if at all; where is unverified (#617)."""
 how = """Kernel file-open observer tracking the playing movie; frame census of the movie route; `fh1-opening-sync` from a fresh profile with `pinyon_shift_record_file_opens`."""
 confidence = """confirmed"""
-source = """docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md XR-00, FH1 frame facts; docs/native-renderer/NATIVE_FRAME_CONTRACT.md Per-mode scale"""
+source = """docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md XR-00, FH1 frame facts; docs/archive/xenos-era/NATIVE_FRAME_CONTRACT.md Per-mode scale"""
 
 [[finding]]
 group = """Movies and camera shots"""
@@ -448,7 +458,7 @@ name = """CUI4AnimatedCamera::Update"""
 what = """`CUI4AnimatedCamera::Update` advances scripted UI camera shots (car purchase and reveal) by a constant step per call held in f1: 1/30 s, or 1/60 s under a UI flag; r31 is the camera object. It assumes the console's 30 updates a second, so the shots play faster at higher update rates."""
 how = """Static pass over constant-step updaters; a midasm hook at `0x826499C8` reading and scaling f1 by real time, checked on `fh1-buy-car` at 30 fps and unlocked; per-site update-rate logging."""
 confidence = """confirmed"""
-source = """src/pinyon_shift_runtime_hooks.cpp PinyonShiftScaleAnimatedCameraStep; config/rexglue/analysis/main-xex.toml midasm_hook 0x826499C8; docs/DESKTOP_RENDERER_BACKLOG.md DR-1.5"""
+source = """src/pinyon_shift_runtime_hooks.cpp PinyonShiftScaleAnimatedCameraStep; config/rexglue/analysis/main-xex.toml midasm_hook 0x826499C8; docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-1.5"""
 
 [[finding]]
 group = """Movies and camera shots"""
@@ -457,7 +467,7 @@ what = """The car purchase sequence is neither purely per-frame nor purely timed
 how = """Output-frame-paced captures of the purchase at a 30 fps limit and unlocked (about 112 fps), synchronized by game state."""
 confidence = """confirmed"""
 note = """Which animation ran fast for the player is still open."""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-3.7"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-3.7"""
 
 [[finding]]
 group = """Movies and camera shots"""
@@ -487,7 +497,7 @@ name = """system UI pauses the title"""
 what = """When system UI is reported active (`XN_SYS_UI` notification, `XamIsUIActive`), the title opens its own pause menu behind it. The title reads only gamepads, and its HUD button prompts are Xbox glyph textures, so keyboard prompts would need texture replacement."""
 how = """Host menus that set the system-UI state paused the title in every route; HUD inspection."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-1.3, NP-6.2; src/ui/hostui/host_ui.cpp"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-1.3, NP-6.2; src/ui/hostui/host_ui.cpp"""
 
 [[finding]]
 group = """Input and system UI"""
@@ -495,7 +505,7 @@ name = """XAM UI the title uses"""
 what = """FH1 reads the gamertag through `XamUserGetName`, calls `XamShowAchievementsUI` and the message box and keyboard dialogs, and imports `XamShowMessageBoxUIEx` without any call to it seen so far. Achievement icons come from the title's XDBF. Where the game shows the gamertag is not confirmed."""
 how = """Import tracing and host providers for each call (`fh1-xam-dialogs`, `fh1-host-features` routes)."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-5.1 to NP-5.3"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-5.1 to NP-5.3"""
 
 [[finding]]
 group = """Input and system UI"""
@@ -504,7 +514,7 @@ name = """rewind control"""
 what = """The default controller layout maps Y to rewind (`IDS_Mulligan`, shown on the controller loading screen) and BACK to the race map. Rewinding shows the rewinding camera and a menu to resume, rewind further, cancel or view the replay. Profiles with another layout use Y for the camera."""
 how = """Scripted routes from a profile-free seed (`fh1-rewind-sync`) and the loading-screen layout."""
 confidence = """confirmed"""
-source = """docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md XR-00"""
+source = """docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md XR-00"""
 
 [[finding]]
 group = """Input and system UI"""
@@ -527,7 +537,7 @@ how = """Static reading of the generated code and strings; the motor census logg
 confidence = """confirmed"""
 note = """What the two motor values mean under a wheel is not traced. In v4 the car's collision and motor-add fields read here moved by 4 bytes (`car + 14664..14684` to `+14668..14688`) and the backfire fields by 16 (`+15428`/`+15448`). Which dynamics slots the builder's virtual calls reach (`+148`, `+232`, `+612`, `+744`, `+924`, `+1020`) is not resolved, so the per-wheel traction and the transmission value are not mapped to fields yet."""
 issue = """#337"""
-source = """docs/FEATURE_BACKLOG.md FB-2; docs/DUALSENSE_BACKLOG.md DS-2, DS-3"""
+source = """docs/FEATURE_BACKLOG.md FB-2; docs/archive/DUALSENSE_BACKLOG.md DS-2, DS-3"""
 
 [[finding]]
 group = """Input and system UI"""
@@ -579,3 +589,40 @@ how = """Generated code reading of `sub_82487650` and `sub_8249E4D8`, plus base-
 confidence = """confirmed"""
 note = """Exact global `RumbleSetting`/`RumbleScale` scalar offsets and final channel summation order inside `sub_8248AB08` are open."""
 source = """docs/specs/CAMERAS.md"""
+
+[[finding]]
+group = """HUD and map"""
+base = """CHudStatusDrivingFeat (+32, +36); 947_HUD DrivingFeat/Speedo/MiniMap"""
+v4 = """same"""
+name = """CHudStatusDrivingFeat live skill-chain popup state"""
+what = """During active driving skill chains, `CHudStatusDrivingFeat` stores the active skill chain score/state at `+32` and the live chain multiplier/progress fields at `+36`, allowing the native Stage 4 `947_HUD` overlay to synchronize live driving feat popups, speedometer metric/imperial units, and minimap road/icon anchors directly from guest memory."""
+how = """Runtime struct inspection and lockstep Xenos-vs-Native Stage 4 HUD comparison on `suite_05_hud` (`hud_freeroam_parked`, `hud_freeroam_drive`, `hud_event_prompt`)."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp; shift-engine libs/forzatech_render/src/forzatech_hud_retail_overlays.cpp"""
+
+[[finding]]
+group = """HUD and map"""
+v4 = """sub_82584FC0; FH1FRM01 #4081/#3360; MapProfileMinimap.xml"""
+name = """TU4 perspective minimap camera geometry and blip styling"""
+what = """The TU4 HUD minimap projects Colorado vector roads (`colorado.nav`) through a 3D perspective camera (`sub_82584FC0`, verified in live draws `#4081`/`#3360`) with vertical FOV `55` deg, downward pitch `20` deg, player vertical screen anchor `y_ndc = -0.313045`, and visible half-range `179.778 m`. `MapProfileMinimap.xml` draws the player chevron base (`MapIconSheetSmall` cell `(2, 3)`) at alpha `220` and colors free-roam rival blips hot pink (`#F90064`)."""
+how = """Generated TU4 PPC reading of `sub_82584FC0`, live `FH1FRM01` minimap projection matrix inspection (`#4081`/`#3360`), `MapProfileMinimap.xml` parsing, and `suite_05_hud` lockstep IoU verification (`0.822` on `hud_freeroam_parked`)."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp; shift-engine libs/forzatech_render/src/forzatech_hud.cpp; shift-engine apps/carview/screens/map/driving_minimap.cpp"""
+
+[[finding]]
+group = """Event hubs and Rally screens"""
+v4 = """0x833F3AB8 (g_COMPONENT_CO_DRIVER), 0x833F3644 (g_COMPONENT_SPLIT_TIMES), sub_828B3030, 0x826ED0A0 (HUD_CO_DRIVER), 0x826ED0E8 (HUD_CO_DRIVER_ITEM), 0x826ED640 (HUD_SPLIT_TIME), 0x826ED688 (HUD_SPLIT_TIME_ITEM)"""
+name = """TU4 Horizon Rally co-driver pace-note and split-time HUD components"""
+what = """In Horizon Rally (`game_mode == 20`), `GameMode + 0x178` points to `CCoDriverComponent` (component ID global `0x833F3AB8`) and `GameMode + 0x17C` points to `CSplitTimesComponent` (`0x833F3644`, accessed via `sub_828B3030`). `CCoDriverComponent` holds the active pace-note list at `+0x10/+0x14`, pending ring buffer at `+0x5C`, `CurrentPaceNote*` at `+0x60`, minimum/maximum display elapsed timers at `+0x64` (vs global `0x833D3034`) and `+0x6C` (vs `0x833D2ED8`), and the active icon ring buffer at `+0x68` (`+4` entries, `+8` capacity, `+0xC` count, `+0x10` head). The corresponding UI4 factories sit at `0x826ED0A0` (`HUD_CO_DRIVER`), `0x826ED0E8` (`HUD_CO_DRIVER_ITEM`), `0x826ED640` (`HUD_SPLIT_TIME`), and `0x826ED688` (`HUD_SPLIT_TIME_ITEM`). Stage 4 native driving bypass currently excludes `game_mode == 20` so Xenos renders the Rally HUD until native co-driver/split widgets consume these structs."""
+how = """TU4 Ghidra RTTI/factory xref and generated TU4 PPC code inspection of `sub_828B3030` and `CCoDriverComponent`."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
+
+[[finding]]
+group = """HUD and map"""
+v4 = """0x8201E728 (CHudStatusActivationPrompt vtable), 0x833EDA24 (CHudInterfaceComponent), sub_8298DBE8 (CTriggerZone::SetEnabled), sub_82980E70, sub_825C4A60"""
+name = """TU4 CHudStatusActivationPrompt and CTriggerZone enabled bit"""
+what = """Triggerable world activities (`CActivityGeneric` vtable `0x820892CC` and siblings) embed a `CTriggerZone` at `act + 48`. Its `uint8_t tflags` byte at `trigger + 192` (`act + 240`) stores bit 0 (`0x01`) = `enabled` (toggled by `CTriggerZone::SetEnabled` `sub_8298DBE8`; clear on locked/disabled events), bit 1 (`0x02`) = `already_activated`, bit 2 (`0x04`) = `allow_reactivate`, bit 5 (`0x20`) = `has_position` (set unconditionally even for locked events), and bit 7 (`0x80`) = `requires_button_prompt`. Only when an activity is enabled and joinable at valid speed does `sub_82980E70` call `sub_825C4A60` to push a live 36-byte `CHudStatusActivationPrompt` (vtable `0x8201E728`, also stored at `act + 180`) into `CHudInterfaceComponent` (`[0x833EDA24]`): `+12` `dismiss_requested` (`0` = visible), `+16` localized title `StringHandle*`, `+20` subtitle `StringHandle*`, `+24` call-to-action `StringHandle*`, `+28` `icon_type`, and `+32` `is_locked_prompt` (`0` = joinable)."""
+how = """TU4 PPC analysis of `sub_8298DBE8`, `sub_82980E70`, `sub_825C4A60`, `sub_8259E2A8`, and `CHudInterfaceComponent` status list layout."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""

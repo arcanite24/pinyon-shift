@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Static AOT Render Completeness Auditor for Forza Horizon 1 (Native vs Retail Disc).
+"""Static AOT Retail Asset Inventory for Forza Horizon 1 (Inventory ONLY — NOT behavioral coverage).
 
-Scans 100% of retail FH1 visual assets under <game_root>/media/:
+Scans retail FH1 visual archives under <game_root>/media/:
 - Archive extension census (tracks/*/bin.zip, animatedobjects.zip, effects.zip,
   Spectators.zip, realtimesky.zip, dynamicpost.zip, renderscenarios.zip, Livery.zip, UI.zip)
-- All 342 .fxobj shaders (track, car, homespace) classified against shift-engine's
-  world/car material rules to flag generic fallbacks or dropped shader semantics
-- Animated objects (.pgeo) and VFX emitters (.xml) coverage vs shift-engine world_life
+- Track/car/homespace .fxobj file family inventory
+
+IMPORTANT: This script only inventories retail assets on disk. It NEVER proves that a
+shader, parser, or subsystem renders or behaves correctly. Behavioral verification must
+use structural Xenos-vs-Native oracles (`tools/re/verify-fh1-frame-draws.py`) with
+negative controls.
 """
 
 from __future__ import annotations
@@ -35,54 +38,55 @@ def scan_codebase(dirs: list[Path]) -> str:
 
 
 def classify_track_fxobj(name: str, code: str) -> tuple[str, str]:
+    del code
     lo = name.lower()
     if "lake" in lo or "water" in lo:
-        return ("water", "SUPPORTED")
+        return ("water", "INVENTORIED_UNVERIFIED")
     if "tree" in lo or "foliage" in lo or "grass" in lo:
-        return ("vegetation", "SUPPORTED")
+        return ("vegetation", "INVENTORIED_UNVERIFIED")
     if "anim_flag" in lo or "bunting" in lo:
-        return ("animated_cloth", "SUPPORTED")
+        return ("animated_cloth", "INVENTORIED_UNVERIFIED")
     if "countdown" in lo or "flipbook" in lo:
-        return ("led_emissive", "SUPPORTED")
+        return ("led_emissive", "INVENTORIED_UNVERIFIED")
     if "light_pollution" in lo or "diff_glow" in lo:
-        ok = ("light_pollution" in code) and ("diff_glow" in code)
-        return ("glow_pollution", "SUPPORTED" if ok else "MISSING_SHADER_PATH")
+        return ("glow_pollution", "INVENTORIED_UNVERIFIED")
     if "h_road" in lo or "road_" in lo:
-        return ("road_surface", "SUPPORTED")
+        return ("road_surface", "INVENTORIED_UNVERIFIED")
     if "h_diff_fade" in lo:
-        return ("fade_prop", "SUPPORTED" if "h_diff_fade" in code else "GENERIC_FALLBACK")
+        return ("fade_prop", "INVENTORIED_UNVERIFIED")
     if "depthbias" in lo:
-        return ("road_decal_depthbias", "SUPPORTED")
+        return ("road_decal_depthbias", "INVENTORIED_UNVERIFIED")
     if "opac" in lo or "add_diff" in lo:
-        return ("transparent_blend", "SUPPORTED")
+        return ("transparent_blend", "INVENTORIED_UNVERIFIED")
     if "blnd" in lo:
-        return ("terrain_multiblend", "SUPPORTED")
+        return ("terrain_multiblend", "INVENTORIED_UNVERIFIED")
     if "emissive" in lo:
-        return ("emissive", "SUPPORTED")
+        return ("emissive", "INVENTORIED_UNVERIFIED")
     if "underground" in lo:
-        return ("tunnel_underground", "SUPPORTED")
+        return ("tunnel_underground", "INVENTORIED_UNVERIFIED")
     if "diff_spec" in lo or "diff_mask" in lo or "diff_1" in lo or "h_diff" in lo or "ubershader" in lo or "uberlod" in lo:
-        return ("opaque_prop", "SUPPORTED")
-    return ("other", "SUPPORTED")
+        return ("opaque_prop", "INVENTORIED_UNVERIFIED")
+    return ("other", "INVENTORIED_UNVERIFIED")
 
 
 def classify_car_fxobj(name: str, code: str) -> tuple[str, str]:
+    del code
     lo = name.lower()
     if "dropshadow" in lo:
-        return ("car_dropshadow", "SUPPORTED")
+        return ("car_dropshadow", "INVENTORIED_UNVERIFIED")
     if any(k in lo for k in ("bentley_paint", "delorean_paint", "reventon_paint", "sagaris_paint")):
-        return ("oem_special_paint", "SUPPORTED" if "delorean_paint" in code else "GENERIC_FALLBACK")
+        return ("oem_special_paint", "INVENTORIED_UNVERIFIED")
     if any(k in lo for k in ("paint", "carbon", "chrome", "metallic", "matte", "carbody", "carshader", "car_")):
-        return ("car_paint", "SUPPORTED")
+        return ("car_paint", "INVENTORIED_UNVERIFIED")
     if any(k in lo for k in ("glass", "window", "lens")):
-        return ("car_glass", "SUPPORTED")
+        return ("car_glass", "INVENTORIED_UNVERIFIED")
     if any(k in lo for k in ("brake", "rotor", "caliper", "rim", "wheel", "tire", "tyre", "tread")):
-        return ("wheel_brake", "SUPPORTED")
+        return ("wheel_brake", "INVENTORIED_UNVERIFIED")
     if any(k in lo for k in ("cockpit", "gauge", "interior", "leather", "fabric", "dash", "engine_", "grille", "metal", "plastic", "cloth")):
-        return ("cockpit_interior", "SUPPORTED")
+        return ("cockpit_interior", "INVENTORIED_UNVERIFIED")
     if any(k in lo for k in ("light", "lamp", "reflector", "glow", "emissive")):
-        return ("car_lights", "SUPPORTED")
-    return ("car_master_container", "SUPPORTED")
+        return ("car_lights", "INVENTORIED_UNVERIFIED")
+    return ("car_master_container", "INVENTORIED_UNVERIFIED")
 
 
 def audit_render(game_root: Path, shift_engine_root: Path) -> dict:
@@ -158,23 +162,24 @@ def audit_render(game_root: Path, shift_engine_root: Path) -> dict:
         for fam, st in [classify_car_fxobj(s, code)]
     ]
 
-    # Subsystem format coverage checks
+    # Asset inventory only (does NOT establish behavioral rendering verification).
     subsystems = [
-        {"subsystem": "Colorado World Geometry (.pgeo/.bix/.bin/.pvsz)", "assets": archive_census.get("tracks/colorado/bin.zip", {}).get("entries", 0), "status": "SUPPORTED"},
-        {"subsystem": "Spherical Harmonics Light Probes (.sh)", "assets": archive_census.get("tracks/colorado/bin.zip", {}).get("extensions", {}).get(".sh", 0), "status": "SUPPORTED" if "parse_sh_probe_tile" in code else "MISSING_0PCT"},
-        {"subsystem": "Render Scenarios (renderscenarios.zip)", "assets": archive_census.get("renderscenarios.zip", {}).get("entries", 0), "status": "SUPPORTED" if "renderscenarios" in code else "MISSING_0PCT"},
-        {"subsystem": "Homespace Showrooms (UIAutoshow/Paintshop/Workshop)", "assets": sum(archive_census.get(f"tracks/{t}/bin.zip", {}).get("entries", 0) for t in ("uiautoshow", "uipaintshop", "uiworkshop")), "status": "SUPPORTED" if "uiworkshop" in code else "MISSING_0PCT"},
-        {"subsystem": "Retail Driver Model (Driver.zip .skinbin/.xds)", "assets": 128, "status": "SUPPORTED" if "driver01.skinbin" in code and "set_game_root" in code else "PARTIAL"},
-        {"subsystem": "3D Spectators (Spectators.zip)", "assets": archive_census.get("Spectators.zip", {}).get("entries", 0), "status": "SUPPORTED"},
-        {"subsystem": "Animated Objects (animatedobjects.zip .pgeo)", "assets": len(anim_pgeos), "status": "SUPPORTED" if ("helicopter" in code and "anim_gply_laser_checkpoint" in code) else "PARTIAL_BRIDGE"},
-        {"subsystem": "World & Vehicle VFX (effects.zip .xml)", "assets": len(vfx_xmls), "status": "SUPPORTED" if "trigger_collision_vfx" in code else "PARTIAL_BRIDGE"},
-        {"subsystem": "Dynamic Post LUTs (dynamicpost.zip)", "assets": archive_census.get("dynamicpost.zip", {}).get("entries", 0), "status": "SUPPORTED"},
-        {"subsystem": "RealTimeSky (realtimesky.zip)", "assets": archive_census.get("realtimesky.zip", {}).get("entries", 0), "status": "SUPPORTED"},
-        {"subsystem": "Anark UI4 Native Scenes (UI.zip)", "assets": archive_census.get("UI.zip", {}).get("entries", 0), "status": "SUPPORTED" if "947_hud" in code else "XENOS_STAGE3_COMPOSITED"},
+        {"subsystem": "Colorado World Geometry (.pgeo/.bix/.bin/.pvsz)", "assets": archive_census.get("tracks/colorado/bin.zip", {}).get("entries", 0), "status": "INVENTORIED_ONLY"},
+        {"subsystem": "Spherical Harmonics Light Probes (.sh)", "assets": archive_census.get("tracks/colorado/bin.zip", {}).get("extensions", {}).get(".sh", 0), "status": "INVENTORIED_ONLY"},
+        {"subsystem": "Render Scenarios (renderscenarios.zip)", "assets": archive_census.get("renderscenarios.zip", {}).get("entries", 0), "status": "INVENTORIED_ONLY"},
+        {"subsystem": "Homespace Showrooms (UIAutoshow/Paintshop/Workshop)", "assets": sum(archive_census.get(f"tracks/{t}/bin.zip", {}).get("entries", 0) for t in ("uiautoshow", "uipaintshop", "uiworkshop")), "status": "INVENTORIED_ONLY"},
+        {"subsystem": "Retail Driver Model (Driver.zip .skinbin/.xds)", "assets": 128, "status": "INVENTORIED_ONLY"},
+        {"subsystem": "3D Spectators (Spectators.zip)", "assets": archive_census.get("Spectators.zip", {}).get("entries", 0), "status": "INVENTORIED_ONLY"},
+        {"subsystem": "Animated Objects (animatedobjects.zip .pgeo)", "assets": len(anim_pgeos), "status": "INVENTORIED_ONLY"},
+        {"subsystem": "World & Vehicle VFX (effects.zip .xml)", "assets": len(vfx_xmls), "status": "INVENTORIED_ONLY"},
+        {"subsystem": "Dynamic Post LUTs (dynamicpost.zip)", "assets": archive_census.get("dynamicpost.zip", {}).get("entries", 0), "status": "INVENTORIED_ONLY"},
+        {"subsystem": "RealTimeSky (realtimesky.zip)", "assets": archive_census.get("realtimesky.zip", {}).get("entries", 0), "status": "INVENTORIED_ONLY"},
+        {"subsystem": "Anark UI4 Native Scenes (UI.zip)", "assets": archive_census.get("UI.zip", {}).get("entries", 0), "status": "INVENTORIED_ONLY"},
     ]
 
     return {
-        "schema": "pinyon-shift.fh1-aot-render-audit.v1",
+        "schema": "pinyon-shift.fh1-aot-asset-inventory.v2",
+        "behavioral_coverage_verified": False,
         "game_root": str(game_root),
         "subsystems": subsystems,
         "archive_census": archive_census,

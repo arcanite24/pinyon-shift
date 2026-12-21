@@ -196,7 +196,7 @@ name = """CRT memcpy, memmove, memset"""
 what = """The title's C runtime `memcpy` (`0x82A7D730`), `memmove` (`0x82A7DCA0`) and `memset` (`0x82A7F140`). `memmove`'s forward-copy path branches into `memcpy`'s entry rather than having its own loop. `memcpy` alone was about 1 % of the simulation thread in a race."""
 how = """Identified for the `[rexcrt]` replacement table; routing the three to host code leaves race captures unchanged."""
 confidence = """confirmed"""
-source = """config/rexglue/analysis/main-xex.toml [rexcrt]; docs/PERFORMANCE_BACKLOG.md PB-8.1"""
+source = """config/rexglue/analysis/main-xex.toml [rexcrt]; docs/archive/PERFORMANCE_BACKLOG.md PB-8.1"""
 
 [[finding]]
 group = """Runtime library"""
@@ -278,7 +278,7 @@ name = """stack switching and interior resumes"""
 what = """The title switches stacks with `KeSetCurrentStackPointers` and resumes execution at interior addresses of functions, and some functions restore r14-r31 before that switch. Together with `setjmp`/`longjmp`, this means not every resume point is a function entry. The stack switch turned out to be XAPI's `SwitchToFiber` alone (next records); with the fiber functions on host fibers no interior resume remains."""
 how = """Audit of the generated code and a trace of the runtime's stack re-entry."""
 confidence = """confirmed"""
-source = """docs/PERFORMANCE_BACKLOG.md PB-3"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md PB-3"""
 
 [[finding]]
 group = """Analysis notes"""
@@ -330,7 +330,7 @@ name = """instruction census"""
 what = """The image has 70 `sync`/`eieio`, 230 `lwsync` and 20 `isync` sites, and Xenon fused multiply-adds at 11,725 sites. The title interleaves vector and scalar floating point code closely: the generated code needs 42,445 conditional switches of the denormal (flush) mode one way and 2,153 the other."""
 how = """Instruction counts over the analysed image and the generated code."""
 confidence = """confirmed"""
-source = """docs/ANDROID_PORT_BACKLOG.md AP-0.2; docs/RECOMP_OPTIMIZATION_SURVEY.md E4; docs/NATIVE_PORT_BACKLOG.md NP-3.5"""
+source = """docs/archive/ANDROID_PORT_BACKLOG.md AP-0.2; docs/RECOMP_OPTIMIZATION_SURVEY.md E4; docs/archive/NATIVE_PORT_BACKLOG.md NP-3.5"""
 
 [[finding]]
 group = """Analysis notes"""

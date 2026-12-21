@@ -76,7 +76,7 @@ jobs:
           $config = Get-PinyonReleaseToolchain
           $python = Join-Path (Resolve-PinyonLocalPath -RelativePath $config.python.install_path) 'python.exe'
           $output = Join-Path (Get-PinyonRepoRoot) '.artifacts/prebuilt'
-          foreach ($variant in @(@{ Name = 'base'; Preset = 'win-amd64-release' }, @{ Name = 'v4'; Preset = 'win-amd64-v4' })) {
+          foreach ($variant in @(@{ Name = 'v4'; Preset = 'win-amd64-release' })) {
             & $python tools/build-host-objects.py --kit (Join-Path $env:RUNNER_TEMP 'kit/kit') `
               --platform windows-x64 --preset $variant.Preset --variant $variant.Name `
               --output $output --cmake $environment.CMake

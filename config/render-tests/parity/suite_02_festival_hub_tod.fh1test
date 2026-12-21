@@ -1,0 +1,37 @@
+pinyon-shift-fh1-render-test-v1
+# clock-hz 60
+# Global Parity Suite 02: Main Horizon Festival Hub, Bose Mainstage, Dak's Garage & ToD Sweep (Noon / Sunset / Night).
+input 0 0000 0 0 0 0 0 0
+input 360 1000 0 0 0 0 0 0
+input 366 0000 0 0 0 0 0 0
+input 480 1000 0 0 0 0 0 0
+input 486 0000 0 0 0 0 0 0
+input 600 1000 0 0 0 0 0 0
+input 606 0000 0 0 0 0 0 0
+input 720 1000 0 0 0 0 0 0
+input 726 0000 0 0 0 0 0 0
+wait 1400 3000 vehicle
+# Open Map and fast-travel to Dak's Garage at Main Festival Hub
+input 1680 0020 0 0 0 0 0 0
+input 1686 0000 0 0 0 0 0 0
+input 1900 0000 0 0 -32767 -16384 0 0
+input 1942 0000 0 0 0 0 0 0
+input 2200 4000 0 0 0 0 0 0
+input 2206 0000 0 0 0 0 0 0
+input 2400 1000 0 0 0 0 0 0
+input 2406 0000 0 0 0 0 0 0
+# Noon at Dak's Garage facing Bose Mainstage
+cvar 3180 cheat_time_of_day 12
+capture 3300 fest_noon_bose
+# Sunset / Golden Hour at Festival Hub
+cvar 3360 cheat_time_of_day 18
+capture 3480 fest_sunset_bose
+# Night at Festival Hub (searchlights, stage lights, crowds, night sky, LIGHT_POLLUTION check)
+cvar 3540 cheat_time_of_day 22
+capture 3660 fest_night_bose
+# Restore Noon and enter Dak's Garage (Autoshow, giant red Forza logo, cable arch, snowy peak)
+cvar 3720 cheat_time_of_day 12
+input 3800 4000 0 0 0 0 0 0
+input 3806 0000 0 0 0 0 0 0
+capture 4300 fest_noon_garage
+stop 4400

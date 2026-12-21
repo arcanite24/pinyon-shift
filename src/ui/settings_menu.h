@@ -7,6 +7,7 @@
 #include <memory>
 
 #include <rex/ui/upscaler.h>
+#include <rex/ui/window.h>
 
 #include "config/host_config.h"
 #include "save_backups.h"
@@ -45,6 +46,10 @@ struct SettingsServices {
   // with whether their runtime loaded; OUTPUT SCALING offers the available
   // ones.
   std::function<std::vector<rex::ui::UpscalerInfo>()> upscalers;
+  // Connected displays, active display info, and supported Vulkan present modes.
+  std::function<std::vector<rex::ui::Window::DisplayMonitorInfo>()> enumerate_displays;
+  std::function<rex::ui::Window::DisplayMonitorInfo()> current_display;
+  std::function<uint32_t()> supported_present_modes;
   // SAVE PHOTO: the frame behind the menu as a PNG, as F8 saves it; no row
   // without it. With the trainer, TRAINER (F10) opens it while cheats are
   // on. Both reach a controller-only or touch-only player (AP-4.4).

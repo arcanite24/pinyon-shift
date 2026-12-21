@@ -21,7 +21,7 @@ what = """Each car-select card is the profile's `Thumbnails/Thumbnail_N.xdc`: a 
 how = """Reading the code path and saves; the buy-car route decoding the saved card; file-open logging; captures of car select with and without cards. All four hidden player variants purchased on the base build have a repeated uncompressed-size word at cxds byte 16, followed by raw DEFLATE at byte 20 (window bits -15); inflating to 884,788 bytes and using hostui::DecodeXds yields 768x288 images visibly containing the expected cars without stripes (docs/HIDDEN_CARS.md)."""
 confidence = """confirmed"""
 note = """A purchase re-saves a card (confirmed); paint and upgrades probably do. How the CPU reads the resolved image is not settled: a later trace saw no guest read of the resolved ranges."""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-0.6; src/save/car_cards.h; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md XR-04, XR-00"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-0.6; src/save/car_cards.h; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md XR-04, XR-00"""
 
 [[finding]]
 group = """Save files"""
@@ -71,7 +71,7 @@ name = """save encryption on write"""
 what = """Saves go through a secure stream wrapper. `sub_82C665F8` accumulates the body and encrypts it in place with `XeKeysAesCbcUsingKey`; at `0x82C666D0` the plaintext is still visible (r4 body, r5 size). The encrypted writer `0x82C79D2C` and the stream transform `0x82C78240`, which forwards encrypted bytes to `0x82C79D28`, handle secure payloads of 19,472 bytes (the profile in older saves) and 2,928 bytes; the plaintext body grows with the profile (cars, events). Other secure files use the same path."""
 how = """Save trace hooks and payload snapshots (`save.before_encrypt`)."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md Where the code stands, NP-8.3; src/pinyon_shift_runtime_hooks.cpp SnapshotSavePayload; config/rexglue/analysis/main-xex.toml save write hooks"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md Where the code stands, NP-8.3; src/pinyon_shift_runtime_hooks.cpp SnapshotSavePayload; config/rexglue/analysis/main-xex.toml save write hooks"""
 
 [[finding]]
 group = """Encryption and loading"""
@@ -81,7 +81,7 @@ name = """save decryption on load"""
 what = """`sub_82C66308` decrypts a save in place with `XeKeysAesCbcUsingKey` (r8 = 0 selects decrypt) and clears the padding. At `0x82C66594` the plaintext body is ready before any parsing: r30 points at the body pointer and r24 is the size. Edits made here persist into the title's later saves."""
 how = """Midasm hook `PinyonShiftObserveSaveDecrypted` (`save.after_decrypt`); edit-and-save experiments."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.3; config/rexglue/analysis/main-xex.toml midasm_hook 0x82C66594"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.3; config/rexglue/analysis/main-xex.toml midasm_hook 0x82C66594"""
 
 [[finding]]
 group = """Encryption and loading"""
@@ -115,7 +115,7 @@ what = """The decrypted `ForzaProfile` body opens with a self-describing section
 note = """The archived 20,419-byte achievement-survey loaded profile also contains Main/TractionControl and Main/StabilityControl, both type 0x01 (u8) with value 1. MR-0 private-state Windows runs set both to 1 versus both to 0 through the after-decrypt hook, with per-field applied-value logs. Neither stationary five-second brake/throttle run produces visible tyre smoke. This establishes their encoding and the failed particle recipe, not each field's driving effect or why smoke is absent."""
 how = """Decoding decrypted bodies at the save hooks; `tools/fh1-profile.py` decodes, edits and round-trips every captured profile byte for byte, and field edits survive the title's later saves."""
 confidence = """confirmed"""
-source = """src/save/profile_body.h; docs/NATIVE_PORT_BACKLOG.md NP-8.3; docs/MODDING.md The profile body; docs/MODERN_RENDERING_RESEARCH.md Night lights and missing particle scope"""
+source = """src/save/profile_body.h; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.3; docs/MODDING.md The profile body; docs/MODERN_RENDERING_RESEARCH.md Night lights and missing particle scope"""
 
 [[finding]]
 group = """Profile values"""
@@ -135,7 +135,7 @@ what = """In the running title the profile's value tree keeps Credits as a plain
 how = """Profile-save scan for Credits next to XP and TotalWinnings; reading the value tree."""
 confidence = """probable"""
 note = """Corrects NP-8.3's "kept encoded" reading; the scan did not cover the heap that holds the value."""
-source = """src/pinyon_shift_runtime_hooks.cpp ScanLiveProfile; docs/NATIVE_PORT_BACKLOG.md NP-8.3"""
+source = """src/pinyon_shift_runtime_hooks.cpp ScanLiveProfile; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.3"""
 
 [[finding]]
 group = """Profile values"""
@@ -162,7 +162,7 @@ name = """wristband and XP fields gate events"""
 what = """Setting `Main/WristbandLevel` to 8 and `Main/XP` to 450000 at load is kept in the title's own later saves, and the event card's goal changes from COLLECT BLUE WRISTBAND to GET TO THE HORIZON FINAL, opening the events the wristbands gate. `Main/XP` is the only XP field under `Main` (124 fields; `OnlineXP` is separate), and the wristband meter reads it: with `Main/WristbandLevel` 0, raising `Main/XP` from 0 to 100000 turns the pause menu's "Nxt Lvl 220 PTS" (the Green threshold in `CareerWristbandLevels`) into COLLECT GREEN WRISTBAND."""
 how = """Load-time field edit on the buy-car route; a local test native mod (not in the repository) setting `Main/XP` at load, with the pause menu captured from a pinned seed (#491)."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.5; docs/MODDING.md Built-in mods"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.5; docs/MODDING.md Built-in mods"""
 
 [[finding]]
 group = """Profile values"""
@@ -260,7 +260,7 @@ name = """CFirstTimeCareerState"""
 what = """The first-time career's state is a `CFirstTimeCareerState` in the profile's class-serialised tail under the key `first_time_career_activity` (type byte 0x15 at key +29, class name at +30), stored as its active byte (object +40) then a big-endian u32 stage (object +44) at key +59. Stage 1 is the opening Viper race, 2 the Corrado drive to the festival, 7 and 10 later checkpoints. While onboarding runs the title mirrors the state in the global at `0x833067E0`. A new player has no profile until the title's first save."""
 how = """Decrypted save inspection and payload snapshots; seeding checkpoints into the outgoing save and restoring stages 2, 7 and 10."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.1; src/pinyon_shift_runtime_hooks.cpp SeedCareerCheckpointInSavePayload"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1; src/pinyon_shift_runtime_hooks.cpp SeedCareerCheckpointInSavePayload"""
 
 [[finding]]
 group = """Career progress"""

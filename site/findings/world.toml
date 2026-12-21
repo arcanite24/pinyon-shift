@@ -10,7 +10,7 @@ id = """pvs-zones"""
 base = """sub_82D5EA30, sub_8314CEB8, sub_82472790, sub_8246A530, sub_823E98A0, sub_82D5E8E0, sub_82D592E0, sub_82469E08, sub_824716D8, sub_82D64FE0, sub_82C31840, sub_82C2D4D8, sub_82C300B8, sub_82D56FB0, sub_824400B0, sub_82440C10, 0x832A3648"""
 v4 = """sub_82D5EA30 -> sub_82E21178, sub_8314CEB8 -> sub_8320EBF0, sub_823E98A0 -> sub_82419950, sub_82D5E8E0 -> sub_82E21028, sub_82D592E0 -> sub_82E1B708, sub_82469E08 -> sub_82499690, sub_824716D8 -> sub_824A0E50, sub_82D64FE0 -> sub_82E27480, sub_82C31840 -> sub_82CF2168, sub_82C2D4D8 -> sub_82CEDD48, sub_82C300B8 -> sub_82CF09E0, sub_82D56FB0 -> sub_82E192C0, sub_824400B0 -> sub_824701B8"""
 name = """PVS hex-grid spatial lookup, 4-tier LOD, and Finley Dam MIDDIST/UberLOD exclusion"""
-what = """Track scenery is culled through precomputed visibility (PVS) zones indexed spatially by **`Ribbon_00/Colorado_00.hex`** (`HEXY` v101, `34,778` B, loaded by `sub_82D5EA30` -> `sub_8314CEB8`): a flat-top odd-q `91 x 60` hex grid (`R = 100 m`, origin `(-6700, -6495.1904)` in game `+Z`) with `1,434` zones and 6-bit neighbor connectivity masks. `sub_82472790` + `sub_8246A530` map camera `(x, z)` to `zoneId`, falling back to a 4-ring BFS minimizing squared distance (`sub_823E98A0`). `PVSZLookup_00.dat` (`sub_82D5E8E0`, `1,434 x 8` B) is purely a `zoneId -> FilenameMap_00.dat` streaming table (`sub_82D64FE0`); streaming keeps up to `2 views x 7 zones = 14` active zones (`sub_82469E08`/`sub_824716D8`) with `0.8 s`/`1.2 s` lookahead. All `1,434/1,434` `__R00Z*.pvsz` files parse via `sub_82C31840` across 11 sections; placement distances (`sub_82C2D4D8`) use Xbox 360 D3D `FLOAT16` (`0x7FFF = +131,008 m`, `-1.0` defaults `[20, 40, 60] m` at `0x832A3648`). `sub_824400B0` -> `sub_82440C10` tests squared distance to the `.pvs` file-frame OBB (`sub_82C300B8`) against `.pvs` object `flags`: bits `11/12/13` = LOD0/1/2, bit `14` = cull past `d2` (clear keeps LOD2 past `d2`), bit `23` = shadow-only, bit `24` = cubemap-only (`TERR_CUBE_*`). **Negative result**: `NearTerrain`, `MIDDIST`, and `UberLOD` share identical GPU depth state with **zero polygon offset or depth push** (`freeroam.fh1frame`); Finley Dam (`MainDam`, hex `(89, 34)` -> Zone `1424`) has `0` `MIDDIST` models and excludes all 9 overlapping `UberLOD` patches (`UberLOD23/24`, `Patch10_CAGE003`), proving active-zone PVS alone prevents gorge overlap."""
+what = """Track scenery is culled through precomputed visibility (PVS) zones indexed spatially by **`Ribbon_00/Colorado_00.hex`** (`HEXY` v101, `34,778` B, loaded by `sub_82D5EA30` -> `sub_8314CEB8`): a flat-top odd-q `91 x 60` hex grid (`R = 100 m`, origin `(-6700, -6495.1904)` in game `+Z`) with `1,434` zones and 6-bit neighbor connectivity masks. `sub_82472790` + `sub_8246A530` map camera `(x, z)` to `zoneId`, falling back to a 4-ring BFS minimizing squared distance (`sub_823E98A0`). `PVSZLookup_00.dat` (`sub_82D5E8E0`, `1,434 x 8` B) is purely a `zoneId -> FilenameMap_00.dat` streaming table (`sub_82D64FE0`); streaming keeps up to `2 views x 7 zones = 14` active zones (`sub_82469E08`/`sub_824716D8`) with `0.8 s`/`1.2 s` lookahead. All `1,434/1,434` `__R00Z*.pvsz` files parse via `sub_82C31840` across 11 sections; placement distances (`sub_82C2D4D8`) use Xbox 360 D3D `FLOAT16` (`0x7FFF = +131,008 m`, `-1.0` defaults `[20, 40, 60] m` at `0x832A3648`). `sub_824400B0` -> `sub_82440C10` tests squared distance to the `.pvs` file-frame OBB (`sub_82C300B8`) against `.pvs` object `flags`: bits `11/12/13` = LOD0/1/2, bit `14` = cull past `d2` (clear keeps LOD2 past `d2`), bit `23` = shadow-only, bit `24` = cubemap-only (`TERR_CUBE_*`). Every render pass (opaque GPU, alpha-blended road overlays such as Zone `627` Festival Hub `Festival_Road_001_LOD00` `mid=9508` `H_ROAD_DIFF2_NORM1_NOISE_BLEND_AO_LM` vs `LOD01` `mid=9509` at `d0=300 m`, shadow cascades, and reflection cubemaps) must evaluate the same 4-tier OBB PVS-LOD spec without competing heuristic `world_fade` IGN dither; active-zone (ring 0) LOD specs are authoritative over neighboring rings, and CPU prefetch gathering must use an asymmetric travel envelope (`lo = max(0, dist - (prefetch + recenter + 120 m))` to keep nearby `LOD0` buildings resident behind a prefetched gather center, `hi = dist + min(travel, 120 m)` so `d0=300 m` `LOD01` road shells stay unloaded at `dist=0`). **Negative result**: `NearTerrain`, `MIDDIST`, and `UberLOD` share identical GPU depth state with **zero polygon offset or depth push** (`freeroam.fh1frame`); Finley Dam (`MainDam`, hex `(89, 34)` -> Zone `1424`) has `0` `MIDDIST` models and excludes all 9 overlapping `UberLOD` patches (`UberLOD23/24`, `Patch10_CAGE003`), proving active-zone PVS alone prevents gorge overlap."""
 how = """Generated PPC trace of `CHexGrid`, `CTrackPVSZoneResource`, and `sub_82440C10`; exact parse of `Colorado_00.hex`, `PVSZLookup_00.dat` (`1,434/1,434`), and all `1,434` `.pvsz` files; verified `73/73` drawn world models on RI-0.4 Zone `1063` and GPU register replay across all `3,974` draws of `freeroam.fh1frame`."""
 confidence = """confirmed"""
 source = """docs/formats/WORLD_GEOMETRY.md"""
@@ -40,7 +40,7 @@ what = """After the game's own culling (PVS zones and its culling frustum), many
 how = """Census probe `fh1_visibility_census`: a host occlusion query around every draw of one frame in eight or twenty, by rendering and depth mode; `fh1_visibility_census_no_depth` repeats it with the depth test off. Route frame-base (v4, seed i617), multivac with untiled rendering and the Odin, differences of cumulative census windows over the drive."""
 confidence = """confirmed"""
 note = """Queries count in draw order, so a draw covered only by later geometry counts as visible: the hidden share is a lower bound. Dropping every such draw (`fh1_visibility_oracle_skip`, renders wrong) saved 2.2-3.2 ms of the Odin's main-pass GPU time and 1.2-1.8 ms of process CPU a frame; dropping only the ones that pass no samples without the depth test saved 0.6-1.4 ms of GPU time (issue #784, see GPU optimizations)."""
-source = """docs/D3D_RENDERER_RESEARCH.md Progress (#784); issue #784"""
+source = """docs/archive/D3D_RENDERER_RESEARCH.md Progress (#784); issue #784"""
 
 [[finding]]
 group = """Track data and scenery visibility"""
@@ -50,7 +50,7 @@ how = """Track and static-world draw traces joined to prepared draws; transform 
 confidence = """probable"""
 note = """One scene; not checked on other routes."""
 negative = true
-source = """docs/native-renderer/RESEARCH.md Terrain, track and static-world leads"""
+source = """docs/archive/xenos-era/RESEARCH.md Terrain, track and static-world leads"""
 
 [[finding]]
 group = """Track data and scenery visibility"""
@@ -607,7 +607,7 @@ how = """Snapshots of the title's virtual heaps (about 110 MB) 10 s apart, scann
 confidence = """confirmed"""
 note = """The real clock is seconds since midnight (see the time-of-day object)."""
 negative = true
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4"""
 
 [[finding]]
 group = """Time and weather"""
@@ -618,7 +618,7 @@ what = """The executable's only "weather" string is `weatherstrip`, and the only
 how = """String scan and archive listing; the bloom-scale hook site."""
 confidence = """confirmed"""
 negative = true
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4; src/pinyon_shift_runtime_hooks.cpp PinyonShiftBloomScale; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4; src/pinyon_shift_runtime_hooks.cpp PinyonShiftBloomScale; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems"""
 
 [[finding]]
 group = """Track data and scenery visibility"""
@@ -688,9 +688,10 @@ source = """docs/formats/PHYSICS_DEFINITIONS.md"""
 [[finding]]
 group = """Placements and routes"""
 base = """media/effects.zip, Ribbon_00/ParticleEmitters.xml, Ribbon_00/PostProcessingZones_Safe.xml, media/dynamicpost.zip, media/animatedobjects.zip, media/Spectators.zip, sub_825A8A70, sub_825AA7C0"""
+v4 = """0x833D5D50 (g_SkidMarks), sub_82620B00 (Init), sub_82621C18 (Update), sub_82621998 (UpdateCar), sub_82620E98 (EmitQuad), sub_826202B0 (PackColor), sub_8261FD68 (WriteVert), sub_8242D980 (Render)"""
 name = """particles, skidmarks, animated world and post-processing zones"""
-what = """`media/effects.zip` holds `333` files (`261` Version 12-14 `<Effect>` XMLs: `183` `AMB_*`, `17` `BI_*`, `10` `S2S_*`, `4` `CarDebris*`, and `29` core vehicle/world effects including `Smoke`, `Dirt1`, `Dust1`, `GravelBits`, `Grass1`, `Sparks1`, `Backfire`, plus `72` `.xds` textures). `Ribbon_00/ParticleEmitters.xml` places `2,367` entries (`132` `SimpleEmitter`, `930` `TriggerZone`, `1,305` `TriggerableEmitter`) across `48` effects. `surfaceTypes.xml` `<SkidData>` drives `CSkidMarks` (`sub_825A8A70`/`sub_825AA7C0`, pool capacities `4,000`/`9,000`/`16,000`): `49` surfaces use `TextureIndex = 0` (asphalt rubber, `MinIntensity = 0.0`), `9` use `TextureIndex = 1` (dirt/grass/gravel ruts, `MinIntensity = 0.4`), and `31` set `ShouldSpark = true`. `media/animatedobjects.zip` holds `651` files (`290` `.pgeo`, `361` `.xds`) and `media/Spectators.zip` `119` files (`56` `.anim.bin`, `40` `.skinbin`, `21` `.xds`, `1` `.dds`, `1` `spectators.xml`). `Ribbon_00/PostProcessingZones_Safe.xml` defines `16` zones (`152` 2D XZ triangles, `LerpTime` `15..30 s`) referencing `media/dynamicpost.zip` (`22` 16x16x16 `.dds` 3D LUTs and Colorado Bloom/ColorSettings/Fog/Vignette templates). Retail `TrackSettings.xml` has an uninitialized `WindDirection z = -431602080.0` (`0xCDCDCDCD`)."""
-how = """Archive inventory, XML parsing across all Colorado VFX/post archives, and generated-code inspection of `CSkidMarks` (`sub_825A8A70`, `sub_825AA7C0`)."""
+what = """`media/effects.zip` holds `333` files (`261` Version 12-14 `<Effect>` XMLs: `183` `AMB_*`, `17` `BI_*`, `10` `S2S_*`, `4` `CarDebris*`, and `29` core vehicle/world effects including `Smoke`, `Dirt1`, `Dust1`, `GravelBits`, `Grass1`, `Sparks1`, `Backfire`, plus `72` `.xds` textures). `Ribbon_00/ParticleEmitters.xml` places `2,367` entries (`132` `SimpleEmitter`, `930` `TriggerZone`, `1,305` `TriggerableEmitter`) across `48` effects. `surfaceTypes.xml` `<SkidData>` drives `CSkidMarks` (`g_SkidMarks` static global at TU4 `0x833D5D50`, pool capacities `4,000` quads / `9,000` verts / `16,000` uint16 `D3DPT_QUADLIST` indices): `+11156` stores 4 column U ranges across 512x128 `k_DXT4_5_AS_16_16_16_16` `media/tracks/treadmark.xds` (`[1..127]/512`, `[129..255]/512`, `[257..383]/512`, `[385..511]/512`; Col 0/2 = flat gray RGB with 4-groove asphalt alpha, Col 1/3 = dark brown mud RGB ~`(18, 15, 12)` with soft rut alpha), `+11192` is the CPU-mapped 28-byte VB pointer (`pos[3]` already ground-projected and lifted by `*(0x833158C4)` in `sub_82620E98`, `u`, `v`, `tc_z`, `D3DCOLOR` `0xAARRGGBB`), `+11212` is the CPU-mapped IB pointer, `+75256` is `used_quad_count`, and `+87484`/`+87488` are ring pointers `ib_read`/`ib_write` drawn in 1 or 2 `QUADLIST` ranges wrapping at `16,000`. Its built-in Xenos VS/PS (`sub_82CF8848` ID 19 / `sub_82CF88C0` ID 16, `D3DBLEND_SRCALPHA`/`D3DBLEND_INVSRCALPHA`, `CULL_BACK`, zero depth bias) passes `D3DCOLOR` straight through with no lighting and writes `oC0.rgb = sqrt(tex_lin.rgb * v_color.rgb)`, `oC0.a = tex.a * v_color.a`. `media/animatedobjects.zip` holds `651` files (`290` `.pgeo`, `361` `.xds`) and `media/Spectators.zip` `119` files (`56` `.anim.bin`, `40` `.skinbin`, `21` `.xds`, `1` `.dds`, `1` `spectators.xml`). `Ribbon_00/PostProcessingZones_Safe.xml` defines `16` zones (`152` 2D XZ triangles, `LerpTime` `15..30 s`) referencing `media/dynamicpost.zip` (`22` 16x16x16 `.dds` 3D LUTs and Colorado Bloom/ColorSettings/Fog/Vignette templates). Retail `TrackSettings.xml` has an uninitialized `WindDirection z = -431602080.0` (`0xCDCDCDCD`)."""
+how = """Archive inventory, XML parsing across all Colorado VFX/post archives, generated TU4 PPC reading of `CSkidMarks` (`0x833D5D50`, `sub_82620B00`/`sub_82621C18`/`sub_82621998`/`sub_82620E98`/`sub_826202B0`/`sub_8261FD68`/`sub_8242D980`), retail `treadmark.xds` DXT5 decode, and live Xenos `FH1FRM01` `XenosRecomp` decompilation of the `QUADLIST` skidmark draw."""
 confidence = """confirmed"""
 source = """docs/specs/VFX_AND_PARTICLES.md"""
 
@@ -704,3 +705,32 @@ confidence = """confirmed"""
 negative = true
 note = """Screen-space sun shafts do exist under `TimeOfDay.xml` `<lightrays>` (`LightRaysColour` / `LightRaysIntensity` in `TimeOfDayA.xml`, two 8-tap radial blur passes) rather than a `GodRay` class, and bloom sums 5 mip levels (`Weight0..Weight4`); see `docs/specs/SKY_AND_TOD.md` Section 5."""
 source = """docs/specs/VFX_AND_PARTICLES.md; docs/specs/SKY_AND_TOD.md"""
+
+[[finding]]
+group = """Track data and scenery visibility"""
+base = """coloradoout.05367..05468.rmb.bin (H_DIFF_1); Kind-4 .pgeo Granny2 v7"""
+v4 = """same"""
+name = """H_DIFF_1 overhead powerlines opaque blend and uncompressed Granny2 v7 .gr2 layout"""
+what = """All 102 Colorado overhead powerline cable meshes (`coloradoout.05367..05468.rmb.bin`) bind `H_DIFF_1` as an opaque shader (`Blend::kOpaque`), not alpha-to-coverage (`Blend::kCoverage`). Uncompressed 32-bit big-endian Granny2 v7 payloads inside Kind-4 `.pgeo` animated props start with the 16-byte BE magic (`B5 95 11 0E ...`), locate the 44-byte section header table at `0x20 + sections_rel`, resolve pointers via 12-byte `(src_off, dst_sec, dst_off)` relocations, and store `TrackGroups` at `FileInfo +0x44/+0x48` and `Animations` at `+0x4C/+0x50` (with animation `Duration` at `+4` and `TimeStep` at `+8`)."""
+how = """Material shader audit against `docs/formats/WORLD_MATERIALS.md` and binary parsing of retail Kind-4 `.pgeo` assets verified by `world_material_constants_tests`."""
+confidence = """confirmed"""
+source = """docs/formats/WORLD_MATERIALS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """0x832FE790 (phys_root)"""
+v4 = """0x833ECF6C (phys_root), sub_82413E60, sub_82655EC0, sub_82A5B920, sub_82A5B2F0, sub_82A5ADE8, sub_82A59F40, sub_82A5A130, sub_82A561E0, sub_82570D30, sub_82A56C20"""
+name = """TU4 CWorldCollObjMan active pool layout and intact-root vs shattered-shard render binding"""
+what = """In TU4, `phys_root` lives at `0x833ECF6C` and `CWorldCollObjMan*` at `*(phys_root + 72)` (`sub_82413E60` -> `sub_82655EC0`). The manager stores a `u32[12]` active slot bitmask at `+49184`, `active_count` (`<= 384`) at `+49232`, `CPhysicsDefinitionList*` at `+49304`, render-instance pool at `+49332`, 128-bit render-slot mask at `+49844`, and 128-byte `CWorldCollObj` entries at `+32 + 128 * slot` (`+4` `render_inst`, `+32/+48/+64` 3x3 basis rows, `+80` world position, `+108` `parent_world_object_id`, `+120` flags where bit 1 is `PENDING_DESTROY`, `+121` `render_slot_index`, `+122` `u16 global_index`, `+124` `u16 child_index`). Crucially, `sub_82A5A130` -> `sub_82A561E0` binds `render_inst` (`+4 != 0`) and `render_slot_index < 128` not only for shattered debris shards spawned by `sub_82A5ADE8` (`child_index != 0xFFFF`), but also for intact nearby root collidable props activated by `sub_82A59F40` (`0x82A5A7D0` -> `0x82A5A130`); native debris bridging therefore emits child shards immediately while waiting until Havok displaces or tilts an intact root body before hiding the static world prop and drawing dynamic debris."""
+how = """Generated TU4 PPC code inspection of `sub_82A5ADE8`, `sub_82A59F40`, `sub_82A5A130`, and `sub_82A561E0`, verified live on `biome_maintown_golden` and `race_05_mid_drive`."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
+
+[[finding]]
+group = """Placements and routes"""
+v4 = """Colorado kind-3 .pgeo tiles (3,556 static + 5 CSplineCrowd: __R00G00446/488/523/542/549.pgeo)"""
+name = """TU4 kind-3 .pgeo static route-filtered crowds vs CSplineCrowd bezier tiles"""
+what = """Colorado ships `3,556` static kind-3 crowd `.pgeo` tiles storing 12-byte spectator records (`u16x3` quantized position, `u8` yaw, `u8` crowdclass/flags, `u8` `extra_flag`, `u8x3` `lm_rgb` baked lightmap tint) that are strictly filtered by active `RouteId` (e.g. `routes = [0]` for free roam, `routes = [151]` on `__R00G01340..1344` for `FESTIVAL_REDS_003`, `routes = [136, 205, 209]` on `__R00G00271..273` for the Red Bull showcase); bypassing route filtering leaks ~200 showcase spectators into free roam and midnight town. The 5 festival kind-3 tiles whose static record count is `0` (`__R00G00446`, `__R00G00488`, `__R00G00523`, `__R00G00542`, `__R00G00549`) are walking crowd bezier splines (`CSplineCrowd`) with arc-length lookup tables rather than static multi-block crowd records."""
+how = """Binary inspection of all 3,561 Colorado kind-3 `.pgeo` tiles in `bin.zip` and live route-filter lockstep verification (`suite_01_freeroam`, `suite_03_biomes`, `suite_04_race`)."""
+confidence = """confirmed"""
+source = """shift-engine libs/fh1data/src/pgeo_header.cpp; shift-engine libs/world/src/world_crowd_skinning.cpp; shift-engine libs/world/src/open_world_async_streamer.cpp"""

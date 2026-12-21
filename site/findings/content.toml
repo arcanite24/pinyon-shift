@@ -25,7 +25,7 @@ how = """Read-only survey of the tables; a patched database merged in free roam;
 confidence = """confirmed"""
 note = """Car and upgrade prices, the Autoshow recommendation and `IsUnicorn` edits have been tried in game; payouts, the XP curve and wristband points are read from the schema (`festival_pacing` changes them but no route has finished a race with it yet)."""
 issue = """#478, #491, #895"""
-source = """docs/NATIVE_PORT_BACKLOG.md Where the code stands, NP-10.2; docs/FEATURE_BACKLOG.md FB-12, FB-12.2, FB-12.3, FB-12.16; docs/TITLE_UPDATE_V4_BACKLOG.md What v4 adds"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md Where the code stands, NP-10.2; docs/FEATURE_BACKLOG.md FB-12, FB-12.2, FB-12.3, FB-12.16; docs/TITLE_UPDATE_V4_BACKLOG.md What v4 adds"""
 
 [[finding]]
 group = """Game database"""
@@ -35,7 +35,7 @@ name = """tunable settings and traffic density"""
 what = """The game's `.ini` tunables (`GameTunableSettings.ini`, `PhysicsSettings.ini`) are plain Section/Key value pairs. Free-roam traffic density comes from `AIOpenWorld.xml`; emptying it removes the traffic. Its `Density` ids are the `traffic_density` tags of the road graph (`colorado.nav`), each with a min and max scaled by a time-of-day factor, a speed in mph and optional spawn distances; `GlobalRegistry.xml` holds the `AI/Traffic` and `AI/Spawning` tunables (population caps, spawn distances and intervals, speeds, avoidance). See the world records "road graph (colorado.nav)" and "traffic population"."""
 how = """Merging edited members into the game files and driving in free roam."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md Where the code stands, NP-10.2"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md Where the code stands, NP-10.2"""
 
 [[finding]]
 group = """Game database"""
@@ -640,7 +640,7 @@ how = """Listing of all 2,400 extracted files; `FMV_02` played cleanly for 50 s 
 confidence = """confirmed"""
 note = """The cause of the colours is probable; FMV_02's role is a guess."""
 negative = true
-source = """docs/NATIVE_PORT_BACKLOG.md NP-2.9"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-2.9"""
 
 # --- Event restrictions --------------------------------------------------
 

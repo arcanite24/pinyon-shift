@@ -1178,9 +1178,19 @@ bool IsNativeFmvAudioActive() {
 void SetNativeAudioEngineSource(NativeFmvAudioFn fn, void* user) {
   State& s = S();
   std::lock_guard lock(s.native_engine_mutex);
-  s.native_engine_fn = fn;
-  s.native_engine_user = user;
-  s.native_engine_active.store(fn != nullptr, std::memory_order_release);
+  if (fn != nullptr) {
+    s.native_engine_fn = fn;
+    s.native_engine_user = user;
+    s.native_engine_active.store(true, std::memory_order_release);
+  } else {
+    // Keep fn/user attached while native_engine_fade_ ramps 1.0 -> 0.0 over 2 blocks (10.6 ms);
+    // Uninstall passes user == nullptr with fn == nullptr after shutting down to clear the callback.
+    s.native_engine_active.store(false, std::memory_order_release);
+    if (user == nullptr) {
+      s.native_engine_fn = nullptr;
+      s.native_engine_user = nullptr;
+    }
+  }
 }
 
 bool IsNativeAudioEngineActive() {

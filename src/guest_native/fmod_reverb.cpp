@@ -52,6 +52,7 @@ namespace {
 constexpr bool kV4 = pinyon_shift::fh1::kTitleUpdateV4;
 
 bool Enabled() {
+  if (IsNativeAudioEngineActive()) return true;
   if (!REXCVAR_GET(pinyon_shift_fmod_reverb)) return true;
   return REXCVAR_GET(pinyon_shift_fmod_reverb_mode) != "guest";
 }
@@ -163,8 +164,9 @@ bool ReverbNativeOrBypass(PPCContext& ctx, uint8_t* base) {
   if (input == 0 || output == 0 || bytes == 0 || bytes > (1u << 20)) {
     return false;  // the original handles it
   }
-  const bool dry_only =
-      !REXCVAR_GET(pinyon_shift_fmod_reverb) || REXCVAR_GET(pinyon_shift_fmod_reverb_mode) == "off";
+  const bool dry_only = IsNativeAudioEngineActive() ||
+                        !REXCVAR_GET(pinyon_shift_fmod_reverb) ||
+                        REXCVAR_GET(pinyon_shift_fmod_reverb_mode) == "off";
   if (dry_only || channels == 0 || channels > 6u) {
     if (input != output) std::memmove(Host(base, output), Host(base, input), bytes);
     ctx.r3.u64 = 0;

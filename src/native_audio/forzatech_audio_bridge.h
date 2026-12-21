@@ -43,12 +43,16 @@ struct OtherCarInput {
   uint8_t is_traffic = 0;
   uint8_t archetype = 0;
   uint8_t surface_group = 0;
+  std::string media_name;
+  float idle_rpm = 850.0f;
+  float redline_rpm = 7000.0f;
 };
 
 struct DrivingAudioInput {
   bool valid_driving = false;
   bool pure_driving = false;
   bool is_paused = false;
+  bool is_rewinding = false;
   bool in_race = false;
   bool pre_event = false;
   bool vo_ducking = false;
@@ -61,6 +65,10 @@ struct DrivingAudioInput {
   float velocity[3]{};
   float right[3]{1.0f, 0.0f, 0.0f};
   float forward[3]{0.0f, 0.0f, 1.0f};
+  float camera_position[3]{};
+  float camera_right[3]{1.0f, 0.0f, 0.0f};
+  float camera_forward[3]{0.0f, 0.0f, 1.0f};
+  bool has_camera_pose = false;
   double rpm = 850.0;
   double idle_rpm = 850.0;
   double redline_rpm = 7000.0;
@@ -119,12 +127,27 @@ struct RadioHudSnapshot {
   int32_t station_id = -1;
   bool off = true;
   bool popup_visible = false;
+  bool is_press = false;
   float popup_alpha = 0.0f;
   char station_name[48]{};
   char track[96]{};
   char artist[96]{};
 };
 bool GetRadioHudSnapshot(RadioHudSnapshot& out);
+
+struct AudioDebugUiSnapshot {
+  bool enabled = false;
+  bool ready = false;
+  bool active = false;
+  bool has_stats = false;
+  uint64_t blocks_rendered = 0u;
+  float peak = 0.0f;
+  float avg_block_ms = 0.0f;
+  char active_car[64]{};
+  char now_playing[128]{};
+};
+void GetAudioDebugUiSnapshot(AudioDebugUiSnapshot& out);
+void PressRadioFromUi(int dir);
 
 bool IsReady();
 bool IsActive();

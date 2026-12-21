@@ -2,15 +2,14 @@
 
 #include <cstdint>
 
-// Guest addresses in host code are written as their base-disc (0.0.0.10)
-// values and wrapped in FH1_ADDR. A title-update v4 build translates them at
-// compile time through the generated table in fh1_v4_addresses.inc
-// (tools/generate-fh1-v4-addresses.py); an address without a verified v4
-// mapping fails to compile instead of pointing at unrelated code.
+// FH1 TU4 (0.0.4.10) is the single required target executable.
+// Legacy base-disc addresses passed to FH1_ADDR(base) are translated at compile
+// time to their verified TU4 virtual addresses via fh1_v4_addresses.inc; any
+// unmapped address fails to compile. New TU4 code should use verified TU4
+// virtual addresses directly.
 
 namespace pinyon_shift::fh1 {
 
-#if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4
 struct GuestAddressPair {
   uint32_t base;
   uint32_t v4;
@@ -24,35 +23,15 @@ consteval uint32_t GuestAddress(uint32_t base) {
   for (const auto& pair : kV4GuestAddresses) {
     if (pair.base == base) return pair.v4;
   }
-  // Reaching this in a constant evaluation is a compile error.
-  throw "guest address has no verified v4 mapping; run tools/generate-fh1-v4-addresses.py";
+  throw "guest address has no verified TU4 mapping";
 }
-#else
-consteval uint32_t GuestAddress(uint32_t base) { return base; }
-#endif
+
+inline constexpr bool kTitleUpdateV4 = true;
+
+// Native TU4 input actions that resume from the pause menu.
+inline constexpr uint32_t kResumeActionBack = 96;
+inline constexpr uint32_t kResumeActionStart = 104;
 
 }  // namespace pinyon_shift::fh1
 
 #define FH1_ADDR(base) (::pinyon_shift::fh1::GuestAddress(base))
-
-// Addresses used only by base-disc features that the v4 title update replaces
-// natively (the base-disc Rally adapter). They are 0 in a v4 build, where
-// those features must stay disabled; see kTitleUpdateV4.
-#if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4
-#define FH1_BASE_ONLY_ADDR(base) (0u)
-#else
-#define FH1_BASE_ONLY_ADDR(base) (::pinyon_shift::fh1::GuestAddress(base))
-#endif
-
-namespace pinyon_shift::fh1 {
-#if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4
-inline constexpr bool kTitleUpdateV4 = true;
-#else
-inline constexpr bool kTitleUpdateV4 = false;
-#endif
-
-// Native input actions that resume from the pause menu. v4 inserts an input
-// action, so both move up by one (its pause handler compares 96/104).
-inline constexpr uint32_t kResumeActionBack = kTitleUpdateV4 ? 96 : 95;
-inline constexpr uint32_t kResumeActionStart = kTitleUpdateV4 ? 104 : 103;
-}  // namespace pinyon_shift::fh1

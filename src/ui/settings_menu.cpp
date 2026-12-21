@@ -18,6 +18,7 @@
 
 #include <rex/audio/downmix.h>
 #include <rex/input/dualsense.h>
+#include <rex/input/input_system.h>
 #include <rex/input/pad_remap.h>
 #include <rex/input/sdl/sdl_input_driver.h>
 #include <rex/input/sdl/joystick_mapping.h>
@@ -31,6 +32,7 @@
 #include "cheats_travel.h"
 #include "config/default_keys.h"
 #include "mod/mod_host.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "pinyon_shift_diagnostics.h"
 #include "pinyon_shift_runtime_hooks.h"
 #include "ui/music.h"
@@ -218,8 +220,6 @@ class SettingsPages : public std::enable_shared_from_this<SettingsPages> {
   std::unique_ptr<MenuScreen> Mods();
   std::unique_ptr<MenuScreen> Cheats();
   std::unique_ptr<MenuScreen> ModActions();
-  std::unique_ptr<MenuScreen> Rally();
-  std::unique_ptr<MenuScreen> ConfirmRallyRetirement();
 
  public:
   std::unique_ptr<MenuScreen> Trainer();
@@ -394,16 +394,54 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
   std::vector<MenuRow> rows;
   // An Android activity is always full screen on its one display.
 #if !defined(__ANDROID__)
-  rows.push_back(Toggle("FULLSCREEN", "fullscreen"));
-  rows.push_back(Setting("MONITOR",
-                         {{"DEFAULT", {{"monitor", "0"}}},
-                          {"1", {{"monitor", "1"}}},
-                          {"2", {{"monitor", "2"}}},
-                          {"3", {{"monitor", "3"}}}}));
+  rows.push_back(Setting("DISPLAY MODE",
+                         {{"BORDERLESS", {{"display_mode", "\"borderless\""}, {"fullscreen", "true"}}},
+                          {"EXCLUSIVE FULLSCREEN",
+                           {{"display_mode", "\"fullscreen\""}, {"fullscreen", "true"}}},
+                          {"WINDOWED", {{"display_mode", "\"windowed\""}, {"fullscreen", "false"}}}}));
+  {
+    std::vector<Choice> monitors = {{"DEFAULT", {{"monitor", "0"}}}};
+    const auto displays = services_.enumerate_displays
+                              ? services_.enumerate_displays()
+                              : std::vector<rex::ui::Window::DisplayMonitorInfo>{};
+    if (!displays.empty()) {
+      for (const auto& d : displays) {
+        std::string name = Upper(d.name);
+        if (name.size() > 26) name.resize(26);
+        monitors.push_back(
+            {std::to_string(d.index) + ": " + name, {{"monitor", std::to_string(d.index)}}});
+      }
+    } else {
+      for (int i = 1; i <= 3; ++i) {
+        monitors.push_back({std::to_string(i), {{"monitor", std::to_string(i)}}});
+      }
+    }
+    rows.push_back(Setting("MONITOR", std::move(monitors)));
+  }
+  {
+    std::vector<Choice> rates = {{"DESKTOP", {{"host_display_refresh_rate", "0.0"}}}};
+    std::vector<int> hz_list;
+    if (services_.current_display) {
+      const auto cur = services_.current_display();
+      for (const auto& m : cur.modes) {
+        const int hz = int(std::lround(m.refresh_hz));
+        if (hz >= 30 && std::find(hz_list.begin(), hz_list.end(), hz) == hz_list.end()) {
+          hz_list.push_back(hz);
+        }
+      }
+    }
+    if (hz_list.empty()) hz_list = {60, 120, 144, 165, 240};
+    std::sort(hz_list.begin(), hz_list.end());
+    for (int hz : hz_list) {
+      rates.push_back({std::to_string(hz) + " HZ",
+                       {{"host_display_refresh_rate", std::to_string(hz) + ".0"}}});
+    }
+    rows.push_back(Setting("REFRESH RATE", std::move(rates)));
+  }
   std::vector<Choice> sizes = {{"DEFAULT", {{"window_width", "0"}, {"window_height", "0"}}}};
   for (const auto& [width, height] : {std::pair{1280, 720}, std::pair{1600, 900},
                                       std::pair{1920, 1080}, std::pair{2560, 1440},
-                                      std::pair{3840, 2160}}) {
+                                      std::pair{3440, 1440}, std::pair{3840, 2160}}) {
     sizes.push_back({std::to_string(width) + "X" + std::to_string(height),
                      {{"window_width", std::to_string(width)},
                       {"window_height", std::to_string(height)}}});
@@ -464,7 +502,31 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
       rows.push_back(Setting(labels[i], std::move(amounts)));
     }
   }
-  rows.push_back(Toggle("VSYNC", "vsync"));
+  {
+    const uint32_t mask = services_.supported_present_modes
+                              ? services_.supported_present_modes()
+                              : (rex::ui::Presenter::kPresentModeImmediate |
+                                 rex::ui::Presenter::kPresentModeFifo |
+                                 rex::ui::Presenter::kPresentModeMailbox |
+                                 rex::ui::Presenter::kPresentModeFifoRelaxed);
+    std::vector<Choice> vsync_choices;
+    if (mask & rex::ui::Presenter::kPresentModeImmediate) {
+      vsync_choices.push_back(
+          {"OFF (VRR)", {{"present_vsync_mode", "\"off\""}, {"vsync", "false"}}});
+    } else {
+      vsync_choices.push_back({"OFF", {{"present_vsync_mode", "\"off\""}, {"vsync", "false"}}});
+    }
+    vsync_choices.push_back({"ON (FIFO)", {{"present_vsync_mode", "\"on\""}, {"vsync", "true"}}});
+    if (mask & rex::ui::Presenter::kPresentModeMailbox) {
+      vsync_choices.push_back(
+          {"FAST (MAILBOX)", {{"present_vsync_mode", "\"mailbox\""}, {"vsync", "true"}}});
+    }
+    if (mask & rex::ui::Presenter::kPresentModeFifoRelaxed) {
+      vsync_choices.push_back(
+          {"ADAPTIVE", {{"present_vsync_mode", "\"adaptive\""}, {"vsync", "false"}}});
+    }
+    rows.push_back(Setting("VSYNC MODE", std::move(vsync_choices)));
+  }
   // How the rendered image is scaled to the window: FSR 1 and CAS keep 2x
   // on a 4K display and 3x on 1440p sharp where bilinear blurs. The page's
   // note gives both sizes. Temporal upscalers (UP-8.1) are offered when
@@ -955,12 +1017,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                                      {"pinyon_shift_fh1_env_map_rate", "0.25"},
                                      {"fh1_untile_predicated_tiling", "true"},
                                      {"vulkan_texture_max_size", "256"}});
-  const bool native_active = SameValue(Unquote(Saved("pinyon_shift_native_renderer")), "native");
+  const bool native_active = !SameValue(Unquote(Saved("pinyon_shift_native_renderer")), "xenos");
   {
     MenuRow renderer_row = Setting(
         "3D RENDERER",
-        {{"XENOS", {{"pinyon_shift_native_renderer", "\"xenos\""}}},
-         {"NATIVE FORZATECH", {{"pinyon_shift_native_renderer", "\"native\""}}}});
+        {{"NATIVE FORZATECH", {{"pinyon_shift_native_renderer", "\"native\""}}},
+         {"XENOS", {{"pinyon_shift_native_renderer", "\"xenos\""}}}});
     auto base_adjust = std::move(renderer_row.adjust);
     renderer_row.adjust = [self = shared_from_this(), base = std::move(base_adjust)](int dir) {
       base(dir);
@@ -971,69 +1033,145 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     rows.push_back(std::move(renderer_row));
   }
 
-  auto make_resolution_row = [&]() {
-    std::vector<Choice> scales;
-    constexpr int kMaxScale = 4;
-    for (int scale = 1; scale <= kMaxScale; ++scale) {
-      const std::string value = std::to_string(scale);
-      scales.push_back({value + "X",
-                        {{"draw_resolution_scale_x", value}, {"draw_resolution_scale_y", value}}});
-    }
-    MenuRow resolution = Setting("RESOLUTION SCALE", std::move(scales));
-    if (services_.draw_resolution_scale) {
-      resolution.restart_pending = [this] {
-        return std::to_string(services_.draw_resolution_scale()) !=
-               Unquote(Saved("draw_resolution_scale_x"));
-      };
-    }
-    return resolution;
-  };
-
-  auto append_shared_post_rows = [&]() {
-    rows.push_back(Setting("POST-PROCESS AA",
-                           {{"OFF", {{"swap_post_effect", "\"none\""}}},
-                            {"FXAA", {{"swap_post_effect", "\"fxaa\""}}},
-                            {"FXAA EXTREME", {{"swap_post_effect", "\"fxaa_extreme\""}}},
-                            {"SMAA 1X", {{"swap_post_effect", "\"smaa\""}}}}));
-    std::vector<Choice> luts = {{"OFF", {{"scene_lut_path", "\"\""}}}};
-    std::vector<std::filesystem::path> files;
-    std::error_code error;
-    const std::filesystem::path root = services_.mods_root.parent_path() / "luts";
-    for (auto it = std::filesystem::directory_iterator(root, error);
-         !error && it != std::filesystem::directory_iterator(); it.increment(error)) {
-      std::string extension = rex::path_to_utf8(it->path().extension());
-      std::transform(extension.begin(), extension.end(), extension.begin(),
-                     [](unsigned char c) { return char(std::tolower(c)); });
-      if (it->is_regular_file(error) && extension == ".cube") files.push_back(it->path());
-    }
-    std::sort(files.begin(), files.end());
-    for (const auto& file : files) {
-      std::string path = rex::path_to_utf8(file);
-      std::replace(path.begin(), path.end(), '\\', '/');
-      luts.push_back({Upper(rex::path_to_utf8(file.stem())),
-                      {{"scene_lut_path", config::Quote(path)}}});
-    }
-    rows.push_back(Setting("COLOUR LUT", std::move(luts)));
-    std::vector<Choice> strengths;
-    for (int strength : {25, 50, 75, 100}) {
-      strengths.push_back(
-          {std::to_string(strength) + "%", {{"scene_lut_strength", std::to_string(strength)}}});
-    }
-    rows.push_back(Setting("LUT STRENGTH", std::move(strengths)));
-  };
-
   if (native_active) {
-    rows.push_back(Setting("QUALITY PRESET",
-                           {{"RETAIL PURE", {{"pinyon_shift_native_renderer_quality", "4"}}},
-                            {"LOW", {{"pinyon_shift_native_renderer_quality", "0"}}},
-                            {"MEDIUM", {{"pinyon_shift_native_renderer_quality", "1"}}},
-                            {"HIGH", {{"pinyon_shift_native_renderer_quality", "2"}}},
-                            {"ULTRA", {{"pinyon_shift_native_renderer_quality", "3"}}}}));
-    rows.push_back(Setting("MSAA",
-                           {{"1X", {{"pinyon_shift_native_renderer_msaa", "1"}}},
-                            {"2X", {{"pinyon_shift_native_renderer_msaa", "2"}}},
-                            {"4X", {{"pinyon_shift_native_renderer_msaa", "4"}}}}));
-    rows.push_back(make_resolution_row());
+    const std::string saved_eff = Unquote(Saved("present_effect"));
+    const bool temporal_aa_active = SameValue(saved_eff, "dlss") || SameValue(saved_eff, "fsr2") ||
+                                    SameValue(saved_eff, "fsr3") || SameValue(saved_eff, "taa");
+    const std::string managed_label =
+        "MANAGED (" + Upper(saved_eff.empty() ? "UPSCALER" : saved_eff) + ")";
+
+    // 1. Target Output Resolution (replaces legacy 1X..4X Xenos Resolution Scale!)
+    {
+      std::vector<Choice> targets = {
+          {"DESKTOP / NATIVE",
+           {{"pinyon_shift_native_target_width", "0"},
+            {"pinyon_shift_native_target_height", "0"}}}};
+      std::vector<std::pair<uint32_t, uint32_t>> res_list = {
+          {1280, 720}, {1920, 1080}, {2560, 1440}, {2560, 1600},
+          {3440, 1440}, {3840, 2160}, {5120, 1440}};
+      if (services_.current_display) {
+        const auto cur = services_.current_display();
+        for (const auto& m : cur.modes) {
+          if (m.width >= 1280 && m.height >= 720) {
+            const std::pair<uint32_t, uint32_t> p{m.width, m.height};
+            if (std::find(res_list.begin(), res_list.end(), p) == res_list.end()) {
+              res_list.push_back(p);
+            }
+          }
+        }
+      }
+      std::sort(res_list.begin(), res_list.end());
+      for (const auto& [rw, rh] : res_list) {
+        targets.push_back({std::to_string(rw) + "X" + std::to_string(rh),
+                           {{"pinyon_shift_native_target_width", std::to_string(rw)},
+                            {"pinyon_shift_native_target_height", std::to_string(rh)}}});
+      }
+      rows.push_back(Setting("TARGET RESOLUTION", std::move(targets)));
+    }
+    rows.push_back(Setting("ASPECT RATIO",
+                           {{"AUTO", {{"pinyon_shift_native_aspect", "\"auto\""}}},
+                            {"16:9", {{"pinyon_shift_native_aspect", "\"16:9\""}}},
+                            {"16:10", {{"pinyon_shift_native_aspect", "\"16:10\""}}},
+                            {"21:9", {{"pinyon_shift_native_aspect", "\"21:9\""}}},
+                            {"32:9", {{"pinyon_shift_native_aspect", "\"32:9\""}}}}));
+
+    // 2. Unified Upscaler + Quality Mode + Render Scale %
+    {
+      std::vector<Choice> upscaler_choices = {{"OFF", {{"present_effect", "\"bilinear\""}}},
+                                              {"CAS", {{"present_effect", "\"cas\""}}},
+                                              {"FSR 1", {{"present_effect", "\"fsr\""}}}};
+      std::vector<rex::ui::UpscalerInfo> upscalers =
+          services_.upscalers ? services_.upscalers() : std::vector<rex::ui::UpscalerInfo>{};
+      std::stable_sort(upscalers.begin(), upscalers.end(),
+                       [](const auto& a, const auto& b) { return a.id < b.id; });
+      for (const auto& info : upscalers) {
+        if (info.kind != rex::ui::UpscalerKind::kTemporal ||
+            (!info.available && !SameValue(saved_eff, info.id))) {
+          continue;
+        }
+        std::string label = TemporalUpscalerLabel(info.id);
+        if (!info.available) label += " (UNAVAILABLE)";
+        upscaler_choices.push_back({label, {{"present_effect", "\"" + info.id + "\""}}});
+      }
+      const size_t up_idx = rows.size();
+      MenuRow up_row = Setting("UPSCALER", std::move(upscaler_choices));
+      auto base_adjust = std::move(up_row.adjust);
+      up_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), up_idx](int dir) {
+        base(dir);
+        auto next = self->Graphics();
+        next->SetFocus(up_idx);
+        self->host_ui_.ReplaceTop(std::move(next));
+      };
+      rows.push_back(std::move(up_row));
+    }
+    if (temporal_aa_active) {
+      const size_t qm_idx = rows.size();
+      MenuRow qm_row =
+          Setting("UPSCALER QUALITY",
+                  {{"NATIVE AA (100%)", {{"present_fsr_quality_mode", "\"nativeaa\""}}},
+                   {"QUALITY (67%)", {{"present_fsr_quality_mode", "\"quality\""}}},
+                   {"BALANCED (59%)", {{"present_fsr_quality_mode", "\"balanced\""}}},
+                   {"PERFORMANCE (50%)", {{"present_fsr_quality_mode", "\"performance\""}}},
+                   {"ULTRA PERF (33%)", {{"present_fsr_quality_mode", "\"ultra_performance\""}}},
+                   {"CUSTOM %", {{"present_fsr_quality_mode", "\"auto\""}}}});
+      auto base_adjust = std::move(qm_row.adjust);
+      qm_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), qm_idx](int dir) {
+        base(dir);
+        auto next = self->Graphics();
+        next->SetFocus(qm_idx);
+        self->host_ui_.ReplaceTop(std::move(next));
+      };
+      rows.push_back(std::move(qm_row));
+    }
+    if (!temporal_aa_active || SameValue(Unquote(Saved("present_fsr_quality_mode")), "auto")) {
+      std::vector<Choice> pcts;
+      for (int p : {50, 67, 75, 85, 100, 125, 150}) {
+        pcts.push_back(
+            {std::to_string(p) + "%", {{"pinyon_shift_native_render_scale_pct", std::to_string(p)}}});
+      }
+      rows.push_back(Setting("RENDER SCALE", std::move(pcts)));
+    }
+
+    // 3. Quality Preset (Retail Pure / Low / Medium / High / Ultra / Custom)
+    {
+      const size_t q_idx = rows.size();
+      MenuRow q_row = Setting("QUALITY PRESET",
+                              {{"RETAIL PURE", {{"pinyon_shift_native_renderer_quality", "4"}}},
+                               {"LOW", {{"pinyon_shift_native_renderer_quality", "0"}}},
+                               {"MEDIUM", {{"pinyon_shift_native_renderer_quality", "1"}}},
+                               {"HIGH", {{"pinyon_shift_native_renderer_quality", "2"}}},
+                               {"ULTRA", {{"pinyon_shift_native_renderer_quality", "3"}}},
+                               {"CUSTOM", {{"pinyon_shift_native_renderer_quality", "5"}}}});
+      auto base_adjust = std::move(q_row.adjust);
+      q_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), q_idx](int dir) {
+        base(dir);
+        auto next = self->Graphics();
+        next->SetFocus(q_idx);
+        self->host_ui_.ReplaceTop(std::move(next));
+      };
+      rows.push_back(std::move(q_row));
+    }
+
+    // 4. Smart AA Coupling (MSAA + Post-Process AA managed when temporal upscaler owns AA)
+    if (temporal_aa_active) {
+      MenuRow msaa_locked;
+      msaa_locked.label = "MSAA";
+      msaa_locked.value = [managed_label] { return managed_label; };
+      msaa_locked.enabled = [] { return false; };
+      rows.push_back(std::move(msaa_locked));
+    } else {
+      rows.push_back(Setting("MSAA",
+                             {{"1X", {{"pinyon_shift_native_renderer_msaa", "1"}}},
+                              {"2X", {{"pinyon_shift_native_renderer_msaa", "2"}}},
+                              {"4X", {{"pinyon_shift_native_renderer_msaa", "4"}}}}));
+    }
+
+    rows.push_back(Setting("ANISOTROPIC FILTERING",
+                           {{"1X", {{"pinyon_shift_native_anisotropy", "1"}}},
+                            {"2X", {{"pinyon_shift_native_anisotropy", "2"}}},
+                            {"4X", {{"pinyon_shift_native_anisotropy", "4"}}},
+                            {"8X", {{"pinyon_shift_native_anisotropy", "8"}}},
+                            {"16X", {{"pinyon_shift_native_anisotropy", "16"}}}}));
     rows.push_back(Setting("SHADOW RESOLUTION",
                            {{"1024", {{"pinyon_shift_native_renderer_shadow_size", "1024"}}},
                             {"2048", {{"pinyon_shift_native_renderer_shadow_size", "2048"}}},
@@ -1041,11 +1179,124 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     rows.push_back(Setting("SHADOW CASCADES",
                            {{"2", {{"pinyon_shift_native_renderer_shadow_cascades", "2"}}},
                             {"3", {{"pinyon_shift_native_renderer_shadow_cascades", "3"}}}}));
+    rows.push_back(Toggle("BLOOM", "pinyon_shift_native_bloom"));
+    rows.push_back(Toggle("DEPTH OF FIELD", "pinyon_shift_native_dof"));
     rows.push_back(Setting("RAY TRACING",
                            {{"OFF", {{"pinyon_shift_native_renderer_rt", "0"}}},
                             {"HYBRID", {{"pinyon_shift_native_renderer_rt", "1"}}},
                             {"PATH TRACE", {{"pinyon_shift_native_renderer_rt", "2"}}}}));
-    append_shared_post_rows();
+
+    // Granular Native graphics knobs (auto-switch preset to CUSTOM when adjusted).
+    auto add_custom_setting = [&](const char* label, std::vector<Choice> choices) {
+      for (auto& c : choices) {
+        c.values.push_back({"pinyon_shift_native_renderer_quality", "5"});
+      }
+      rows.push_back(Setting(label, std::move(choices)));
+    };
+    if (SameValue(Unquote(Saved("pinyon_shift_native_renderer_quality")), "5")) {
+      add_custom_setting("GTAO / SSAO",
+                         {{"OFF", {{"pinyon_shift_native_ssao", "0"}}},
+                          {"LOW", {{"pinyon_shift_native_ssao", "1"}}},
+                          {"MEDIUM", {{"pinyon_shift_native_ssao", "2"}}},
+                          {"HIGH", {{"pinyon_shift_native_ssao", "3"}}}});
+      add_custom_setting("CONTACT SHADOWS",
+                         {{"OFF", {{"pinyon_shift_native_contact_shadows", "false"}}},
+                          {"ON", {{"pinyon_shift_native_contact_shadows", "true"}}}});
+      add_custom_setting("SCREEN-SPACE REFLECTIONS",
+                         {{"OFF", {{"pinyon_shift_native_ssr", "0"}}},
+                          {"LOW", {{"pinyon_shift_native_ssr", "1"}}},
+                          {"HIGH", {{"pinyon_shift_native_ssr", "2"}}}});
+      add_custom_setting("VOLUMETRIC FOG",
+                         {{"OFF", {{"pinyon_shift_native_volumetric_fog", "0"}}},
+                          {"LOW", {{"pinyon_shift_native_volumetric_fog", "1"}}},
+                          {"HIGH", {{"pinyon_shift_native_volumetric_fog", "2"}}}});
+      add_custom_setting("SOFT SHADOWS (PCSS)",
+                         {{"OFF", {{"pinyon_shift_native_shadow_pcss", "false"}}},
+                          {"ON", {{"pinyon_shift_native_shadow_pcss", "true"}}}});
+      add_custom_setting("SHADOW DISTANCE",
+                         {{"DEFAULT", {{"pinyon_shift_native_shadow_distance", "0"}}},
+                          {"FAR", {{"pinyon_shift_native_shadow_distance", "1"}}},
+                          {"ULTRA", {{"pinyon_shift_native_shadow_distance", "2"}}}});
+      add_custom_setting("VELOCITY MOTION BLUR",
+                         {{"OFF", {{"pinyon_shift_native_velocity_blur", "0"}}},
+                          {"LOW", {{"pinyon_shift_native_velocity_blur", "1"}}},
+                          {"HIGH", {{"pinyon_shift_native_velocity_blur", "2"}}}});
+      add_custom_setting("VARIABLE RATE SHADING",
+                         {{"OFF", {{"pinyon_shift_native_vrs", "false"}}},
+                          {"ON", {{"pinyon_shift_native_vrs", "true"}}}});
+      add_custom_setting("TONEMAPPER",
+                         {{"HABLE (RETAIL)", {{"pinyon_shift_native_tonemapper", "0"}}},
+                          {"AGX", {{"pinyon_shift_native_tonemapper", "1"}}},
+                          {"GT FILMIC", {{"pinyon_shift_native_tonemapper", "2"}}},
+                          {"PBR NEUTRAL", {{"pinyon_shift_native_tonemapper", "3"}}}});
+      add_custom_setting("MODEL LOD",
+                         {{"LOW", {{"pinyon_shift_native_model_lod", "0"}}},
+                          {"MEDIUM", {{"pinyon_shift_native_model_lod", "1"}}},
+                          {"HIGH", {{"pinyon_shift_native_model_lod", "2"}}},
+                          {"ULTRA", {{"pinyon_shift_native_model_lod", "3"}}}});
+      add_custom_setting("DRAW DISTANCE",
+                         {{"LOW", {{"pinyon_shift_native_draw_distance", "0"}}},
+                          {"MEDIUM", {{"pinyon_shift_native_draw_distance", "1"}}},
+                          {"HIGH", {{"pinyon_shift_native_draw_distance", "2"}}},
+                          {"ULTRA", {{"pinyon_shift_native_draw_distance", "3"}}}});
+      add_custom_setting("TEXTURE RESOLUTION CAP",
+                         {{"FULL", {{"pinyon_shift_native_texture_cap", "0"}}},
+                          {"1024", {{"pinyon_shift_native_texture_cap", "1"}}},
+                          {"512", {{"pinyon_shift_native_texture_cap", "2"}}},
+                          {"256", {{"pinyon_shift_native_texture_cap", "3"}}}});
+      add_custom_setting("CAR DETAIL",
+                         {{"DEFAULT", {{"pinyon_shift_native_car_detail", "false"}}},
+                          {"ULTRA", {{"pinyon_shift_native_car_detail", "true"}}}});
+      add_custom_setting("MAX LOD",
+                         {{"OFF", {{"pinyon_shift_native_max_lod", "false"}}},
+                          {"ON", {{"pinyon_shift_native_max_lod", "true"}}}});
+      add_custom_setting("HEX TILING",
+                         {{"OFF", {{"pinyon_shift_native_hex_tiling", "false"}}},
+                          {"ON", {{"pinyon_shift_native_hex_tiling", "true"}}}});
+    }
+
+    if (temporal_aa_active) {
+      MenuRow ppaa_locked;
+      ppaa_locked.label = "POST-PROCESS AA";
+      ppaa_locked.value = [managed_label] { return managed_label; };
+      ppaa_locked.enabled = [] { return false; };
+      rows.push_back(std::move(ppaa_locked));
+    } else {
+      rows.push_back(Setting("POST-PROCESS AA",
+                             {{"OFF", {{"swap_post_effect", "\"none\""}}},
+                              {"FXAA", {{"swap_post_effect", "\"fxaa\""}}},
+                              {"FXAA EXTREME", {{"swap_post_effect", "\"fxaa_extreme\""}}},
+                              {"SMAA 1X", {{"swap_post_effect", "\"smaa\""}}}}));
+    }
+    // Colour LUT rows (shared)
+    {
+      std::vector<Choice> luts = {{"OFF", {{"scene_lut_path", "\"\""}}}};
+      std::vector<std::filesystem::path> files;
+      std::error_code error;
+      const std::filesystem::path root = services_.mods_root.parent_path() / "luts";
+      for (auto it = std::filesystem::directory_iterator(root, error);
+           !error && it != std::filesystem::directory_iterator(); it.increment(error)) {
+        std::string extension = rex::path_to_utf8(it->path().extension());
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char c) { return char(std::tolower(c)); });
+        if (it->is_regular_file(error) && extension == ".cube") files.push_back(it->path());
+      }
+      std::sort(files.begin(), files.end());
+      for (const auto& file : files) {
+        std::string path = rex::path_to_utf8(file);
+        std::replace(path.begin(), path.end(), '\\', '/');
+        luts.push_back({Upper(rex::path_to_utf8(file.stem())),
+                        {{"scene_lut_path", config::Quote(path)}}});
+      }
+      rows.push_back(Setting("COLOUR LUT", std::move(luts)));
+      std::vector<Choice> strengths;
+      for (int strength : {25, 50, 75, 100}) {
+        strengths.push_back(
+            {std::to_string(strength) + "%", {{"scene_lut_strength", std::to_string(strength)}}});
+      }
+      rows.push_back(Setting("LUT STRENGTH", std::move(strengths)));
+    }
+
     const size_t compare_idx = rows.size();
     {
       MenuRow cmp_row = Setting(
@@ -1073,7 +1324,34 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     auto note = [this, restart = RestartNote(rows)] {
       const std::string pending = restart ? restart() : std::string();
       if (!pending.empty()) return pending;
-      return ResolutionLine();
+      pinyon_shift::native_renderer::forzatech_bridge::NativeRenderUiSnapshot snap{};
+      pinyon_shift::native_renderer::forzatech_bridge::GetNativeRenderUiSnapshot(snap);
+      const auto cur =
+          services_.current_display ? services_.current_display()
+                                    : rex::ui::Window::DisplayMonitorInfo{};
+      const uint32_t ow = snap.output_w ? snap.output_w : cur.desktop_width;
+      const uint32_t oh = snap.output_h ? snap.output_h : cur.desktop_height;
+      const uint32_t rw = snap.render_w ? snap.render_w : ow;
+      const uint32_t rh = snap.render_h ? snap.render_h : oh;
+      const int pct = (oh > 0u) ? int(std::lround(100.0 * double(rh) / double(oh))) : 100;
+      const int hz = int(std::lround(cur.desktop_refresh_hz));
+      std::string mode = Upper(Unquote(Saved("display_mode")));
+      if (mode.empty()) mode = "BORDERLESS";
+      std::string eff = Upper(Unquote(Saved("present_effect")));
+      if (eff.empty() || eff == "BILINEAR") eff = "NATIVE";
+      char buf[256];
+      if (snap.vram_budget_bytes > 0u) {
+        const double used_gb = double(snap.vram_used_bytes) / (1024.0 * 1024.0 * 1024.0);
+        const double total_gb = double(snap.vram_budget_bytes) / (1024.0 * 1024.0 * 1024.0);
+        std::snprintf(buf, sizeof(buf),
+                      "OUT %uX%u @ %dHZ (%s) | REN %uX%u (%d%%) | %s | VRAM %.1f / %.1f GB",
+                      ow, oh, hz > 0 ? hz : 60, mode.c_str(), rw, rh, pct, eff.c_str(),
+                      used_gb, total_gb);
+      } else {
+        std::snprintf(buf, sizeof(buf), "OUT %uX%u @ %dHZ (%s) | REN %uX%u (%d%%) | %s",
+                      ow, oh, hz > 0 ? hz : 60, mode.c_str(), rw, rh, pct, eff.c_str());
+      }
+      return std::string(buf);
     };
     return std::make_unique<MenuScreen>("GRAPHICS", std::move(rows), std::move(note));
   }
@@ -1747,17 +2025,134 @@ std::unique_ptr<MenuScreen> SettingsPages::ControllerButtons() {
     rows.push_back(std::move(row));
   }
   rows.push_back(Toggle("INVERT LOOK", "pad_invert_right_stick_y"));
-  // Buttons held together that toggle the performance panel (F3 on a
-  // keyboard); the game does not see them while they are held.
-  rows.push_back(Setting("PERFORMANCE PANEL",
-                         {{"LS + RS", {{"pad_chord_debug_overlay", "\"LS+RS\""}}},
-                          {"BACK + RS", {{"pad_chord_debug_overlay", "\"BACK+RS\""}}},
-                          {"OFF", {{"pad_chord_debug_overlay", "\"\""}}}}));
-  // Opens these settings from a controller alone (Steam Deck, handhelds).
-  rows.push_back(Setting("SETTINGS MENU",
-                         {{"BACK + START", {{"pad_chord_game_menu", "\"BACK+START\""}}},
-                          {"LS + RS + START", {{"pad_chord_game_menu", "\"LS+RS+START\""}}},
-                          {"OFF", {{"pad_chord_game_menu", "\"\""}}}}));
+  // Buttons held together (or single paddles / L4 / R4) that trigger host
+  // shortcuts; press A/Enter on any row to capture a button, paddle, or chord.
+  auto add_chord_row = [&](const char* label, const char* cvar,
+                           std::vector<std::string> presets) {
+    MenuRow row;
+    row.label = label;
+    row.value = [this, cvar] {
+      const std::string raw = Unquote(Saved(cvar));
+      if (raw.empty()) return std::string("OFF");
+      const std::string pretty = rex::input::FormatPadChordDisplay(raw);
+      return pretty.empty() ? Upper(raw) : pretty;
+    };
+    row.adjust = [this, cvar, presets = std::move(presets)](int direction) {
+      const std::string cur = Upper(Unquote(Saved(cvar)));
+      size_t idx = presets.size();
+      for (size_t i = 0; i < presets.size(); ++i) {
+        if (Upper(presets[i]) == cur) {
+          idx = i;
+          break;
+        }
+      }
+      const size_t n = presets.size();
+      const size_t next =
+          idx < n ? (idx + n + (direction > 0 ? 1 : n - 1)) % n : (direction > 0 ? 0 : n - 1);
+      config_.Set(cvar, config::Quote(presets[next]));
+      rex::cvar::SetFlagByName(cvar, presets[next]);
+      Save();
+    };
+    row.activate = [self = shared_from_this(), label = std::string(label),
+                    cvar = std::string(cvar)] {
+      struct CaptureState {
+        enum class Phase { kWaitRest, kHoldChord };
+        Phase phase = Phase::kWaitRest;
+        rex::input::PadChordTerm peak;
+        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+        bool done = false;
+        ~CaptureState() {
+          if (auto* is = rex::input::InputSystem::Live()) {
+            is->SetChordCaptureSuppressed(false);
+          }
+        }
+      };
+      auto cap = std::make_shared<CaptureState>();
+      if (auto* is = rex::input::InputSystem::Live()) {
+        is->SetChordCaptureSuppressed(true);
+      }
+      auto prompt =
+          std::make_unique<MenuScreen>("PRESS PAD BUTTON / CHORD", std::vector<MenuRow>{});
+      prompt->set_body("Press any controller button, paddle (L4/R4/P1-P4), or chord for " + label +
+                       " and release to save. Backspace/Delete clears; Escape or 10s wait cancels.");
+      const MenuScreen* screen = prompt.get();
+      prompt->set_on_back([cap] {
+        cap->done = true;
+        if (auto* is = rex::input::InputSystem::Live()) {
+          is->SetChordCaptureSuppressed(false);
+        }
+      });
+      prompt->set_key_capture([self, screen, cvar, cap](int virtual_key) {
+        if (cap->done) return;
+        const auto key = rex::ui::VirtualKey(virtual_key);
+        if (key == rex::ui::VirtualKey::kEscape) {
+          cap->done = true;
+          if (auto* is = rex::input::InputSystem::Live()) is->SetChordCaptureSuppressed(false);
+          self->host_ui_.Finish(screen);
+          return;
+        }
+        if (key == rex::ui::VirtualKey::kBack || key == rex::ui::VirtualKey::kDelete) {
+          cap->done = true;
+          if (auto* is = rex::input::InputSystem::Live()) is->SetChordCaptureSuppressed(false);
+          self->config_.Set(cvar, config::Quote(""));
+          rex::cvar::SetFlagByName(cvar, "");
+          self->Save();
+          self->host_ui_.Finish(screen);
+        }
+      });
+      prompt->set_tick([self, screen, cvar, cap]() {
+        if (cap->done) return;
+        const auto elapsed = std::chrono::steady_clock::now() - cap->started;
+        if (elapsed > std::chrono::seconds(10)) {
+          cap->done = true;
+          if (auto* is = rex::input::InputSystem::Live()) is->SetChordCaptureSuppressed(false);
+          self->host_ui_.Finish(screen);
+          return;
+        }
+        auto* is = rex::input::InputSystem::Live();
+        if (!is) return;
+        rex::input::PadExtraState extra = {};
+        if (is->GetHostPadExtraState(0, &extra) != 0u) return;
+        constexpr uint8_t kTrigThres = 30;
+        const bool any_down = extra.extra_buttons != 0 || extra.raw_buttons != 0 ||
+                              extra.raw_xbuttons != 0 || extra.left_trigger > kTrigThres ||
+                              extra.right_trigger > kTrigThres;
+        if (cap->phase == CaptureState::Phase::kWaitRest) {
+          if (!any_down) {
+            cap->phase = CaptureState::Phase::kHoldChord;
+          }
+          return;
+        }
+        if (any_down) {
+          cap->peak.extra_buttons |= extra.extra_buttons;
+          cap->peak.raw_buttons |= extra.raw_buttons;
+          cap->peak.xbuttons |= extra.raw_xbuttons;
+          if (extra.left_trigger > kTrigThres) cap->peak.left_trigger = true;
+          if (extra.right_trigger > kTrigThres) cap->peak.right_trigger = true;
+          return;
+        }
+        if (!cap->peak.empty()) {
+          const std::string chord = rex::input::FormatPadChordTerm(cap->peak);
+          if (!chord.empty()) {
+            cap->done = true;
+            is->SetChordCaptureSuppressed(false);
+            self->config_.Set(cvar, config::Quote(chord));
+            rex::cvar::SetFlagByName(cvar, chord);
+            self->Save();
+            self->host_ui_.Finish(screen);
+          }
+        }
+      });
+      self->host_ui_.Push(std::move(prompt));
+    };
+    rows.push_back(std::move(row));
+  };
+  add_chord_row("PERFORMANCE PANEL", "pad_chord_debug_overlay", {"LS+RS", "BACK+RS", ""});
+  add_chord_row("SETTINGS MENU", "pad_chord_game_menu", {"BACK+START", "LS+RS+START", ""});
+  add_chord_row("TOGGLE 3D RENDERER", "pad_chord_renderer_toggle",
+                {"", "L4", "R4", "BACK+LS", "BACK+RB", "LB+RB"});
+  add_chord_row("CAPTURE XENOS + NATIVE", "pad_chord_renderer_capture",
+                {"", "R4", "L4", "BACK+LB", "BACK+Y", "LS+RS+BACK"});
   MenuRow reset;
   reset.label = "RESET TO DEFAULT";
   reset.activate = [this] {
@@ -2313,6 +2708,139 @@ std::unique_ptr<MenuScreen> SettingsPages::Controls() {
     };
     rows.push_back(std::move(row));
   }
+  static constexpr std::tuple<const char*, const char*, const char*> kHostBinds[] = {
+      {"TOGGLE 3D RENDERER", "bind_renderer_toggle", "pad_chord_renderer_toggle"},
+      {"CAPTURE XENOS + NATIVE", "bind_renderer_capture", "pad_chord_renderer_capture"},
+  };
+  for (const auto& [label, key_cvar, pad_cvar] : kHostBinds) {
+    MenuRow row;
+    row.label = label;
+    row.value = [this, key_cvar, pad_cvar] {
+      std::string keys = Upper(Saved(key_cvar));
+      for (size_t at = keys.find(','); at != std::string::npos; at = keys.find(',', at + 3)) {
+        keys.replace(at, 1, " / ");
+      }
+      const std::string raw_pad = Unquote(Saved(pad_cvar));
+      const std::string pad =
+          raw_pad.empty() ? std::string{} : rex::input::FormatPadChordDisplay(raw_pad);
+      if (!keys.empty() && !pad.empty()) return keys + " / PAD: " + pad;
+      if (!keys.empty()) return keys;
+      if (!pad.empty()) return std::string("PAD: ") + pad;
+      return std::string("NONE");
+    };
+    row.activate = [self = shared_from_this(), label = std::string(label),
+                    key_cvar = std::string(key_cvar), pad_cvar = std::string(pad_cvar)] {
+      struct CaptureState {
+        enum class Phase { kWaitRest, kHoldChord };
+        Phase phase = Phase::kWaitRest;
+        rex::input::PadChordTerm peak;
+        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+        bool done = false;
+        ~CaptureState() {
+          if (auto* is = rex::input::InputSystem::Live()) {
+            is->SetChordCaptureSuppressed(false);
+          }
+        }
+      };
+      auto cap = std::make_shared<CaptureState>();
+      if (auto* is = rex::input::InputSystem::Live()) {
+        is->SetChordCaptureSuppressed(true);
+      }
+      auto prompt =
+          std::make_unique<MenuScreen>("PRESS A KEY OR PAD BUTTON", std::vector<MenuRow>{});
+      prompt->set_body("Press a key OR controller button/paddle (L4/R4/P1-P4)/chord for " + label +
+                       ". Backspace clears key; Delete clears both; Escape or 10s wait cancels.");
+      const MenuScreen* screen = prompt.get();
+      prompt->set_on_back([cap] {
+        cap->done = true;
+        if (auto* is = rex::input::InputSystem::Live()) {
+          is->SetChordCaptureSuppressed(false);
+        }
+      });
+      prompt->set_key_capture([self, screen, key_cvar, pad_cvar, cap](int virtual_key) {
+        if (cap->done) return;
+        const auto key = rex::ui::VirtualKey(virtual_key);
+        if (key == rex::ui::VirtualKey::kEscape) {
+          cap->done = true;
+          if (auto* is = rex::input::InputSystem::Live()) is->SetChordCaptureSuppressed(false);
+          self->host_ui_.Finish(screen);
+          return;
+        }
+        if (key == rex::ui::VirtualKey::kBack) {
+          cap->done = true;
+          if (auto* is = rex::input::InputSystem::Live()) is->SetChordCaptureSuppressed(false);
+          self->config_.Set(key_cvar, config::Quote(""));
+          rex::cvar::SetFlagByName(key_cvar, "");
+          self->Save();
+          self->host_ui_.Finish(screen);
+          return;
+        }
+        if (key == rex::ui::VirtualKey::kDelete) {
+          cap->done = true;
+          if (auto* is = rex::input::InputSystem::Live()) is->SetChordCaptureSuppressed(false);
+          self->config_.Set(key_cvar, config::Quote(""));
+          rex::cvar::SetFlagByName(key_cvar, "");
+          self->config_.Set(pad_cvar, config::Quote(""));
+          rex::cvar::SetFlagByName(pad_cvar, "");
+          self->Save();
+          self->host_ui_.Finish(screen);
+          return;
+        }
+        const std::string key_name = rex::ui::VirtualKeyToString(key);
+        if (key_name.empty()) {
+          return;
+        }
+        cap->done = true;
+        if (auto* is = rex::input::InputSystem::Live()) is->SetChordCaptureSuppressed(false);
+        self->config_.Set(key_cvar, config::Quote(key_name));
+        rex::cvar::SetFlagByName(key_cvar, key_name);
+        self->Save();
+        self->host_ui_.Finish(screen);
+      });
+      prompt->set_tick([self, screen, pad_cvar, cap]() {
+        if (cap->done) return;
+        if (std::chrono::steady_clock::now() - cap->started > std::chrono::seconds(10)) {
+          cap->done = true;
+          if (auto* is = rex::input::InputSystem::Live()) is->SetChordCaptureSuppressed(false);
+          self->host_ui_.Finish(screen);
+          return;
+        }
+        auto* is = rex::input::InputSystem::Live();
+        if (!is) return;
+        rex::input::PadExtraState extra = {};
+        if (is->GetHostPadExtraState(0, &extra) != 0u) return;
+        constexpr uint8_t kTrigThres = 30;
+        const bool any_down = extra.extra_buttons != 0 || extra.raw_buttons != 0 ||
+                              extra.raw_xbuttons != 0 || extra.left_trigger > kTrigThres ||
+                              extra.right_trigger > kTrigThres;
+        if (cap->phase == CaptureState::Phase::kWaitRest) {
+          if (!any_down) cap->phase = CaptureState::Phase::kHoldChord;
+          return;
+        }
+        if (any_down) {
+          cap->peak.extra_buttons |= extra.extra_buttons;
+          cap->peak.raw_buttons |= extra.raw_buttons;
+          cap->peak.xbuttons |= extra.raw_xbuttons;
+          if (extra.left_trigger > kTrigThres) cap->peak.left_trigger = true;
+          if (extra.right_trigger > kTrigThres) cap->peak.right_trigger = true;
+          return;
+        }
+        if (!cap->peak.empty()) {
+          const std::string chord = rex::input::FormatPadChordTerm(cap->peak);
+          if (!chord.empty()) {
+            cap->done = true;
+            is->SetChordCaptureSuppressed(false);
+            self->config_.Set(pad_cvar, config::Quote(chord));
+            rex::cvar::SetFlagByName(pad_cvar, chord);
+            self->Save();
+            self->host_ui_.Finish(screen);
+          }
+        }
+      });
+      self->host_ui_.Push(std::move(prompt));
+    };
+    rows.push_back(std::move(row));
+  }
   MenuRow reset;
   reset.label = "RESET KEYS";
   // Every keyboard bind, not only the rows above, back to Pinyon Shift's
@@ -2322,6 +2850,10 @@ std::unique_ptr<MenuScreen> SettingsPages::Controls() {
       config_.Set(key.name, config::Quote(key.keys));
       rex::cvar::SetFlagByName(key.name, key.keys);
     }
+    config_.Set("bind_renderer_toggle", config::Quote(config::kRendererToggleKeys));
+    rex::cvar::SetFlagByName("bind_renderer_toggle", std::string(config::kRendererToggleKeys));
+    config_.Set("bind_renderer_capture", config::Quote(config::kRendererCaptureKeys));
+    rex::cvar::SetFlagByName("bind_renderer_capture", std::string(config::kRendererCaptureKeys));
     Save();
   };
   rows.push_back(std::move(reset));
@@ -2646,7 +3178,6 @@ std::unique_ptr<MenuScreen> SettingsPages::Root() {
     };
     rows.push_back(std::move(row));
   }
-  if (PinyonShiftUseBuiltinRallyAdapter()) rows.push_back(Page("HORIZON RALLY", &SettingsPages::Rally));
   // Last, so the rows above keep their places for scripted routes.
   rows.push_back(Page("GAMEPLAY", &SettingsPages::Gameplay));
   if (services_.quit) {
@@ -2659,50 +3190,6 @@ std::unique_ptr<MenuScreen> SettingsPages::Root() {
     rows.push_back(std::move(row));
   }
   return std::make_unique<MenuScreen>("SETTINGS", std::move(rows));
-}
-
-std::unique_ptr<MenuScreen> SettingsPages::Rally() {
-  std::vector<MenuRow> rows;
-  for (uint32_t id = 1; id <= 7; ++id) {
-    MenuRow row;
-    row.label = "CHAMPIONSHIP " + std::to_string(id);
-    row.value = [id] {
-      const auto stage = PinyonShiftRallyResumeStage(id);
-      return stage ? "RESUME STAGE " + std::to_string(stage) : std::string("START");
-    };
-    row.enabled = [id] { return PinyonShiftCanStartRallySeries(id); };
-    row.activate = [this, id] { if (PinyonShiftStartRallySeries(id)) host_ui_.Close(); };
-    rows.push_back(std::move(row));
-  }
-  MenuRow retire;
-  retire.label = "RETIRE CURRENT CHAMPIONSHIP";
-  retire.enabled = [] {
-    for (uint32_t id = 1; id <= 7; ++id)
-      if (PinyonShiftRallyResumeStage(id) && PinyonShiftCanStartRallySeries(id)) return true;
-    return false;
-  };
-  retire.activate = [this] { host_ui_.Push(ConfirmRallyRetirement()); };
-  rows.push_back(std::move(retire));
-  return std::make_unique<MenuScreen>("HORIZON RALLY", std::move(rows), [] {
-    return std::string("FOUR STAGES PER CHAMPIONSHIP; LEAVE GARAGE OR SERVICE MENUS TO START");
-  });
-}
-
-std::unique_ptr<MenuScreen> SettingsPages::ConfirmRallyRetirement() {
-  auto self = std::make_shared<const MenuScreen*>(nullptr);
-  std::vector<MenuRow> rows(2);
-  rows[0].label = "RETIRE CHAMPIONSHIP";
-  rows[0].activate = [this, self] {
-    if (PinyonShiftRetireRallySeries()) host_ui_.Finish(*self);
-  };
-  rows[1].label = "KEEP CHAMPIONSHIP";
-  rows[1].activate = [this, self] { host_ui_.Finish(*self); };
-  auto screen = std::make_unique<MenuScreen>("RETIRE CHAMPIONSHIP?", std::move(rows));
-  screen->set_body("End the unfinished championship and discard its current total. "
-                   "Completed stage results and best times are kept.");
-  screen->SetFocus(1);
-  *self = screen.get();
-  return screen;
 }
 
 }  // namespace

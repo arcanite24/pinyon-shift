@@ -48,7 +48,6 @@
 #include <rex/ui/window.h>
 #include <rex/ui/windowed_app_context.h>
 
-#include "dlc/rally_audio_probe.h"
 #include "guest_native/guest_native.h"
 #include "pinyon_shift_diagnostics.h"
 
@@ -1017,7 +1016,6 @@ bool ObserveOutput(
     return false;
   }
   g_test.output_frame.store(context.frame_sequence, std::memory_order_release);
-  if (g_test.audio_capture) rally::FlushAudioProbeCapture();
   uint64_t frame = context.frame_sequence;
   const auto now = std::chrono::steady_clock::now();
   if (g_test.clock_origin == std::chrono::steady_clock::time_point{}) {
@@ -1168,7 +1166,6 @@ bool ObserveOutput(
       continue;
     }
     if (step.audio_capture) {
-      rally::BeginAudioProbeCapture();
       diagnostics::RecordEvent("fh1.render_test.audio_capture", {});
       continue;
     }

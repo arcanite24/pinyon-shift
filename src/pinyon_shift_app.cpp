@@ -5,10 +5,8 @@
 #include "fh1_render_test.h"
 #include "fh1_guest_address.h"
 #include "audio_mix.h"
-#include "dlc/rally_audio_probe.h"
 #include "guest_native/retire_code.h"
 #include "native_renderer/graphics_hooks.h"
-#include "dlc/rally_pace_notes.h"
 
 #include <algorithm>
 #include <chrono>
@@ -77,6 +75,8 @@
 #include "ui/achievement_icons.h"
 #include "ui/achievements_menu.h"
 #include "ui/photo_export.h"
+#include "ui/bug_report_capture.h"
+#include "ui/debug_hud_panel.h"
 #if !defined(__ANDROID__)
 #include "ui/frame_inspector.h"
 #endif
@@ -202,7 +202,7 @@ std::filesystem::path LongHostPath(std::filesystem::path path) {
 // Schema 30 turns the host presentation limit off again: the menu's one
 // FRAME RATE row now sets only the game's render limit, so a limit saved
 // from the retired FRAME RATE LIMIT row would drop rendered frames unseen.
-constexpr uint32_t kConfigSchema = 30;
+constexpr uint32_t kConfigSchema = 31;
 
 // For START IN SINGLE PLAYER, armed once the settings are loaded.
 std::filesystem::path g_user_data_root;
@@ -466,6 +466,18 @@ bool EnsureSupportedConfig(const std::filesystem::path& path, bool& created,
                      std::regex::icase),
           "$1 0");
     }
+    if (schema < 31 &&
+        !std::regex_search(migrated_text, std::regex(R"((?:^|\n)\s*display_mode\s*=)"))) {
+      std::smatch fs_match;
+      const bool was_fs =
+          !std::regex_search(migrated_text, fs_match,
+                             std::regex(R"((?:^|\n)\s*fullscreen\s*=\s*(true|false))",
+                                        std::regex::icase)) ||
+          (fs_match[1].str() == "true" || fs_match[1].str() == "TRUE");
+      if (!migrated_text.empty() && migrated_text.back() != '\n') migrated_text += '\n';
+      migrated_text += was_fs ? "display_mode = \"borderless\"\n"
+                              : "display_mode = \"windowed\"\n";
+    }
     migrated_text = std::regex_replace(
         migrated_text,
         std::regex(
@@ -479,7 +491,6 @@ bool EnsureSupportedConfig(const std::filesystem::path& path, bool& created,
             std::regex::icase),
         "\n");
     for (const char* retired_setting : {
-             "pinyon_shift_native_renderer",
              "pinyon_shift_native_renderer_sky_horizon_suppression",
              "pinyon_shift_fh1_native_v4",
              "readback_resolve_half_pixel_offset",
@@ -1034,7 +1045,6 @@ void PinyonShiftApp::OnPreSetup(rex::RuntimeConfig& config) {
   }
 #endif
   pinyon_shift::fh1_render_test::Configure(config);
-  pinyon_shift::rally::ConfigureAudioProbe(config);
   // WINDOWS HDR: before the swapchain is made, so the presenter is offered
   // scRGB. A display a crashed run left in HDR is turned back off first.
   pinyon_shift::platform::SetDisplayHdrRestoreFile(pinyon_shift::diagnostics::StateRoot() /
@@ -1169,15 +1179,6 @@ bool PinyonShiftApp::EnsureHostUi() {
       });
     }
   });
-  if (PinyonShiftRallyPaceEnabled()) {
-    host_ui_->SetRallyPaceSource(pinyon_shift::rally::ReadPaceHud,
-        PinyonShiftRallyAdapterRoot() / "game/media/UI/Textures/Horizon/Hud/Rally/CoDriverIconSet.xds");
-    pinyon_shift::rally::SetPaceHudChangedCallback([this] {
-      if (window()) window()->app_context().CallInUIThreadDeferred([this] {
-        if (host_ui_) host_ui_->HudChanged();
-      });
-    });
-  }
   if (REXCVAR_GET(pinyon_shift_touch_controls)) {
     auto& pad = pinyon_shift::ui::TouchPad::Get();
     window()->AddInputListener(&pad, 0);
@@ -1278,6 +1279,19 @@ void PinyonShiftApp::OpenSettingsMenu() {
     auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
     auto* presenter = graphics ? graphics->presenter() : nullptr;
     return presenter ? presenter->GetUpscalers() : rex::ui::GetSpatialUpscalerInfos();
+  };
+  services.enumerate_displays = [this]() -> std::vector<rex::ui::Window::DisplayMonitorInfo> {
+    return window() ? window()->EnumerateDisplays()
+                    : std::vector<rex::ui::Window::DisplayMonitorInfo>{};
+  };
+  services.current_display = [this]() -> rex::ui::Window::DisplayMonitorInfo {
+    return window() ? window()->GetCurrentDisplayInfo() : rex::ui::Window::DisplayMonitorInfo{};
+  };
+  services.supported_present_modes = [this]() -> uint32_t {
+    auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
+    auto* presenter = graphics ? graphics->presenter() : nullptr;
+    return presenter ? presenter->GetSupportedPresentModeMask()
+                     : uint32_t(rex::ui::Presenter::kPresentModeFifo);
   };
   services.frame_generators = [this]() -> std::vector<rex::ui::UpscalerInfo> {
     auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
@@ -1466,6 +1480,43 @@ void PinyonShiftApp::OnPostSetup() {
       host_config_->Save();
     }
   });
+  auto toggle_renderer = [this] {
+    if (pinyon_shift::native_renderer::forzatech_bridge::IsDualCaptureActive()) {
+      PostToast("3D RENDERER", "Capture in progress", "Wait for dual capture to finish");
+      return;
+    }
+    const auto cur = rex::cvar::GetFlagByName("pinyon_shift_native_renderer");
+    const bool to_native = (cur != "native");
+    const std::string next = to_native ? "native" : "xenos";
+    rex::cvar::SetFlagByName("pinyon_shift_native_renderer", next);
+    if (host_config_ && host_config_->Load()) {
+      host_config_->Set("pinyon_shift_native_renderer", pinyon_shift::config::Quote(next));
+      host_config_->Save();
+    }
+    PostToast("3D RENDERER", to_native ? "Native ForzaTech" : "Xenos (Xbox 360)",
+              to_native && !pinyon_shift::native_renderer::forzatech_bridge::IsNativeActive()
+                  ? "Priming native scene..."
+                  : "Switched live");
+  };
+  auto capture_dual_pair = [this] {
+    if (host_ui_ && host_ui_->is_open()) {
+      host_ui_->Close();
+    }
+    auto* presenter = (runtime() && runtime()->graphics_system())
+                          ? runtime()->graphics_system()->presenter()
+                          : nullptr;
+    pinyon_shift::ui::SaveBugReportPair(
+        presenter, [this](std::string heading, std::string title, std::string detail) {
+          PostToast(std::move(heading), std::move(title), std::move(detail));
+        });
+  };
+  rex::ui::RegisterBind("bind_renderer_toggle", pinyon_shift::config::kRendererToggleKeys,
+                        "Toggle live between Xenos and Native ForzaTech renderers",
+                        toggle_renderer);
+  rex::ui::RegisterBind("bind_renderer_capture", pinyon_shift::config::kRendererCaptureKeys,
+                        "Capture paired Xenos + Native bug-report screenshots",
+                        capture_dual_pair);
+  pinyon_shift::ui::InstallDebugHudPanel({toggle_renderer, capture_dual_pair});
   // ResizeBuffers cannot toggle tearing: a changed preference makes the
   // presenter recreate its swap chain on the next surface update, which is
   // requested outside any drawing.
@@ -1557,8 +1608,9 @@ void PinyonShiftApp::OnPostSetup() {
       }
     }
   }
-  const bool builtin_rally = PinyonShiftUseBuiltinRallyAdapter();
-  if (builtin_rally) overlays.push_back(PinyonShiftRallyAdapterRoot() / "game");
+  // Snapshot disc/mod overlays for Shift Engine native audio BEFORE audio_mix::Prepare
+  // injects generated/audio-mix (native audio applies live pinyon_shift_mix_* bus gains directly).
+  std::vector<std::filesystem::path> forzatech_overlays = overlays;
   // The audio mixer's copy of the levels, made from the mods' or the disc's.
   {
     auto sources = overlays;
@@ -1568,18 +1620,15 @@ void PinyonShiftApp::OnPostSetup() {
       overlays.insert(overlays.begin(), std::move(*mix));
     }
   }
-  std::vector<std::filesystem::path> forzatech_overlays = overlays;
   if (!overlays.empty()) {
     for (auto& root : overlays) root = LongHostPath(root);
     constexpr const char* kGameMount = "\\Device\\Harddisk0\\Partition1";
     auto overlay = std::make_unique<pinyon_shift::mod::OverlayDevice>(
         kGameMount, game_data_root(), std::move(overlays));
     if (overlay->Initialize() && runtime()->file_system()->ReplaceDevice(std::move(overlay))) {
-      pinyon_shift::diagnostics::RecordEvent(builtin_rally ? "dlc.rally.overlay_mounted" : "mod.overlay.mounted");
+      pinyon_shift::diagnostics::RecordEvent("mod.overlay.mounted");
     } else {
       REXLOG_ERROR("Could not mount the game file overlays");
-      if (builtin_rally) pinyon_shift::diagnostics::RecordEvent("dlc.rally.adapter_error", {
-          {"error", "could not mount the built-in Rally overlay"}});
     }
   }
   if (REXCVAR_GET(pinyon_shift_save_backups)) {
@@ -1934,7 +1983,6 @@ void PinyonShiftApp::OnPreLaunchModule() {
   pinyon_shift::diagnostics::RefreshCrashReporter();
   pinyon_shift::diagnostics::RecordEvent("guest.launch.begin");
   pinyon_shift::mod::NotifyModuleLaunched();
-  PinyonShiftInstallRallySeriesLoader(runtime()->function_dispatcher());
   PinyonShiftInstallCarChallengeProbe(runtime()->function_dispatcher());
   // The achievements screen's remembered state beside the unlock state, and
   // the tracked achievement's count from the start.
@@ -2082,6 +2130,9 @@ void PinyonShiftApp::OnShutdown() {
     resize_listener_added_ = false;
   }
   rex::ui::UnregisterBind("bind_fullscreen");
+  rex::ui::UnregisterBind("bind_renderer_toggle");
+  rex::ui::UnregisterBind("bind_renderer_capture");
+  pinyon_shift::ui::UninstallDebugHudPanel();
   rex::ui::UnregisterBind("bind_quit");
   rex::ui::UnregisterBind("bind_photo");
   rex::ui::UnregisterBind("bind_hud");
@@ -2090,6 +2141,7 @@ void PinyonShiftApp::OnShutdown() {
   rex::ui::UnregisterBind("bind_music_previous");
   pinyon_shift::music::Shutdown();
   pinyon_shift::cheats::SetAppliedCallback(nullptr);
+  pinyon_shift::ui::WaitForBugReportCapture();
   pinyon_shift::ui::WaitForPhoto();
   PinyonShiftSetPauseSettingsHandler(nullptr);
   rex::cvar::UnregisterChangeCallbacks("d3d12_allow_variable_refresh_rate_and_tearing");
@@ -2103,7 +2155,6 @@ void PinyonShiftApp::OnShutdown() {
   pinyon_shift::achievements::SetFreeRoamCallback(nullptr);
   rex::kernel::xam::SetXamUiProvider(nullptr);
   pinyon_shift::mod::SetHudChangedCallback(nullptr);
-  pinyon_shift::rally::SetPaceHudChangedCallback(nullptr);
   xam_dialogs_.reset();
   host_ui_.reset();
   achievement_icons_.reset();

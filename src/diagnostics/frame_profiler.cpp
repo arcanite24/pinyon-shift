@@ -325,6 +325,18 @@ class FrameProfilerState {
         }
         std::snprintf(last_hitch_.stack_summary, sizeof(last_hitch_.stack_summary), "%s",
                       rec.hitch_stack);
+        ProfilerHitchEntry entry{};
+        entry.frame_seq = last_hitch_.frame_seq;
+        entry.recorded_ns = last_hitch_.recorded_ns;
+        entry.frame_ms = last_hitch_.frame_ms;
+        entry.total_gpu_ms = last_hitch_.total_gpu_ms;
+        entry.native_cpu_ms = last_hitch_.native_cpu_ms;
+        std::memcpy(entry.culprit, last_hitch_.culprit, sizeof(entry.culprit));
+        std::memcpy(entry.top_gpu_pass, last_hitch_.top_gpu_pass, sizeof(entry.top_gpu_pass));
+        std::memcpy(entry.top_thread, last_hitch_.top_thread, sizeof(entry.top_thread));
+        std::memcpy(entry.stack_summary, last_hitch_.stack_summary, sizeof(entry.stack_summary));
+        hitch_log_.push_front(entry);
+        if (hitch_log_.size() > 8u) hitch_log_.pop_back();
         if (now_ns - last_hitch_log_ns_ >= 500'000'000ll) {
           last_hitch_log_ns_ = now_ns;
           RecordEvent("perf.hitch",
@@ -384,6 +396,80 @@ class FrameProfilerState {
   std::string LastDumpPath() const {
     std::lock_guard<std::mutex> lk(dump_path_mutex_);
     return last_dump_path_;
+  }
+
+  void NotifyOverlayVisible(bool visible) {
+    if (visible) {
+      overlay_active_until_ns_.store(SteadyNowNs() + 500'000'000ll, std::memory_order_relaxed);
+    } else {
+      overlay_active_until_ns_.store(0, std::memory_order_relaxed);
+    }
+  }
+
+  bool GetUiSnapshot(ProfilerUiSnapshot& out) {
+    out = {};
+    out.now_ns = SteadyNowNs();
+    {
+      std::lock_guard<std::mutex> lk(ring_mutex_);
+      out.total_hitches = hitch_count_;
+      out.hitch_log_count = uint32_t(std::min<size_t>(hitch_log_.size(), 8u));
+      for (uint32_t i = 0; i < out.hitch_log_count; ++i) {
+        out.hitch_log[i] = hitch_log_[i];
+      }
+      if (ring_head_ > 0u) {
+        out.has_frame = true;
+        const FrameRecord& f = ring_[(ring_head_ - 1u) % kRingCapacity];
+        out.latest.frame_seq = f.frame_seq;
+        out.latest.frame_ms = f.frame_ms;
+        out.latest.present_ms = f.present_ms;
+        out.latest.native_active = f.native_active;
+        out.latest.capture_guest_ms = f.capture_guest_ms;
+        out.latest.mutex_wait_ms = f.mutex_wait_ms;
+        out.latest.livery_sync_ms = f.livery_sync_ms;
+        out.latest.tod_lut_ms = f.tod_lut_ms;
+        out.latest.stream_poll_ms = f.stream_poll_ms;
+        out.latest.car_drain_ms = f.car_drain_ms;
+        out.latest.world_life_ms = f.world_life_ms;
+        out.latest.hud_build_ms = f.hud_build_ms;
+        out.latest.vk_record_ms = f.vk_record_ms;
+        out.latest.native_cpu_total_ms = f.native_cpu_total_ms;
+        out.latest.xenos_decode_cpu_ms = f.xenos_decode_cpu_ms;
+        out.latest.xenos_record_busy_ms = f.xenos_record_busy_ms;
+        out.latest.xenos_submit_busy_ms = f.xenos_submit_busy_ms;
+        out.latest.gpu_fence_wait_ms = f.gpu_fence_wait_ms;
+        out.latest.title_fence_wait_ms = f.title_fence_wait_ms;
+        out.latest.crit_region_ms = f.crit_region_ms;
+        out.latest.file_io_ms = f.file_io_ms;
+        out.latest.lzx_ms = f.lzx_ms;
+        out.latest.total_gpu_ms = f.total_gpu_ms;
+        out.latest.native_scene_gpu_ms = f.native_scene_gpu_ms;
+        out.latest.present_gpu_ms = f.present_gpu_ms;
+        out.latest.xenos_hud_gpu_ms = f.xenos_hud_gpu_ms;
+        out.latest.gpu_pass_count = f.gpu_pass_count;
+        for (uint32_t i = 0; i < f.gpu_pass_count && i < 16u; ++i) {
+          out.latest.gpu_passes[i] = f.gpu_passes[i];
+        }
+        out.latest.draw_calls = f.draw_calls;
+        out.latest.decoded_draws = f.decoded_draws;
+        out.latest.renderings = f.renderings;
+        out.latest.xma_stalls = f.xma_stalls;
+        out.latest.thread_count = f.thread_count;
+        for (uint32_t i = 0; i < f.thread_count && i < 8u; ++i) {
+          std::memcpy(out.latest.threads[i].name, f.threads[i].name,
+                      sizeof(out.latest.threads[i].name));
+          out.latest.threads[i].tid = f.threads[i].tid;
+          out.latest.threads[i].cpu_ms = f.threads[i].cpu_ms;
+        }
+        const size_t hist = std::min<size_t>(ring_head_, 120u);
+        const size_t start = ring_head_ - hist;
+        out.history_count = uint32_t(hist);
+        for (size_t i = 0; i < hist; ++i) {
+          out.frame_ms_history[i] = ring_[(start + i) % kRingCapacity].frame_ms;
+        }
+      }
+    }
+    out.last_dump_path = LastDumpPath();
+    return out.has_frame;
   }
 
  private:
@@ -634,6 +720,7 @@ class FrameProfilerState {
   int64_t last_hitch_log_ns_ = 0;
   int64_t last_trace_dump_ns_ = 0;
   HitchStickyInfo last_hitch_{};
+  std::deque<ProfilerHitchEntry> hitch_log_;
 
   std::mutex dump_thread_mutex_;
   std::thread dump_thread_;
@@ -658,5 +745,7 @@ void RecordNativeRenderSample(const NativeRecordSample& sample) {
 }
 void RequestManualTraceDump(const char* reason) { Profiler().RequestDump(reason); }
 std::string LastTraceDumpPath() { return Profiler().LastDumpPath(); }
+bool GetProfilerUiSnapshot(ProfilerUiSnapshot& out) { return Profiler().GetUiSnapshot(out); }
+void NotifyProfilerOverlayVisible(bool visible) { Profiler().NotifyOverlayVisible(visible); }
 
 }  // namespace pinyon_shift::diagnostics

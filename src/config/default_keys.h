@@ -81,6 +81,8 @@ inline constexpr std::string_view kPhotoKeys = "F8,Cmd+Shift+P";
 inline constexpr std::string_view kHudKeys = "F2,Cmd+Shift+H";
 inline constexpr std::string_view kTrainerKeys = "F10,Cmd+T";
 inline constexpr std::string_view kFullscreenKeys = "F11,Ctrl+Cmd+F";
+inline constexpr std::string_view kRendererToggleKeys = "F5,Cmd+Shift+R";
+inline constexpr std::string_view kRendererCaptureKeys = "F12,Cmd+Shift+B";
 inline constexpr std::string_view kQuitKeys = "Cmd+Q";
 #else
 inline constexpr std::string_view kGameMenuKeys = "F6";
@@ -88,6 +90,8 @@ inline constexpr std::string_view kPhotoKeys = "F8";
 inline constexpr std::string_view kHudKeys = "F2";
 inline constexpr std::string_view kTrainerKeys = "F10";
 inline constexpr std::string_view kFullscreenKeys = "F11,Alt+Return";
+inline constexpr std::string_view kRendererToggleKeys = "F5";
+inline constexpr std::string_view kRendererCaptureKeys = "F12";
 inline constexpr std::string_view kQuitKeys = "";
 #endif
 // Your music (#420): next and previous track while it plays.

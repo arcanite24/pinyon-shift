@@ -31,7 +31,7 @@ name = """application object"""
 what = """Global pointer to the application object. Its word at `+896` is the selected event ID and `+948` the event hub ID; the UI flow's movie string lives at `[0x832DF00C] + 32 + 3176`. Selecting an event through `+896` works without the event loader's name."""
 how = """Read while tracing event entry and the wristband ceremony; writing `+896` and `+948` opened the event hub on a chosen event."""
 confidence = """confirmed"""
-source = """src/pinyon_shift_runtime_hooks.cpp RallySeriesLoader, RallyNativeHubEnter; docs/NATIVE_PORT_BACKLOG.md NP-2.9"""
+source = """src/pinyon_shift_runtime_hooks.cpp RallySeriesLoader, RallyNativeHubEnter; docs/archive/NATIVE_PORT_BACKLOG.md NP-2.9"""
 
 # ------------------------------------------------------ Session and game mode
 
@@ -43,7 +43,7 @@ name = """game mode"""
 what = """`sub_824878D0(world)` returns the game mode, the word at `+56` of the session object at `world + 124`. It is 17 in free roam (also inside Dak's Garage) and turns 3 as an event is entered (between the event's first and third menu steps); it stays 3 through the race, pause, results and quit, and is 17 again once a retire returns to free roam. The wristband action also accepts 18, whose meaning is not known; v4 adds 20 for its Rally stages. There is no null check: the session pointer at `+124` is null while free roam loads or unloads. Colorado is track 317, and v4's Rally `ColoradoDirt` world track 1148."""
 how = """Logged on every change over the `fh1-race-retire` route; found through the wristband action's mode check; world fields read during route runs; crash analysis of a host query during loading. The offsets are unchanged in v4."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4; config/mod/fh1-symbols.toml world.game_mode; docs/DLC_BACKLOG.md Fourth stages and save migration; docs/ANDROID_PORT_BACKLOG.md The 0x38 stop was a host query"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4; config/mod/fh1-symbols.toml world.game_mode; docs/DLC_BACKLOG.md Fourth stages and save migration; docs/archive/ANDROID_PORT_BACKLOG.md The 0x38 stop was a host query"""
 
 [[finding]]
 group = """Session and game mode"""
@@ -53,7 +53,7 @@ name = """free-roam collectibles live"""
 what = """`sub_828BC9D8` returns non-zero while free-roam collectibles are live: in free roam, and not during the first-time career. It ignores its argument (r3). It reaches the world as `[[[0x832DF024] + 4] + 4]` and reads the game mode through `sub_824878D0` without a check, so a call while free roam loads or unloads reads guest `0x38` and stops the game. The discount signs' reveal checks it."""
 how = """Reading the generated code; used to gate collectible changes and as the readiness gate for host-run unlocks; crash analysis on Android (a host query landing during loading)."""
 confidence = """confirmed"""
-source = """config/mod/fh1-symbols.toml activities.live; src/dlc_treasure_map.cpp; src/cheats_map.cpp; docs/ANDROID_PORT_BACKLOG.md The 0x38 stop was a host query"""
+source = """config/mod/fh1-symbols.toml activities.live; src/dlc_treasure_map.cpp; src/cheats_map.cpp; docs/archive/ANDROID_PORT_BACKLOG.md The 0x38 stop was a host query"""
 
 # ---------------------------------------------------------------- Time of day
 
@@ -66,7 +66,7 @@ what = """The world's `+232` is the time-of-day object (`sub_82486CF0` returns i
 how = """`FirstTimeCareer.xml` gives time as `hr * 60 * 60`; a route scan for values in the seconds range rising steadily (five copies at 46,729 s; poking them to 79,200 turned free roam to night), then xrefs from the 86,400.0 constant at `0x8200E704` back to its users. Earlier scans for a rising day fraction or hour count found nothing."""
 confidence = """confirmed"""
 note = """The object is on the heap, so its address differs between runs. The `28` game s/real s rate measured above is the midday (`08:30`-`16:59`) segment of `TimeOfDayA.xml`'s non-uniform `TimeSpeed` schedule; across all 24 hours a full day takes `1,827.9 s` (`30.46` real minutes; see `docs/specs/SKY_AND_TOD.md`)."""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4; config/mod/fh1-symbols.toml time_of_day.*; src/pinyon_shift_runtime_hooks.cpp PinyonShiftHoldTimeOfDay; docs/NATIVE_PORT_BACKLOG.md NP-8.5; docs/native-renderer/FH1_RENDER_TEST_AUTOMATION.md; docs/specs/SKY_AND_TOD.md"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4; config/mod/fh1-symbols.toml time_of_day.*; src/pinyon_shift_runtime_hooks.cpp PinyonShiftHoldTimeOfDay; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.5; docs/native-renderer/FH1_RENDER_TEST_AUTOMATION.md; docs/specs/SKY_AND_TOD.md"""
 
 [[finding]]
 group = """Time of day"""
@@ -99,7 +99,7 @@ name = """vehicle presentation transform"""
 what = """At `0x82BC5A3C`, the instruction after `sub_82BC5870` returns, a vehicle slot's pose is final and stored: the owner (r31) has the active slot index at `owner+1500`, slot stride 1056, float4 position at `slot+15120` and forward vector at `slot+15184`. The site is shared by the player's car, traffic and other vehicles. It is the presentation transform, rewritten from the physics body every frame, so writing it can neither freeze nor teleport a car. During a world-cell rebase the title exposes the new local pose two or three frames before the camera and world basis follow (a 31-33 unit mismatch)."""
 how = """Runtime write-watch, then a midasm hook at the store identifying generation, source, owner and slot; telemetry and discontinuity logs; freeze and teleport attempts failed."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.1; docs/native-renderer/RESEARCH.md Vehicles and shadow epochs; config/mod/fh1-symbols.toml vehicle.pose_written; config/rexglue/analysis/main-xex.toml midasm_hook 0x82BC5A3C"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1; docs/archive/xenos-era/RESEARCH.md Vehicles and shadow epochs; config/mod/fh1-symbols.toml vehicle.pose_written; config/rexglue/analysis/main-xex.toml midasm_hook 0x82BC5A3C"""
 
 [[finding]]
 group = """Vehicles, camera and crowd"""
@@ -109,7 +109,7 @@ name = """camera controllers and free camera"""
 what = """The world has several camera controllers: `sub_82486C40(world)` counts them and `sub_82486C70(world, i)` returns one. `sub_82858638(controller, mode)` sets a controller's mode; mode 6 is the free camera. `sub_82486B40(world, i)` returns a player camera and `sub_825A86F8` resets it to the player. The script actions `CChangeToFreeCamera` (`sub_828F2DB0`) and `CResetCameraToPlayer` (`sub_82937158`) are built from these calls. The 24-entry mode table at base 0x8324BB08 names 0 FollowCam, 1 FollowCam2, 2 DriverCam, 3 Hood, 4 BumperHigh, 10 WheelCam and 15 CarRelativeCams. The controller stores its mode at +8, its active camera at +20, and the mode-n camera pointer at +24+4n; the world's first controller is at world +0xFC (`sub_82486C70`, stride 0xAC). The controller's +0xF0 holds the final view matrix (world to camera, row vectors, columns right, up and forward; `sub_8284EF88` returns it) and +0x130 the final vertical FOV in radians (`sub_8284EF90`); the player view setup `sub_825A9D20` copies both to the render camera. Confirmed against the chase camera's own eye and look-at over the oracle lap (Q51, `pinyon_shift_camera_trace`). On the oracle lap the controller went to mode 21 at the finish line (that mode not identified). Set-mode initializes that camera with the active camera's car (+16). Table names alone do not qualify a replay mode for driving; Windows disc/v4 pinned-seed routes also confirmed driving in modes 10 and 15 and restoring the player view."""
 how = """Script functors are registered by name (`sub_828F7180` for `CChangeToFreeCamera`); following their vtables gave the calls, and calling them from a host task switches the camera. Mode-table analysis and disc/v4 fh1-camera-editor pinned-seed captures establish the additional driving modes."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4; config/mod/fh1-symbols.toml camera.*; docs/MODDING.md Camera editor (#487)"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4; config/mod/fh1-symbols.toml camera.*; docs/MODDING.md Camera editor (#487)"""
 
 [[finding]]
 group = """Vehicles, camera and crowd"""
@@ -119,7 +119,7 @@ name = """trackside procedural crowd"""
 what = """The start-line spectators are about 280 12-byte instance records (`u32` 0, an f16 near 1, a `u16` animation frame, a clip index). `sub_82E08A00` on the render thread (`proceduralGeometry`; r29 is the procedural models object after the prologue) advances each visible instance by a step loaded from `+0x3EAE4` of the render context, which the title keeps at one per frame, so the crowd animates at the render rate rather than at 30 Hz. At the end of a clip, after 190-370 frames, it picks a new random clip (`0x82E09140`, step added at `0x82E09144`) or loops (`0x82E09458`, step added at `0x82E0945C` in r10)."""
 how = """Memory snapshots at frame limits 120 and 30; a page-access probe naming the reader; midasm hooks at `0x82E08A30` and the two add sites giving each call real-time 30 Hz steps (16 frames per 60 at 120 fps); a play-test report of a fast race crowd at high frame rates."""
 confidence = """confirmed"""
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-1.5 crowd disposition; src/pinyon_shift_runtime_hooks.cpp PinyonShiftCrowdStepBegin; docs/NATIVE_PORT_BACKLOG.md NP-3.7"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-1.5 crowd disposition; src/pinyon_shift_runtime_hooks.cpp PinyonShiftCrowdStepBegin; docs/archive/NATIVE_PORT_BACKLOG.md NP-3.7"""
 
 [[finding]]
 group = """Vehicles, camera and crowd"""
@@ -129,7 +129,7 @@ what = """`CCrowdPresentation::Update` (`sub_82DE2130`) advances by the simulati
 how = """Probe hooks at function entry on three routes."""
 confidence = """confirmed"""
 negative = true
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-1.5 crowd disposition, DR-1.5 high-frame-rate steppers"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-1.5 crowd disposition, DR-1.5 high-frame-rate steppers"""
 
 # ----------------------------------------------------------- Car dynamics
 
@@ -141,7 +141,7 @@ name = """car dynamics interface"""
 what = """`[car + 11664]` (`0x2D90`) is the car's `ICarDynamics`, the interface to its physics (vtable `0x8223759C`, 339 slots). It is a subobject of `CCarDynamics` at `+0xAD0`, so a `CCarDynamics` offset is the interface offset plus `0xAD0`. The car's own code reaches it through `sub_8249E4B8` (returns `car + 11664`) about 220 times. The engine, gear, speed, ABS and wheel fields in this group are offsets from it; the `CCarDynamics` layout is the same in v4."""
 how = """Getter and vtable calls in the car code; every getter below matched in v4 with the same offsets; read each frame at run time for DualSense trigger effects, in the base and v4 builds with the same values."""
 confidence = """confirmed"""
-source = """docs/DUALSENSE_BACKLOG.md DS-3; src/pinyon_shift_runtime_hooks.cpp QueueCarTelemetry"""
+source = """docs/archive/DUALSENSE_BACKLOG.md DS-3; src/pinyon_shift_runtime_hooks.cpp QueueCarTelemetry"""
 
 [[finding]]
 group = """Car dynamics"""
@@ -150,7 +150,7 @@ name = """engine speed, redline and limiter"""
 what = """Engine speeds are floats in rad/s; the getters multiply by 9.5493 (60/2π) for RPM. `+324` is the engine speed, `+452` the redline (the dashboard shift light comes on at 0.9 × it), `+456` the limiter the engine speed is clamped to, `+1228` idle and `+2244` the transmission. The guest's rumble uses (RPM − idle) / (limiter − idle) as its engine channel. In the render-test car: 700 to 800 RPM at idle, a 7300 RPM redline and about 7900 RPM on the limiter."""
 how = """The tachometer and telemetry getters; read at run time on a launch, through the gears and in reverse."""
 confidence = """confirmed"""
-source = """docs/DUALSENSE_BACKLOG.md DS-3"""
+source = """docs/archive/DUALSENSE_BACKLOG.md DS-3"""
 
 [[finding]]
 group = """Car dynamics"""
@@ -160,7 +160,7 @@ name = """gear and shift state"""
 what = """`+2240` is the gear as a byte: 0 reverse, 1 to 8 forward, 9 neutral (the dashboard prints the reverse and neutral strings for 0 and 9). `+3932` is the gearbox state: 0 clutch open (standing start, reverse just selected), 1 launch, 2 engaged, 3 clutch opening for a shift, 4 gear change (the rumble's shift pulse; the gear byte changes at its end), 5 rev-match, 6 clutch closing, 8 before the car wakes. `+3108` is the time in the current state and `+2220` the clutch value (1 open, 0 locked). See "gearbox and launch controller"."""
 how = """Dashboard getter and its strings; at run time the byte went 1, 2, 3 through the gears and 0 in reverse. The state values from the gearbox state machine (`sub_82D30BE8`, `sub_82D31280`, state setter `sub_82D1DA18`) and their sequence in oracle body traces of three launches and two stops (2026-11-20)."""
 confidence = """confirmed"""
-source = """docs/DUALSENSE_BACKLOG.md DS-3"""
+source = """docs/archive/DUALSENSE_BACKLOG.md DS-3"""
 
 [[finding]]
 group = """Car dynamics"""
@@ -170,7 +170,7 @@ name = """vehicle speed"""
 what = """`+3128` is the car's speed as a float in m/s: the speedometer converts it through the unit table, and the rumble scales it by 1/22.352 (22.352 m/s is 50 mph). At run time it read 22 m/s at 6200 RPM in second gear."""
 how = """Speedometer and rumble getters; run-time reads on a launch."""
 confidence = """probable"""
-source = """docs/DUALSENSE_BACKLOG.md DS-3"""
+source = """docs/archive/DUALSENSE_BACKLOG.md DS-3"""
 
 [[finding]]
 group = """Car dynamics"""
@@ -181,7 +181,7 @@ what = """The cockpit ABS light is `[+3020] != 0 && [+3436] != 0`. `+3020` is th
 how = """The cockpit-light update in `CDigitalGauge`; at run time `+3436` read 1 with the seed save's assists, and `+3020` set on scattered steps of each hard stop (seen as the DualSense ABS effect switching on and off). The release rule from per-wheel brake and slip values in oracle body traces of two full-brake stops (m3-seg-b1, m3-seg-b2), against the stock brake row. The AI-input branch from the data flow of `sub_82D365B0` (the only reader of `+3027` in the generated code) and the oracle lap (m3lap-b: the byte 0 before the AI's first gas and 1 after, 0 throughout the no-AI control run m3lap-manual; 149 releases at a five-substep mean of −0.63 to −0.86, each one step long), 2026-11-20. TCS, NoABS (`0.975` / `1.05x`), and STM paths confirmed by generated code reading of `sub_82D365B0`, `sub_82D30570`, `sub_82D24150`, and `sub_82D2CE50` (2026-11-22)."""
 confidence = """confirmed"""
 note = """Exact `gearbox_state == 1` guard scope for `sub_82D30570` wheel-`omega` trim vs continuous `(1 - tcs_amount)` drivetrain cut is probable."""
-source = """docs/DUALSENSE_BACKLOG.md DS-3; docs/specs/CAR_PHYSICS.md"""
+source = """docs/archive/DUALSENSE_BACKLOG.md DS-3; docs/specs/CAR_PHYSICS.md"""
 
 [[finding]]
 group = """Car dynamics"""
@@ -192,7 +192,7 @@ what = """Four 1024-byte wheel blocks start at `+3936`: wheels 0 and 1 are the f
 how = """The tyre model and the ABS model that releases a wheel past the threshold; at run time on a rear-drive launch the rear wheels read +4 to +12 spinning in first, about +0.4 accelerating cleanly in second, −2.75 at the front locking under braking, and −6 to −14 spinning in reverse."""
 confidence = """confirmed"""
 note = """The surface index is the 0-based SurfaceTypesList index: in four RI-0.5 oracle traces it equals the surface byte of the held contact triangle, which is a .fiz collision triangle bit for bit, in 6,711 of 6,711 wheel samples (tools/re/collision.py oracle-check). The hub sits at body x +-0.77, y -0.15, z +1.146 (front) and -1.519 m (rear) on a stock R34, wheels 0 and 3 at -x and 1 and 2 at +x (left front, right front, right rear, left rear if -x is left)."""
-source = """docs/DUALSENSE_BACKLOG.md DS-3; docs/formats/COLLISION.md#evidence"""
+source = """docs/archive/DUALSENSE_BACKLOG.md DS-3; docs/formats/COLLISION.md#evidence"""
 
 [[finding]]
 group = """Car dynamics"""
@@ -258,7 +258,7 @@ group = """Activities and collectibles"""
 base = """0x82078DE4, sub_828C3460, sub_828C0C80"""
 v4 = """0x8208925C, sub_82972A38 (smash)"""
 name = """CActivityFlyers"""
-what = """A discount sign: vtable `0x82078DE4` (set up by `sub_828C3460`), revealed byte `+8`, name `+16`, map marker handle `+56` (tag "flyer"), collected marker `+96` ("flyer_collected"), gameplay object `+136` (its float4 world position at `+112`), smashed byte `+140` and its saved `CFlyerState` record through `+148`. `sub_828C0C80(sign, notify)` smashes it: it sets the smashed byte, sets the record's found byte (`+44`) and swaps the marker for the collected one."""
+what = """A discount sign: vtable `0x82078DE4` (set up by `sub_828C3460`), revealed byte `+8`, name `+16`, map marker handle `+56` (tag "flyer"), collected marker `+96` ("flyer_collected"), gameplay object `+136` (its float4 world position at `+112`), smashed byte `+140` and its saved `CFlyerState` record through `+148`. `sub_828C0C80(sign, notify)` smashes it: it sets the smashed byte, sets the record's found byte (`+44`) and swaps the marker for the collected one. On save load, already-smashed flyers remain flagged (`smashed != 0` or `found != 0`) without entering the dynamic `CWorldCollObjMan` debris pool, so native world streaming hides static props matching smashed `CActivityFlyers` world positions directly."""
 how = """Reading the smash and setup functions; offsets checked on v4."""
 confidence = """confirmed"""
 source = """src/cheats_map.cpp; config/mod/fh1-symbols.toml flyer.*"""
@@ -271,7 +271,7 @@ name = """CActivityBarnFind"""
 what = """A barn find: vtable `0x82078B5C` (set up by `sub_828B99C8`), discovered byte `+44` (set by `sub_828B9448`), float4 position `+112`, marker handles `+320` ("barnfind") and `+360` ("barnfind_collected"), `CBarnFindState` at `+424` and a collected byte at `+513` (the record's `+45`). The record's status at `+56` is 3 before it spawns, 4 while the spawn is pending (`sub_828BC5E0`), 5 once spawned with its rumour running (`sub_828BC658`; only then can it be discovered), 1 when discovered (`sub_828B9BF8`) and 0 once collected (`sub_828BC3B0`). `sub_828A5BF8(barn find, show)` toggles its exact-location marker, and the collected marker once found; `sub_828A78B0` is its reveal."""
 how = """Reading the state functions; showing locations through the title's own call."""
 confidence = """confirmed"""
-note = """Every found barn on the reference save reads status 2, live and in the saved record (2026-11-20), so 1 and 0 are transients of the discovery flow or 2 is set later; SPEC-FREEROAM-COLLECTIBLES writes 2 for a found barn."""
+note = """Every found barn on the reference save reads status 2, live and in the saved record (2026-11-20), so 1 and 0 are transients of the discovery flow or 2 is set later; SPEC-FREEROAM-COLLECTIBLES writes 2 for a found barn. In Colorado `bin.zip`, each barn placement co-locates closed door `.rmb` member `1144`, open door `.rmb` member `1145`, and its derelict barn-find car `.rmb` member (`6380..6647`), toggled against the live `CBarnFindState` status (while `Barn_find_` skinned discovery cutscenes hand back to Xenos)."""
 source = """src/cheats_map.cpp; config/mod/fh1-symbols.toml barn_find.*; docs/specs/FREEROAM_COLLECTIBLES.md States"""
 
 [[finding]]
@@ -295,7 +295,7 @@ what = """`sub_824F04B0(user)` returns the user's career profile, 0 when there i
 how = """Traced from the `CGivePlayerMoney` script action (`sub_825AD820`); a scan of guest memory for the saved credit value at each save."""
 confidence = """confirmed"""
 note = """An earlier conclusion that money is kept encoded in memory came from a scan that missed the heap below `0x40000000`."""
-source = """config/mod/fh1-symbols.toml profile.*; src/pinyon_shift_runtime_hooks.cpp ScanLiveProfile, PinyonShiftApplyCredits; docs/NATIVE_PORT_BACKLOG.md NP-8.3"""
+source = """config/mod/fh1-symbols.toml profile.*; src/pinyon_shift_runtime_hooks.cpp ScanLiveProfile, PinyonShiftApplyCredits; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.3"""
 
 [[finding]]
 group = """Profile"""
@@ -723,9 +723,9 @@ source = """docs/specs/AUTOSHOW_PAINT.md; docs/specs/GARAGE_UPGRADES.md; src/nat
 [[finding]]
 group = """Vehicles, camera and crowd"""
 base = """sub_82DD8898, sub_82D9DBF0, sub_82D99460, sub_82D6ADD0, sub_82DD7350, sub_82D933C8, sub_82DAB540, sub_824386A0"""
-v4 = """sub_82E9AE98, sub_82E5FDF8, sub_82E5B810, sub_82F12410, sub_82E99890, sub_82E55678, sub_82E6D288, sub_82468648"""
+v4 = """sub_82E9AE98, sub_82E5FDF8, sub_82E5B810, sub_82F12410, sub_82E99890, sub_82E55678, sub_82E637A0, sub_82E6D288, sub_82468648"""
 name = """CarBakedLiveryAndDamageBuffers"""
-what = """Baked custom vinyl liveries live in a `52`-byte `SBakedLiveryTextures` block at `car_model + 928` (and `livery_res + 316`): `+0..+3` valid flags and `+4/+8/+12/+16` `CTextureResource*` for pristine LOD1-5, pristine LOD0, damage LOD1-5, and damage LOD0 (`livery_res + 1432` `u8 needs_rebake`, `pres + 5107` `u8 pending_apply`, `car_model + 985` `u8 baked_active`). Each `CTextureResource*` resolves via `[tex_res + 168]` (`CTexture*`) -> `[ctex + 4]` (`D3DBaseTexture*`) -> `+28` (`u32[6] GPUTEXTURE_FETCH_CONSTANT`). The `32,000`-byte `10x10x10` `float[1000][8]` damage voxel buffer is directly addressed by `[pres + 5228]` (AABB `car_model + 32672 / 32688`, dirty flag `pres + 5248`), while `glassdamageAmount[40]` and part detachment are built from the `8`-byte entry vector `car_model + 32844..32848` (`[entry+0]` `part_state*`: `+30` `u8 detached`, `+256` `f32 part_dmg`, `+260` `s32 glassdamageAmountIndex`)."""
+what = """Baked custom vinyl liveries live in a `52`-byte `SBakedLiveryTextures` block at `car_model + 928` (and `livery_res + 316`): `+0..+3` valid flags and `+4/+8/+12/+16` `CTextureResource*` for pristine LOD1-5, pristine LOD0, damage LOD1-5, and damage LOD0 (`livery_res + 1432` `u8 needs_rebake`, `pres + 5107` `u8 pending_apply`, `car_model + 985` `u8 baked_active`). Each `CTextureResource*` resolves via `[tex_res + 168]` (`CTexture*`) -> `[ctex + 4]` (`D3DBaseTexture*`) -> `+28` (`u32[6] GPUTEXTURE_FETCH_CONSTANT`). The `32,000`-byte `10x10x10` `float[1000][8]` damage voxel buffer is directly addressed by `[pres + 5228]` (AABB `car_model + 32672 / 32688`, dirty flag `pres + 5248`), while `glassdamageAmount[40]` and part detachment are built from the `8`-byte entry vector `car_model + 32844..32848` (`[entry+0]` `part_state*`: `+0` MSVC `std::string` part name, `+28` `u8 detached`, `+29` `u8 detach_pending`, `+30` `u8 glass_broken`, `+256` `f32 part_dmg` mapped to `clamp(1 - exp(-part_dmg), 0, 1)`, `+260` `s32 glassdamageAmountIndex`)."""
 how = """Generated code reading of livery bind, damage voxel update, and shader constant upload routines across base and v4."""
 confidence = """confirmed"""
 source = """docs/specs/VEHICLE_DAMAGE.md; src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
@@ -735,7 +735,7 @@ group = """Vehicles, camera and crowd"""
 base = """sub_825F4370, sub_824D4BA0, sub_824AF898, sub_824939E8, sub_829A57C0, sub_829A5DD8, sub_829A6020"""
 v4 = """sub_826985E8, sub_825432C0, sub_8251CAC0, sub_824C3A78, sub_82A59DD8, sub_82A5A3F0, sub_82A5A638"""
 name = """RaceCheckpointsAndSmashablePool"""
-what = """Active race gates live on `tracker = [car + 11744]` (`CCheckpointTracker*`, unchanged in v4): `+20..+24` is an `SCheckpoint` vector (`stride 96`: `+0` center, `+16` left post, `+32` right post, `+48` indicator, `+64` indicator B, `+80` progress fraction) and `+36` is `s32 next_gate_index`. World smashables live on `coll_mgr = [[0x832FE790] + 72]` (v4 `[[0x833ECF6C] + 72]`, `CWorldCollObjMan*`): `[coll_mgr + 49320]` is a `u16*` placement map (`0xFFFF` intact static scenery, `0..383` active dynamic slot), `coll_mgr + 49184` is the `384`-bit (`u32[12]`) occupied-slot bitmask, and `coll_mgr + 32 + 128*slot` holds the `384`-slot `CWorldCollObj` pool."""
+what = """Active race gates live on `tracker = [car + 11744]` (`CCheckpointTracker*`, unchanged in v4): `+20..+24` is an `SCheckpoint` vector (`stride 96`: `+0` center, `+16` left post, `+32` right post, `+48` indicator, `+64` indicator B, `+80` progress fraction) and `+36` is `s32 next_gate_index`. World smashables live on `coll_mgr = [[0x832FE790] + 72]` (v4 `[[0x833ECF6C] + 72]`, `CWorldCollObjMan*`): `[coll_mgr + 49320]` is a `u16*` placement map (`0xFFFF` intact static scenery, `0..383` active dynamic slot), `coll_mgr + 49184` is the `384`-bit (`u32[12]`) occupied-slot bitmask, `coll_mgr + 49232` is active count (`<= 384`), `[coll_mgr + 49304]` is `CPhysicsDefinitionList*`, and `coll_mgr + 32 + 128*slot` holds the `384`-slot `CWorldCollObj` pool (`+4` render instance ptr, `+28` Havok rigid-body ptr, `+32/+48/+64` live 3x3 rotation rows refreshed per frame by `sub_829A2A50`, `+80` live world position, `+116` `u16 slot_id`, `+120` inactive/destroyed flags, `+122` `u16 global_index`, `+124` `u16 child_index` resolved through `sub_82D3C118`)."""
 how = """Generated code reading of `CCheckpointTracker` and `CWorldCollObjMan` builders and queries across base and v4."""
 confidence = """confirmed"""
 source = """site/findings/world.toml; src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
@@ -749,3 +749,61 @@ what = """Computes 3D driving line corner target speed from lookahead spline cur
 how = """Binary trace and generated code reading of `sub_82B89008`, `sub_82B8B698`, and `sub_82B8BE78`."""
 confidence = """confirmed"""
 source = """docs/specs/CAR_PHYSICS.md"""
+
+[[finding]]
+group = """Car dynamics"""
+base = """CRigidBody +0x150/+0x4EA0, CWheel stride 0x400"""
+v4 = """CWheel stride 0x410 (1040 B), contact +800, radius +832"""
+name = """Exact chassis model origin and TU4 CWheel stride expansion"""
+what = """`CRigidBody::GetWorldTransform` derives the exact `.carbin` chassis render origin from physics CG (`body + 0x4EA0`) and the local CG-to-model offset (`body + 0x150`) rotated by the body orientation matrix rows (`+0x70/+0x80/+0x90`): `P_chassis_model = CG + R * [body + 0x150]`. Per-wheel telemetry on `CCarDynamics + 3936` stores spin angle at `+8`, live visual hub position at `+224`, live visual steer at `+320` (fallback `+272`), surface index at `+337`, slip ratio at `+496`, slip angle at `+520`, contact byte at `+796` (base) / `+800` (v4), and outer tyre radius at `+816` (base) / `+832` (v4). In TU4 v4, `CWheel` expanded from `1,024` B (`0x400`) to `1,040` B (`0x410`)."""
+how = """Verified across base and TU4 v4 runtime bridges and lockstep Xenos-vs-Native chassis/cockpit/wheel alignment checks (`0 px` vertical seam offset across chase, hood, bumper, cockpit, and race-grid cameras)."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp; config/mod/fh1-offsets-v4.toml"""
+
+[[finding]]
+group = """Vehicles, camera and crowd"""
+base = """0x832DF024 (+600 -> +5840), 0x83338DA8 (COpenWorldReverb), 0x83439494 (CAudioDynamics +21260)"""
+v4 = """0x833CAAE4 (+600 -> +5840), 0x8342E320 (COpenWorldReverb), 0x8352EA60 (CAudioDynamics +21260)"""
+name = """Live screen fade RGBA and tunnel blend state"""
+what = """The active full-screen fade overlay RGBA (`CFadeManager`) is stored as four big-endian `f32` channels at `[render_thread + 5840]` (`0x16D0`), reached through `[[0x832DF024] + 600]` (v4 `[[0x833CAAE4] + 600]`). Live tunnel occlusion blend is exposed on `COpenWorldReverb` (`[0x83338DA8]`, v4 `[0x8342E320]`: active environment snapshot `u32` at `+188 == 30` for `InTunnel`, live `f32` blend weight in `[0, 1]` at `+4`), mirrored as discrete environment snapshot `30` at `CAudioDynamics + 21260` (`[0x83439494]`, v4 `[0x8352EA60]`)."""
+how = """Generated code reading and live lockstep bridge sampling across base and TU4 v4 builds."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
+
+[[finding]]
+group = """Car dynamics"""
+base = """CCar +0x3C04/+0x3C08, +11676, +15272; CCarModel +988; CCarDynamics +3932"""
+v4 = """same"""
+name = """Wrong-way flag, active aero deployment, body dirt and 9-state gearbox FSM"""
+what = """`CCar` exposes live wrong-way HUD state at `+0x3C04`/`+0x3C08`, continuous active-aero deployment controllers at `+11676`, and body dirt accumulation at `car_model + 988` (mirrored on `car + 15272`). `CCarDynamics + 3932` stores the 9-state gearbox FSM where states `3..6` represent active gear-shift phases (driving real shift-boost and clutch audio/visual telemetry)."""
+how = """Generated-code inspection and live runtime bridge sampling during Gauntlet race and Free Roam routes."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
+
+[[finding]]
+group = """Vehicles, camera and crowd"""
+base = """CWorldCollObj 384-slot pool (def_id low 16 bits = child_index); .pgeo kind 4 standalone CProceduralAnimatedObject"""
+v4 = """same"""
+name = """CWorldCollObj smashable shard child_index and standalone Kind-4 animated objects"""
+what = """The guest `CWorldCollObj` active smashable pool (up to 384 slots) holds both intact parent props resting at their spawn transforms and broken shard pieces whose low 16 bits of `def_id` encode the 0-based `child_index` into the prop's multi-part child render models (`child_render_models[global_idx][child_index]`). Filtering unmoved/untilted intact parent entries (`displacement^2 <= 0.04` and `up_dot >= 0.990`) prevents duplicate debris overlays over intact roadside signs while preserving exact Havok shard poses and one-shot break audio triggers. Standalone Kind-4 `CProceduralAnimatedObject` handles (`hdr + 48 == 4`) appear alongside Kind-5 animated scenes in both the static world `.pgeo` vector (`scene_ctx + 2876`) and the dynamic handle list (`scene_ctx + 2916`, `ao_h + 84 == 4`), carrying pre-race grid NPCs and skinned props."""
+how = """Live pool inspection during roadside sign collisions and Maintown/Gauntlet captures (`biome_maintown_midnight`, `race_01_grid_flyby`)."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp; shift-engine libs/world/src/smashables_external.cpp"""
+
+[[finding]]
+group = """Vehicles, camera and crowd"""
+v4 = """CCarModel +32884 (car_id), +32888 (driver_hands_mode); IPlayer +248; CCarModelResource +0x874 >> 30"""
+name = """TU4 CCarModel driver hands mode selector"""
+what = """`CCarModel` stores `u32 car_id` at `+32884` (`0x8074`) and `u32 driver_hands_mode` at `+32888` (`0x8078`), mirroring `IPlayer + 248` and `CCarModelResource + 0x874 >> 30`: `0` selects the Race driver variant with red racing gloves (`Driver02` / `DriverLOD002`/`004`), `1` selects Free Roam bare hands (`Driver01` / `DriverLOD001`/`003`), and `2` selects Rally (`Driver03` / `DriverLOD005`)."""
+how = """TU4 generated PPC inspection and live verification against `FESTIVAL_REDS_003` race captures (`FOR_SVTRaptor_12`, `car_id=1460`)."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp; shift-engine apps/carview/render/showroom_driver_variants.cpp"""
+
+[[finding]]
+group = """Vehicles, camera and crowd"""
+v4 = """0x82EC3CE8 (size/offset walk), 0x82EC0F58 (in-place fixup), 0x82EC28E0 (serializer), 0x82EC5380 (vfmt 0..5 vertex decls)"""
+name = """TU4 kind-4 animated .pgeo exact serialized layout and 6 vertex formats"""
+what = """Kind-4 `CProceduralAnimatedObject` `.pgeo` (`OEGP`) blobs follow a strictly 4-byte-aligned sequential layout after the 16-byte-aligned 96-byte `model_hdr` (`+0x24` `gr2_size`, `+0x3C` `n_objs`, `+0x44` `n_textures`): (1) `n_textures` length u32s + NUL-terminated texture names; (2) `n_objs` 60-byte object records containing 3 LOD buckets (`+20 + bi*16` `n_meshes`); (3) for each `(oi, bi)`, `n_meshes` 68-byte mesh descriptors (`+4` `nv`, `+8` `ni`, `+12` `n_op`, `+16` `n_al`, `+24` `n_str`, `+28` `n_ext`, `+44` `vb_ptr`, `+52` `ib_ptr`, `+64` `vfmt`), followed by per-mesh string tables and 20B/56B extra tables; (4) for each mesh in `(oi, bi, m)` order, `n_op` opaque then `n_al` alpha 44-byte draw records (`+0` `diff_tex`, `+4` `norm_tex`, `+8` `emis_tex`, `+12` `spec_tex`, `+16` `start_tri`, `+20` `num_tris`, `+24` `blend_flag`); (5) 4-byte-aligned GR2 payload; (6) per-mesh 4-byte-aligned `u16` index buffers (`ni * 2`); and (7) per-mesh 4-byte-aligned vertex buffers whose stride and `BYTE4N` normal offset are determined by `vfmt`: `0` = 24B (normal at `+16`, skinned+tangent), `1` = 20B (`+16`, skinned), `2` = 20B (`+12`, 1-bone+tangent), `3` = 16B (`+12`, 1-bone), `4` = 16B (`+8`, rigid+tangent), `5` = 12B (`+8`, rigid). Every format packs `(x, y, z, U)` as `FLOAT16_4` at `+0` and `(V_snorm8, nz, ny, nx)` as `BYTE4N` at `+norm_off`. Validated byte-exact across all 270 geometry-bearing kind-4 `.pgeo` assets in `animatedobjects.zip` (`2,003` submeshes, `0` failures, `0` missing UVs)."""
+how = """TU4 generated PPC inspection of `0x82EC3CE8`, `0x82EC0F58`, `0x82EC28E0`, and `0x82EC5380`, plus full 290-file `animatedobjects.zip` corpus verification (`pgeo_anim_ownership_tests`)."""
+confidence = """confirmed"""
+source = """shift-engine libs/world/src/pgeo_anim_parser.cpp; tests/pgeo_anim_ownership_tests.cpp"""

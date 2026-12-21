@@ -1,0 +1,47 @@
+pinyon-shift-fh1-render-test-v1
+# clock-hz 60
+# Global Parity Suite 01: Open-Road Free Roam, All 4 Cameras & 5-Frame Driving Flicker Burst.
+input 0 0000 0 0 0 0 0 0
+input 360 1000 0 0 0 0 0 0
+input 366 0000 0 0 0 0 0 0
+input 480 1000 0 0 0 0 0 0
+input 486 0000 0 0 0 0 0 0
+input 600 1000 0 0 0 0 0 0
+input 606 0000 0 0 0 0 0 0
+input 720 1000 0 0 0 0 0 0
+input 726 0000 0 0 0 0 0 0
+wait 960 3600 freeroam
+cvar 1140 cheat_time_of_day 12
+capture 1260 parked
+# 4-frame parked burst for zero-motion shadow crawl, tree blinking & shimmer detection
+capture 1266 burst_parked_f00
+capture 1268 burst_parked_f01
+capture 1270 burst_parked_f02
+capture 1272 burst_parked_f03
+# Accelerate down highway
+input 1320 0000 0 255 0 0 0 0
+capture 1620 driving_chase
+# 5-frame consecutive driving burst for temporal flicker / road starlight / blinking tree detection
+capture 1650 burst_drive_f00
+capture 1652 burst_drive_f01
+capture 1654 burst_drive_f02
+capture 1656 burst_drive_f03
+capture 1658 burst_drive_f04
+# Brake hard for skidmarks / brake lights
+input 1680 0000 255 0 0 0 0 0
+capture 1740 braking_skid
+input 1800 0000 0 0 0 0 0 0
+# Cycle all 4 cameras (RB = 0200)
+input 1860 0200 0 0 0 0 0 0
+input 1866 0000 0 0 0 0 0 0
+capture 1940 cam_1_chase_far
+input 1980 0200 0 0 0 0 0 0
+input 1986 0000 0 0 0 0 0 0
+capture 2060 cam_2_cockpit
+input 2100 0200 0 0 0 0 0 0
+input 2106 0000 0 0 0 0 0 0
+capture 2180 cam_3_hood
+input 2220 0200 0 0 0 0 0 0
+input 2226 0000 0 0 0 0 0 0
+capture 2300 cam_4_bumper
+stop 2360

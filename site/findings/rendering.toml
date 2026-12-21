@@ -12,7 +12,7 @@ what = """A race frame issues 2,900-7,400 draws (typically about 4,500-5,100), a
 how = """Frame census, per-target draw counts, a RenderDoc capture of a race-start frame and executor counters on desktop and Android."""
 confidence = """confirmed"""
 note = """October 24, 2026 R05 census on multivac (Ryzen 7 5800X/RTX 4080, root 34e2f00c, SDK 102fe952): three moving-race samples of 360 frames and three free-roam drive samples of 600 frames each had exactly 121 safe no-color draws per frame. The existing no-attachment skip removed 120; the remaining one had depth NEVER with no depth/stencil write. Destination-only blending, alpha NEVER, unconditional stencil failure, empty extents and zero indices added none. Every memory export, active query and possible depth/stencil writer was excluded. The additional skip was rejected at the roughly 20-draw rarity gate; no timing saving was measured."""
-source = """docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/PERFORMANCE_BACKLOG.md PB-2.11, PB-2.6; docs/ANDROID_ODIN_BACKLOG.md Shader specialization; docs/ANDROID_PORT_BACKLOG.md AP-7.0; docs/native-renderer/NOOP_DRAW_CENSUS.md"""
+source = """docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/archive/PERFORMANCE_BACKLOG.md PB-2.11, PB-2.6; docs/archive/ANDROID_ODIN_BACKLOG.md Shader specialization; docs/archive/ANDROID_PORT_BACKLOG.md AP-7.0; docs/archive/xenos-era/NOOP_DRAW_CENSUS.md"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -21,7 +21,7 @@ what = """Average draws per frame: boot 50, title and menus 841, free roam 3,225
 how = """Metadata-only census of every draw, clear, copy and swap over 17,580 frames of scripted routes in 60-frame windows; later performance counters on race routes."""
 confidence = """confirmed"""
 note = """Mode boundaries are approximate to the 60-frame window."""
-source = """docs/native-renderer/NATIVE_FRAME_CONTRACT.md Per-mode scale; docs/DESKTOP_RENDERER_BACKLOG.md; docs/native-renderer/archive/CARSON_GEOMETRY_CACHE_FIX.md"""
+source = """docs/archive/xenos-era/NATIVE_FRAME_CONTRACT.md Per-mode scale; docs/archive/DESKTOP_RENDERER_BACKLOG.md; docs/native-renderer/archive/CARSON_GEOMETRY_CACHE_FIX.md"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -29,7 +29,7 @@ name = """race frame workload"""
 what = """Per race frame the title uploads about 20 MB of vertex data in 630 requests, 2.7 MB of index data and 2.5 MB of texture data. About 88 texture loads a frame come from earlier resolves (15.3 of 53 million fetches over a run, the 3.7 MB front buffer included). 98 % of render-target binds repeat the current one, and float constant uploads gather about 22 registers in 7 runs each."""
 how = """Per-frame counters over `fh1-race-sync` (12.2 million draws)."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-2.0, NP-2.1, NP-2.2, NP-2.8, NP-12.4"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-2.0, NP-2.1, NP-2.2, NP-2.8, NP-12.4"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -37,7 +37,7 @@ name = """command stream repetition"""
 what = """A race frame executes 680-1,740 indirect buffers carrying 0.96-1.85 million PM4 dwords, about 3.6 draws a buffer. 96-98 % of the buffers are byte-identical to the previous frame's at the same address (none changes in place; the rest are new addresses). 86-91 % of draws repeat their previous execution's register state, but only 4-15 % also repeat their float constants, because the camera globals change every frame. No two consecutive draws share enough state to be batched."""
 how = """Decoder census hashing every indirect buffer and every draw's state; consecutive-run census."""
 confidence = """confirmed"""
-source = """docs/PERFORMANCE_BACKLOG.md Final pass; docs/DESKTOP_RENDERER_BACKLOG.md DR-0.3, DR-4.2; docs/native-renderer/RESEARCH.md Procedural models, visibility and batching"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md Final pass; docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-0.3, DR-4.2; docs/archive/xenos-era/RESEARCH.md Procedural models, visibility and batching"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -46,7 +46,7 @@ what = """About 700,000 constant dwords are written per race frame: about 90 % a
 confidence = """confirmed"""
 note = """Resolved by NN-0.10 (Odin race, 2026-10-13): about 5,130 `LOAD_ALU_CONSTANT` packets a frame load 83,570 dwords (about 16 each) from only about 290 distinct sources (address, type and size), and no load in the race found its source data changed since its previous load. The 16-dword loads are static shader tables referenced from the repeating command buffers, as "engine side of the display lists" says, not a new matrix per draw; the census that found new contents every frame is wrong. The per-object changes travel as register writes in the calling segments."""
 how = """Decoder counts in 600-frame windows; register-elision and entry census; `LOAD_ALU_CONSTANT` source census keyed by address, type and size with a data hash (`gpu_replay_floor_probe`, NN-0.10)."""
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-4.1; docs/PERFORMANCE_BACKLOG.md Final pass, PB-7.1, PB-2.6; docs/RECORDER_PER_DRAW_BACKLOG.md PD-0, PD-1.6; docs/NEAR_NATIVE_RESEARCH.md NN-0.10"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-4.1; docs/archive/PERFORMANCE_BACKLOG.md Final pass, PB-7.1, PB-2.6; docs/archive/RECORDER_PER_DRAW_BACKLOG.md PD-0, PD-1.6; docs/NEAR_NATIVE_RESEARCH.md NN-0.10"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -54,7 +54,7 @@ name = """CPU-visible packets per frame"""
 what = """Besides about 4,500 draws, a race frame's PM4 stream holds about 280 `EVENT_WRITE_EXT` (screen extents, constant), 25-30 `EVENT_WRITE_SHD` fences, 5 interrupts and one swap. With the guest vblank interrupt, guest callback code runs about 7 times per 8.33 ms frame."""
 how = """Decoder packet census; critical-region contention counters."""
 confidence = """confirmed"""
-source = """docs/PERFORMANCE_BACKLOG.md PB-2.11, PB-4.5"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md PB-2.11, PB-4.5"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -62,7 +62,7 @@ name = """primitive types"""
 what = """Over all modes: triangle strips 16.9 million draws, triangle lists 3.5 million, quad lists 3.3 million, point lists 0.81 million and rectangle lists 0.44 million. No line, fan, polygon or tessellated draws occur. Quad lists appear only in 3D scenes (about 660 draw records in a race dump, 580 in free roam, none on the title or in photo mode), while rectangle lists appear in every frame (27-95)."""
 how = """Frame census over 17,580 frames plus 10,980 on later routes; census of the golden frame dumps."""
 confidence = """confirmed"""
-source = """docs/native-renderer/NATIVE_FRAME_CONTRACT.md Primitives, front buffer, side effects; docs/NATIVE_PORT_BACKLOG.md NP-2.5"""
+source = """docs/archive/xenos-era/NATIVE_FRAME_CONTRACT.md Primitives, front buffer, side effects; docs/archive/NATIVE_PORT_BACKLOG.md NP-2.5"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -70,7 +70,7 @@ name = """front buffer and HUD"""
 what = """Every swap presents a 1280x720 `2_10_10_10_AS_16_16_16_16` front buffer (tiled, little-endian `2_10_10_10` words with red in the high bits); `VdSwap` accepts 8888 or `2_10_10_10_AS_16` front buffers. The tone map writes the front buffer as `2_10_10_10`, then the HUD is drawn last into it through its `2_10_10_10_AS_10_10_10_10` view, with the viewport transform on."""
 how = """Census of swaps, frame dumps and a one-frame draw log (`fh1_draw_log_frame`); dividing the HUD draws' NDC x kept the HUD in proportion at 2560x1080 and 3840x1080."""
 confidence = """confirmed"""
-source = """docs/native-renderer/NATIVE_FRAME_CONTRACT.md Primitives, front buffer, side effects; docs/NATIVE_PORT_BACKLOG.md NP-4.4; docs/native-renderer/FH1_RENDER_TEST_AUTOMATION.md Frame dumps; docs/DESKTOP_RENDERER_BACKLOG.md DR-5.4"""
+source = """docs/archive/xenos-era/NATIVE_FRAME_CONTRACT.md Primitives, front buffer, side effects; docs/archive/NATIVE_PORT_BACKLOG.md NP-4.4; docs/native-renderer/FH1_RENDER_TEST_AUTOMATION.md Frame dumps; docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-5.4"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -78,7 +78,7 @@ name = """render size ignores the video mode"""
 what = """The title renders its 1280x720 16:9 scene, HUD and front buffer whatever video mode the system reports. With `VdQueryVideoMode` reporting 640x480, not widescreen and not high definition, a race drew and presented exactly as at 720p. The guest calls `VdQueryVideoMode` (four sites) and `VdGetCurrentDisplayInformation` (three), but not to size its render targets, so the video mode is no way to make it render smaller."""
 how = """Experiment, 2026-10-31: `fh1-race-sync` with `--video_mode_width=640 --video_mode_height=480` (Release 5998377); all five captures 1280x720 with the 16:9 HUD layout. Call sites counted in the generated code."""
 confidence = """probable"""
-source = """docs/RENDER_SCALE_BACKLOG.md RS-0.1"""
+source = """docs/archive/RENDER_SCALE_BACKLOG.md RS-0.1"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -87,7 +87,7 @@ what = """The game's occlusion queries use `EVENT_WRITE_ZPD`: 1,056 events over 
 how = """Frame census; an Android counter of query ends (0 in the race); a Vulkan validation message at startup. In an October 18, 2026 exploratory two-minute night run on the Odin 2 Portal (0.5.1 v4, SDK 71e09d4), the cumulative `draw_in_occlusion_query` count remained at one through the driving window, including an oncoming car. This bounds the legacy host-query path in that sample, not shader-based depth visibility or all traffic-light rendering."""
 confidence = """confirmed"""
 note = """That the point draws are query probes is a guess. The night free-roam frame's single-point draws (vertex shader B6C9863F710683EC) only output a constant position and write nothing, with no query around them. Viz queries are not used either: see "light glows have no visibility test"."""
-source = """docs/native-renderer/NATIVE_FRAME_CONTRACT.md Primitives, front buffer, side effects; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md XR-06; docs/ANDROID_60FPS_BACKLOG.md A60-E10; docs/RECORDER_PER_DRAW_BACKLOG.md Validation; docs/native-renderer/HEADLIGHT_FLICKER.md Evidence and remaining gate"""
+source = """docs/archive/xenos-era/NATIVE_FRAME_CONTRACT.md Primitives, front buffer, side effects; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md XR-06; docs/archive/ANDROID_60FPS_BACKLOG.md A60-E10; docs/archive/RECORDER_PER_DRAW_BACKLOG.md Validation; docs/archive/xenos-era/HEADLIGHT_FLICKER.md Evidence and remaining gate"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -97,7 +97,7 @@ how = """Per-draw census flag over every route, on both renderers."""
 confidence = """confirmed"""
 note = """Night, weather, the livery editor and multiplayer screens were not censused. A Pixel 7 Pro (Mali-G710, no vertexPipelineStoresAndAtomics) logged no vertex shader with memory export when the SDK skips them (`vulkan_require_vertex_pipeline_stores_and_atomics=false`), which is why that opt-in runs FH1."""
 negative = true
-source = """docs/native-renderer/NATIVE_FRAME_CONTRACT.md Primitives, front buffer, side effects"""
+source = """docs/archive/xenos-era/NATIVE_FRAME_CONTRACT.md Primitives, front buffer, side effects"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -107,7 +107,7 @@ how = """Shared cache source analysis and a backend-independent unit regression 
 confidence = """confirmed"""
 issue = """#628"""
 note = """This establishes a related renderer defect at scaled resolutions. The complete sequence is qualified separately at 1x and 2x with the compressed ownership correction; this memo correction alone did not remove the bad signs."""
-source = """docs/native-renderer/LIVERY_TEXTURE_OWNERSHIP.md; SDK tests/unit/graphics/texture_cache_test.cpp"""
+source = """docs/archive/xenos-era/LIVERY_TEXTURE_OWNERSHIP.md; SDK tests/unit/graphics/texture_cache_test.cpp"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -117,7 +117,7 @@ how = """Scripted Paint Shop route on multivac, Windows Vulkan at 2x, from a pri
 confidence = """confirmed"""
 issue = """#628"""
 note = """The trace establishes the unsupported operation; it does not by itself establish the cause of the reported world corruption after saving."""
-source = """docs/native-renderer/LIVERY_TEXTURE_OWNERSHIP.md; SDK src/graphics/fh1_edram_resolve.cpp"""
+source = """docs/archive/xenos-era/LIVERY_TEXTURE_OWNERSHIP.md; SDK src/graphics/fh1_edram_resolve.cpp"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -126,7 +126,7 @@ what = """Before the complete-ownership check for compressed textures, a stock M
 how = """Scripted private-seed A/B on multivac (RTX 4080, Windows Vulkan, 2x). Both the old binding memo with R8 support and the corrected memo show the corrupt signs after painted-car editor re-entry; captures show the white three-layer design saved on the car."""
 confidence = """confirmed"""
 issue = """#628"""
-source = """docs/native-renderer/LIVERY_TEXTURE_OWNERSHIP.md"""
+source = """docs/archive/xenos-era/LIVERY_TEXTURE_OWNERSHIP.md"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -136,7 +136,7 @@ how = """Private painted-MX5 re-entry A/B on multivac (RTX 4080, Windows Vulkan,
 confidence = """confirmed"""
 issue = """#628"""
 note = """The recorded texture bases are transient allocations, not static guest symbols. Disabling draw reuse, selective binding reset, partial row/layer reloads, direct resolve writes or one-off readbacks did not remove the bad signs; disabling readbacks also damaged the car. Negative result (2026-10-19): the livery path does not make partly resolved compressed targets, so the rule does not send a GPU-made livery to stale memory. Over a v4 Paint Shop edit, save and Design Creator re-entry at 2x, every compressed texture the rule rejected had a CPU-owned base with leftover resolve pages only in its mips, apart from one transient 8x8 DXT5 during a world reload that did not recur; the livery and world matched 1x."""
-source = """docs/native-renderer/LIVERY_TEXTURE_OWNERSHIP.md; SDK tests/unit/graphics/texture_cache_test.cpp"""
+source = """docs/archive/xenos-era/LIVERY_TEXTURE_OWNERSHIP.md; SDK tests/unit/graphics/texture_cache_test.cpp"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -145,7 +145,7 @@ what = """Movies play as a YUV draw (vertex shader `7156CE05`, pixel `31511D87`,
 how = """Per-frame census during story movies played from a linked mirror of the game files; same result at 30 fps."""
 confidence = """confirmed"""
 note = """Shader keys are our translator's hashes."""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-2.9"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-2.9"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -156,7 +156,7 @@ what = """`sub_823E22C8` returns a viewport's width / height in f1 (width at +8,
 how = """Mid-function hook at the return logging callers, then scaling the value; checked in a 2560x1080 window and on `fh1-buy-car`. Scaling the camera matrices the GPU receives was abandoned: some transforms escape them and culling disagrees."""
 confidence = """confirmed"""
 issue = """#363"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-4.4; config/rexglue/analysis/main-xex.toml midasm_hook 0x823E22F4; src/pinyon_shift_runtime_hooks.cpp PinyonShiftViewportAspect"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-4.4; config/rexglue/analysis/main-xex.toml midasm_hook 0x823E22F4; src/pinyon_shift_runtime_hooks.cpp PinyonShiftViewportAspect"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -178,7 +178,7 @@ what = """`sub_8284EF90` returns a camera's vertical field of view in radians, r
 how = """Mid-function hook at the return scaling f1 live (90 to 130 %)."""
 confidence = """confirmed"""
 note = """The v4 address is the hook site at the return."""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-4.4; config/rexglue/analysis/main-xex.toml midasm_hook 0x8284EF94; src/pinyon_shift_runtime_hooks.cpp PinyonShiftCameraFieldOfView"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-4.4; config/rexglue/analysis/main-xex.toml midasm_hook 0x8284EF94; src/pinyon_shift_runtime_hooks.cpp PinyonShiftCameraFieldOfView"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -240,7 +240,7 @@ name = """render surface configurations"""
 what = """The game uses 29 EDRAM surface configurations across its modes, 11 more in the Autoshow, showroom and thumbnail studio. A surface never has more than one color target: multiple render targets never occur. The main scene is 1280-pitch 4x MSAA `2_10_10_10_FLOAT` (7e3) or its `_AS_16_16_16_16` alias over `D24FS8` depth. Other formats are `2_10_10_10`, `8_8_8_8`, `8_8_8_8_GAMMA`, `32_FLOAT` and `16_16_16_16` (photo mode), at pitches from 80 to 1280 and 1x, 2x and 4x MSAA. The 1280 and 1040 depth-only 1x surfaces and the 1040-pitch `D24S8` surface are the shadow phases."""
 how = """Census of surface registers (pitch, MSAA, color and depth format) over all routes; executor surface counters."""
 confidence = """confirmed"""
-source = """docs/native-renderer/NATIVE_FRAME_CONTRACT.md Render surfaces, Routes added later; docs/LOW_SPEC_BACKLOG.md LS-0.4"""
+source = """docs/archive/xenos-era/NATIVE_FRAME_CONTRACT.md Render surfaces, Routes added later; docs/LOW_SPEC_BACKLOG.md LS-0.4"""
 
 [[finding]]
 group = """Render targets and EDRAM"""
@@ -248,7 +248,7 @@ name = """main scene predicated tiling"""
 what = """The 720-row main scene is drawn in three D3D predicated tiles (EDRAM bands): rows 0-256, 256-512 and 512-720, with bin selects `3`, `C` and `30`, replaying the same command buffers for each tile. Objects carry bin masks (`8`, `A`, `28` and others) and their own predicated sub-buffers; packets predicated on a whole tile's mask set that tile's window offset, scissor and resolve destination. Each band reuses one 1280x512 4x color and depth area. Sky, race line, particles and a depth-tested view strip interleave between the scene lists in every band."""
 how = """Census and per-draw logs of bin mask and select, window offset and resolve registers; a host merge of the tiles reproduced drive, race, map and photo captures without seams."""
 confidence = """confirmed"""
-source = """docs/ANDROID_ODIN_BACKLOG.md Predicated tiling rendered once; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts"""
+source = """docs/archive/ANDROID_ODIN_BACKLOG.md Predicated tiling rendered once; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts"""
 
 [[finding]]
 group = """Render targets and EDRAM"""
@@ -259,7 +259,7 @@ how = """Embedded shader constant names (TopColour, BottomColour, HazeColour, St
 confidence = """confirmed"""
 negative = true
 note = """Bounded ordering/state evidence; not a fragment-invocation count, GPU timing A/B or day/dusk image-equivalence result. The sun shader also occurs in reflection passes; shader identity alone is insufficient for reordering. No v4 mapping was tested."""
-source = """docs/native-renderer/SKY_DRAW_ORDER.md"""
+source = """docs/archive/xenos-era/SKY_DRAW_ORDER.md"""
 
 [[finding]]
 group = """Render targets and EDRAM"""
@@ -268,7 +268,7 @@ what = """The game culls per tile. In one census race window the three bands iss
 how = """Census of the race window at frames 4801-4860; a band-merge experiment, not kept."""
 confidence = """confirmed"""
 negative = true
-source = """docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md XR-09 band merge"""
+source = """docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md XR-09 band merge"""
 
 [[finding]]
 group = """Render targets and EDRAM"""
@@ -278,7 +278,7 @@ how = """Hook on the tiling-scenario load selecting NonTiling; captures on Vulka
 confidence = """confirmed"""
 negative = true
 note = """Not the end of the question (2026-11-12). Another FH1 port reports that the missing world's command lists are recorded only for the three-tile pass, and that replaying them in the one-tile pass, with their tiling window, scissor and target packets dropped, restores it. Partly confirmed here (2026-11-12, "one-tile scenes run at a smaller size, without the static world"): any one-tile record drops it. With the three bands kept and scaled, the lists do draw once their window offset and scissor are rewritten ("the static world's lists carry the 720p bands' window", #1070). Our host single pass (`fh1_untile_predicated_tiling`) already skips the later tiles' draws at decode, so a game-side single pass would add only the decode of those tiles (NN-2.2 bounded it at 0.36 ms) and the title's recording of them; see the Lessons page for the desktop measurement."""
-source = """docs/ANDROID_ODIN_BACKLOG.md Predicated tiling rendered once"""
+source = """docs/archive/ANDROID_ODIN_BACKLOG.md Predicated tiling rendered once"""
 
 [[finding]]
 group = """Render targets and EDRAM"""
@@ -338,7 +338,7 @@ name = """EDRAM aliasing"""
 what = """Several surfaces share EDRAM. The 1280x720 1x depth-stencil at EDRAM base 0 (pitch 16 tiles) is reused as a 640x360 4x MSAA depth, a layout with the same sample addresses, and the frame switches between the two layouts 4-5 times. A race census at SDK 102fe952 on the RTX 4080 (2026-10-24, 1x and 3x, MSAA off and 4x) finds five 720-tile transfers with stencil in all four cases: 32,400 tile passes. The base-0 4x depth has three depth-only draws and one color-writing draw with the 4x color surface at tile 720, pitch 16; that color draw disables the depth test and enables stencil. A shared-depth experiment must handle the color attachment as well as the depth-only draws. Shader discovery shows that the color draw reads pixel-shader interpolator 0; changing its fragment rate alone does not establish equivalent inputs. These four draws do not establish an ordered depth comparison for quarter-resolution transparencies. Color formats 3 and 12 (`0x00030000`/`0x000C0000`) alias one base, and isolating either removes complementary content. Other pairs: 2x and 4x depth at base 128, base 128 4x with base 1024 4x, and color at tile 720 reused as depth at base 128 (2x) and base 0 (4x). The earlier census counted claims over all 720 tiles in nearly every binding (11,400 of 11,540), which does not establish a depth write. In the current four-draw trace, one draw enables ALWAYS depth writes, one uses NEVER without depth writes, and two disable depth; the color draw enables stencil. The three stencil-enabled alias draws compare ALWAYS and replace all front-face stencil bits with zero (read mask 0, write mask FF, reference 0); the NEVER depth draw disables stencil."""
 how = """Frame census, executor transfer census and a one-frame operation log; isolation experiments in the race pilot."""
 confidence = """confirmed"""
-source = """docs/DEPTH_ALIAS_RESEARCH.md; docs/DESKTOP_RENDERER_BACKLOG.md DR-2.1 transfer census; docs/PERFORMANCE_BACKLOG.md Where the frame stands; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/ANDROID_ODIN_BACKLOG.md Shaders without preambles"""
+source = """docs/DEPTH_ALIAS_RESEARCH.md; docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-2.1 transfer census; docs/archive/PERFORMANCE_BACKLOG.md Where the frame stands; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/archive/ANDROID_ODIN_BACKLOG.md Shaders without preambles"""
 
 [[finding]]
 group = """Render targets and EDRAM"""
@@ -346,7 +346,7 @@ name = """stencil use per depth surface"""
 what = """Both scene depth surfaces (`D24FS8` at tile 1024, 4x, pitch 1280, and at tile 0, 1x) enable stencil on nearly every draw and write nonzero stencil in every race window, with REPLACE and per-object references such as `0x15`, `0x18` and `0x03` under write mask `0xFF`; color-to-depth transfers make all eight bits possible. The `D24S8` surface at tile 720 (pitch 1040) and the 2x `D24FS8` at tile 128 (pitch 320) never write nonzero stencil. The car's rear overlay is stencil-rejected, and a stencil-only draw on the 4x depth runs with clipping off and the D3D9 default 8192 scissor."""
 how = """Stencil census over 10 race windows (`tools/summarize-fh1-stencil-census.py`); one-frame operation log."""
 confidence = """confirmed"""
-source = """docs/native-renderer/NATIVE_PERFORMANCE_BASELINES.md Race frame cost breakdown; docs/NATIVE_PORT_BACKLOG.md NP-2.0, NP-2.4; docs/DESKTOP_RENDERER_BACKLOG.md DR-2.1 unclipped draw extents; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts"""
+source = """docs/archive/xenos-era/NATIVE_PERFORMANCE_BASELINES.md Race frame cost breakdown; docs/archive/NATIVE_PORT_BACKLOG.md NP-2.0, NP-2.4; docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-2.1 unclipped draw extents; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts"""
 
 [[finding]]
 group = """Render targets and EDRAM"""
@@ -356,7 +356,7 @@ what = """The game clears depth with a non-indexed rectangle-list draw of one ve
 how = """Draw hook at the GPU boundary with register and vertex inspection; a full-frame audit of the target. A shader pack missing this shader showed green glow on car reflections."""
 confidence = """confirmed"""
 note = """The CPU routine that emits these packets was not identified. The shader key is our translator's hash."""
-source = """docs/native-renderer/archive/OWNED_DEPTH_CHAIN_CONTRACT.md Boundary and identity; docs/native-renderer/SHADER_PACK_FORMAT.md Runtime gate"""
+source = """docs/native-renderer/archive/OWNED_DEPTH_CHAIN_CONTRACT.md Boundary and identity; docs/archive/xenos-era/SHADER_PACK_FORMAT.md Runtime gate"""
 
 # ---------------------------------------------------------------------------
 # Resolves
@@ -368,7 +368,7 @@ name = """resolve kinds"""
 what = """The game uses 20 kinds of resolve (EDRAM copy), 10 more in the Autoshow and thumbnail routes. Scene color resolves average all four samples (sample mode 6) into `2_10_10_10` UNORM with exponent bias -2 (`RB_COPY_DEST_INFO=0x003E0382`). 1x float resolves to small sizes (128x128 down to 32x16, the bloom and luminance levels) and 2x float resolves to 256x256 use bias -4. No resolve writes a block-compressed format. A frame has about 60 to 92 resolves; a race route touches about 117 distinct resolved ranges and the car purchase 154. Some post-chain addresses are sampled under several formats, and 1280x720 resolve targets are fetched both with and without packed mips."""
 how = """Census of copy registers; frame dumps; tracing of resolved ranges; texture reload probe."""
 confidence = """confirmed"""
-source = """docs/native-renderer/NATIVE_FRAME_CONTRACT.md Resolves; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/DESKTOP_RENDERER_BACKLOG.md DR-0.5; docs/ANDROID_ODIN_BACKLOG.md The last reloads"""
+source = """docs/archive/xenos-era/NATIVE_FRAME_CONTRACT.md Resolves; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-0.5; docs/archive/ANDROID_ODIN_BACKLOG.md The last reloads"""
 
 [[finding]]
 group = """Resolves"""
@@ -378,7 +378,7 @@ what = """The 1280x720 `2_10_10_10` scene texture at physical `0x1C4E1000` is re
 how = """Census of resolve-sourced texture reloads at 3x; census of later bindings per resolve."""
 confidence = """confirmed"""
 note = """Addresses seen on one seed; the heap layout may differ elsewhere."""
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-2.2 band reloads; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-2.2 band reloads; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts"""
 
 [[finding]]
 group = """Resolves"""
@@ -386,7 +386,7 @@ name = """depth resolves as textures"""
 what = """Depth resolves write the packed 24-bit depth and 8-bit stencil words into an `8_8_8_8` destination, which later draws fetch as `24_8`, `24_8_FLOAT` or `8_8_8_8`; one depth resolve is sampled both as a depth texture and as 8888 texels. The per-tile updates of the main scene are depth resolves, while the final full-frame copy is color. The textures that come from resolves are the depth-as-color shadow maps, the reflection cube and the post chain."""
 how = """Census joining fetch base addresses to earlier resolve destinations; texture reload probe."""
 confidence = """confirmed"""
-source = """docs/native-renderer/NATIVE_FRAME_CONTRACT.md Resolves, Textures; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/ANDROID_ODIN_BACKLOG.md The last reloads"""
+source = """docs/archive/xenos-era/NATIVE_FRAME_CONTRACT.md Resolves, Textures; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/archive/ANDROID_ODIN_BACKLOG.md The last reloads"""
 
 [[finding]]
 group = """Resolves"""
@@ -417,7 +417,7 @@ how = """Access callbacks armed on every resolved range after each resolve, on `
 confidence = """confirmed"""
 note = """Bounded to those routes; saved car thumbnails and the later Mac free-roam luminance trace are known exceptions. This result does not justify skipping every resolve readback."""
 negative = true
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-0.5; docs/native-renderer/GUEST_VISIBLE_RENDER_DEPENDENCIES.md Exact-family follow-up"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-0.5; docs/archive/xenos-era/GUEST_VISIBLE_RENDER_DEPENDENCIES.md Exact-family follow-up"""
 
 [[finding]]
 group = """Resolves"""
@@ -443,7 +443,7 @@ name = """sky and horizon resolve consumers"""
 what = """The sky and horizon pass writes six rotating resolve destinations that 63 distinct later draw signatures across 38 shader families sample, so its output feeds the scene, not only the final image."""
 how = """Resolve-to-consumer graph in an open-world run."""
 confidence = """confirmed"""
-source = """docs/native-renderer/GUEST_VISIBLE_RENDER_DEPENDENCIES.md Exact-family follow-up; docs/native-renderer/RESEARCH.md Capture, provenance and admission"""
+source = """docs/archive/xenos-era/GUEST_VISIBLE_RENDER_DEPENDENCIES.md Exact-family follow-up; docs/archive/xenos-era/RESEARCH.md Capture, provenance and admission"""
 
 [[finding]]
 group = """Resolves"""
@@ -451,7 +451,7 @@ name = """HDR chain depends on resolve order"""
 what = """The HDR chain depends on exactly which resolve generation each fetch sees. Making resolve-sourced textures update right after their resolve, instead of when next sampled, broke the image from the first frames (HDR whiteout, yellow blowout) and sent the game down another path."""
 how = """Two eager-reload variants built and measured on Android."""
 confidence = """confirmed"""
-source = """docs/ANDROID_60FPS_BACKLOG.md A60-2"""
+source = """docs/archive/ANDROID_60FPS_BACKLOG.md A60-2"""
 
 [[finding]]
 group = """Resolves"""
@@ -459,7 +459,7 @@ name = """attract sequence float resolve"""
 what = """The idle title attract sequence resolves an RGBA16 float render target into a `k_16_16_16_16` texture."""
 how = """Frame capture."""
 confidence = """confirmed"""
-source = """docs/ANDROID_PORT_BACKLOG.md"""
+source = """docs/archive/ANDROID_PORT_BACKLOG.md"""
 
 # ---------------------------------------------------------------------------
 # Shadows
@@ -472,7 +472,7 @@ what = """The 1040-pitch D24S8 pass at EDRAM tile 720 produces 1024x1024 shadow 
 how = """Skipping each pass in turn; ordered target and resolve/texture traces; untiled depth-output comparisons from base frame 8991; MR-0 daylight shader-discovery trace on Mali."""
 note = """R03 (2026-10-24): enabled alpha-test or alpha-to-mask register bits alone are not a foliage selector. A target-filtered prototype also removed the player car's self-shadowing in stock/skip/stock daytime captures. Most raw alpha-flagged candidates had no effective pixel shader. Requiring a pixel shader whose coverage depends on alpha selected about 38/47 draws per race frame on the two targets and 30/45 in free roam; it saved only 0.12/0.08 ms GPU on an RTX 4080 at 3x, below the 0.5 ms gate. Both filters were removed. The Odin was unreachable, so no mobile result is claimed. See the R03 experiment in the performance backlog. MR-0 (2026-11-02): the Galaxy Tab S10 Ultra's daylight v4 free-roam trace contains 1,503 emitted draws and neither depth-only shadow target. Android defaults pinyon_shift_fh1_shadows to false, which removes these passes while the lights are off; its reflection rate also defaults to 0.25. Their absence is an existing preset trade, not a new shadow optimization or a night-time cost bound."""
 confidence = """confirmed"""
-source = """docs/PERFORMANCE_BACKLOG.md Fidelity trades, PB-1.10, R03 alpha-tested shadow casters; docs/native-renderer/RESEARCH.md Vehicles and shadow epochs; docs/MODERN_RENDERING_RESEARCH.md Depth before the shadow mask; Mali daylight profile"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md Fidelity trades, PB-1.10, R03 alpha-tested shadow casters; docs/archive/xenos-era/RESEARCH.md Vehicles and shadow epochs; docs/MODERN_RENDERING_RESEARCH.md Depth before the shadow mask; Mali daylight profile"""
 
 [[finding]]
 group = """Shadows"""
@@ -482,7 +482,7 @@ what = """Scene lighting reads a 1280x720 screen-space shadow mask, resolved 1x 
 how = """A frame dump replayed on two GPUs with every resolve dumped placed the first divergence at this resolve; nulling the fetch reproduced the defect. The channel layout is from a contributor's mask and photo-capture dumps on an M1 Pro (#700)."""
 confidence = """confirmed"""
 note = """The shader key is our translator's hash."""
-source = """docs/ANDROID_ODIN_BACKLOG.md The fix: pushed pixel textures, Render scenario settings toward 60 fps, Shared memory through one texel buffer"""
+source = """docs/archive/ANDROID_ODIN_BACKLOG.md The fix: pushed pixel textures, Render scenario settings toward 60 fps, Shared memory through one texel buffer"""
 
 [[finding]]
 group = """Shadows"""
@@ -492,7 +492,7 @@ how = """`cheat_time_of_day` 23 with `pinyon_shift_fh1_shadows` true and false, 
 note = """R03's experimental target-filtered alpha-caster skips kept the projected road-headlight pool in stock/skip/stock captures at 23:00, unlike skipping all shadow passes. Eligible alpha casters were still omitted at night, so identical headlight occlusion or roadside lighting is not established. Both experimental filters were removed; the existing OFF BY DAY behavior is unchanged."""
 confidence = """confirmed"""
 issue = """#532"""
-source = """src/native_renderer/graphics_hooks.cpp CarLightsOn; docs/PERFORMANCE_BACKLOG.md R03 alpha-tested shadow casters"""
+source = """src/native_renderer/graphics_hooks.cpp CarLightsOn; docs/archive/PERFORMANCE_BACKLOG.md R03 alpha-tested shadow casters"""
 
 [[finding]]
 group = """Shadows"""
@@ -500,7 +500,7 @@ name = """shadow atlases"""
 what = """Two 1024x1024 depth shadow atlases are only partly refreshed: each frame a 1280x720 8888 resolve overwrites part of their memory, then the atlas itself is resolved only 520x520."""
 how = """Texture reload probe with the sampled textures' keys."""
 confidence = """confirmed"""
-source = """docs/ANDROID_ODIN_BACKLOG.md Fewer drains between renderings, The last reloads"""
+source = """docs/archive/ANDROID_ODIN_BACKLOG.md Fewer drains between renderings, The last reloads"""
 
 [[finding]]
 group = """Shadows"""
@@ -510,7 +510,7 @@ what = """The `UseSmallShadowMap` option is the byte `0x834AB27C`, read by `sub_
 how = """Writing the byte and mode before start; GPU profile on the Odin drive."""
 confidence = """confirmed"""
 negative = true
-source = """docs/ANDROID_ODIN_BACKLOG.md Toward 60 fps with shadows"""
+source = """docs/archive/ANDROID_ODIN_BACKLOG.md Toward 60 fps with shadows"""
 
 [[finding]]
 group = """Shadows"""
@@ -531,7 +531,7 @@ name = """post-processing chain"""
 what = """The final composite reads the 1280x720 `2_10_10_10` scene, a 320x192 reduction, a 640x360 RGBA8 intermediate with a car-shaped alpha mask, and the 16x16x16 colour-grading LUT. The chain makes 320x192, 64x32 and 32x32 reductions (bloom and luminance levels down to 2x2), with a bloom chain from 1280x720 down to 64x32 in `8_8_8_8` and `2_10_10_10`, clears a 640x360 producer, and reads back the previous frame's 320x192 output. It runs as about 43 small renderings and 21 small resolves a frame; skipping any post group changes the frame, so none is dead work."""
 how = """Race-pilot evidence; GPU profiles and knock-out experiments on the Odin; resolve reload census."""
 confidence = """confirmed"""
-source = """docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/ANDROID_ODIN_BACKLOG.md Turnip shader work, Shader specialization and further experiments, Fewer drains between renderings; docs/ANDROID_PORT_BACKLOG.md AP-7.0"""
+source = """docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/archive/ANDROID_ODIN_BACKLOG.md Turnip shader work, Shader specialization and further experiments, Fewer drains between renderings; docs/archive/ANDROID_PORT_BACKLOG.md AP-7.0"""
 
 [[finding]]
 group = """Post effects"""
@@ -571,7 +571,7 @@ how = """Per-shader GPU profile; in-run A/B of the motion blur and depth-of-fiel
 confidence = """confirmed"""
 note = """The shader key is our translator's hash. MR-0 ordered capture (2026-11-02, base moving-race frame 8991): its two draws bind scene color at slot 0, processed 320x192 at slot 2, a 640x360 RGBA8 input at slot 5, the 16x16x16 LUT at slot 7, and the current 32x32 float exposure result at slot 17. The same full-size color attachment also receives a scene-preparation draw and 170 later HUD draws in this frame; its whole target cost is not the cost of the two final-composite draws."""
 issue = """#413"""
-source = """docs/ANDROID_ODIN_BACKLOG.md Coarse shading, Render scenario settings toward 60 fps; docs/ANDROID_60FPS_BACKLOG.md A60-10; docs/MODERN_RENDERING_RESEARCH.md Ordered post-chain inputs and outputs"""
+source = """docs/archive/ANDROID_ODIN_BACKLOG.md Coarse shading, Render scenario settings toward 60 fps; docs/archive/ANDROID_60FPS_BACKLOG.md A60-10; docs/MODERN_RENDERING_RESEARCH.md Ordered post-chain inputs and outputs"""
 
 [[finding]]
 group = """Post effects"""
@@ -601,7 +601,7 @@ what = """One post-chain destination is temporal: a padded 1280x736 surface upda
 how = """Race-pilot resolve census; a rejected simple post-chain handoff (PERF-10)."""
 confidence = """confirmed"""
 note = """Addresses from one seed. MR-0's newer base frame 8991 resolves its final front buffer to 0x1C149000 with no shader texture binding reading that address in the captured frame. Alternating allocations or a partial resolve alone do not prove a temporal post input. The newer ordered trace establishes history separately at 32x32 float and 320x192 allocations; preserve the observed reads, not an address-only classification."""
-source = """docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/native-renderer/RESEARCH.md Rayman and scene-native era"""
+source = """docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts; docs/archive/xenos-era/RESEARCH.md Rayman and scene-native era"""
 
 [[finding]]
 group = """Post effects"""
@@ -724,7 +724,7 @@ what = """At `0x82D81298` each `DynamicRenderSettings` control has just loaded (
 how = """Mid-function hook overriding the controls, switched mid-drive with correct captures; v4 mapping from the analysis overrides."""
 confidence = """confirmed"""
 note = """The v4 address of the offset table is not recorded."""
-source = """config/rexglue/analysis/main-xex.toml midasm_hook 0x82D81298; config/rexglue/analysis-v4/overrides.toml; docs/ANDROID_ODIN_BACKLOG.md Render scenario settings toward 60 fps, In-game settings and desktop, Toward 60 fps with shadows"""
+source = """config/rexglue/analysis/main-xex.toml midasm_hook 0x82D81298; config/rexglue/analysis-v4/overrides.toml; docs/archive/ANDROID_ODIN_BACKLOG.md Render scenario settings toward 60 fps, In-game settings and desktop, Toward 60 fps with shadows"""
 
 [[finding]]
 group = """Render scenarios"""
@@ -735,7 +735,7 @@ what = """In free roam, `EnvMapFrequencyScale` 0.25 keeps reflections looking th
 how = """Asset mods changing one setting at a time in private states; GPU timing and captures on the Odin drive."""
 confidence = """confirmed"""
 note = """Measured on one free-roam drive."""
-source = """docs/ANDROID_ODIN_BACKLOG.md Render scenario settings toward 60 fps, Player reports on SMOOTH 60"""
+source = """docs/archive/ANDROID_ODIN_BACKLOG.md Render scenario settings toward 60 fps, Player reports on SMOOTH 60"""
 
 [[finding]]
 group = """Render scenarios"""
@@ -745,7 +745,7 @@ what = """The launch options `fasttrackrender`, `trackfardistance`, `renderroadd
 how = """Differential research runs; writing the flags before the renderer copies them."""
 confidence = """probable"""
 note = """Setting them before the copy changed nothing measurable on the Odin drive."""
-source = """docs/native-renderer/RESEARCH.md Terrain, track and static-world leads; docs/ANDROID_ODIN_BACKLOG.md Toward 60 fps with shadows"""
+source = """docs/archive/xenos-era/RESEARCH.md Terrain, track and static-world leads; docs/archive/ANDROID_ODIN_BACKLOG.md Toward 60 fps with shadows"""
 
 [[finding]]
 group = """Render scenarios"""
@@ -780,7 +780,7 @@ what = """FH1 renders from prebuilt D3D command buffers (display lists). `82416A
 how = """Reverse engineering of the generated code, matched against the decoder's indirect-buffer census; call counts from the probe build (NL-2.3, 12,992 presents)."""
 confidence = """probable"""
 note = """Corrects an earlier guess that `8240xxxx`-`8246xxxx` were engine constructors. The lists are not immutable: NN-0.10's write watch found most of them rewritten after they had run (see "display-list writers"). "Nothing patches a list when it runs" holds for the executor itself; the engine patches a list's fixup slots just before calling it (see "D3D command-buffer fixups"). `829EC928` (v4 `82AA9898`) runs resource type 10 (async command-buffer calls) and is reached only from the executor (guess)."""
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-0.4; docs/NEAR_NATIVE_RESEARCH.md NN-2.3, NN-0.10"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-0.4; docs/NEAR_NATIVE_RESEARCH.md NN-2.3, NN-0.10"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -790,8 +790,8 @@ name = """display-list writers"""
 what = """The game builds and rewrites its D3D command buffers at run time. Of 256 list buffers watched from their first execution in an Odin race, 190 were written again after they had run, 121 of those writes inside the bytes the list had executed. The writers, by the guest return address: `8247B438` called from `8247B4D0` (return `0x8247B510`, 98 writes, all from one render-side thread, from the menus at frame 828 through the race at frames 4500-5500); a `memcpy` in `8247B3B0` (return `0x8247B428`, 12); a `memcpy` in D3D runtime code `829EB0B8` (return `0x829EB11C`, 9); `829EB348`, which also calls `8247B438`; and a `memcpy` in `82C76A90`."""
 how = """Write watch on the first 256 indirect buffers executed at depth 2 or more and on outer buffers, armed after each execution, logging the writer's guest return address and thread (`gpu_trace_ib_writers`, NN-0.10)."""
 confidence = """probable"""
-note = """`8247B438` patches part of a list, it does not re-record it: it is the slot lookup of D3D's command-buffer fixups, and `8247B4D0` and `8247B3B0` are the texture and constant fixup setters (probable, see "D3D command-buffer fixups"). `82C76A90` is a buffered file read (`IOSys::CBufferedStream` slot 16, vtable `0x8222B49C`) loading list bytes from asset files (probable), and `829EB0B8` with its caller `829EB2B0` looks like a command-buffer clone (guess). So a list compiler keyed on the list and its fixup values, rather than on its bytes, would not churn, if no other writer exists; the census in docs/D3D_RENDERER_RESEARCH.md checks that. `8247B438`'s v4 address is from a context match; the others match exactly."""
-source = """docs/NEAR_NATIVE_RESEARCH.md NN-0.10, NN-2.3; docs/D3D_RENDERER_RESEARCH.md"""
+note = """`8247B438` patches part of a list, it does not re-record it: it is the slot lookup of D3D's command-buffer fixups, and `8247B4D0` and `8247B3B0` are the texture and constant fixup setters (probable, see "D3D command-buffer fixups"). `82C76A90` is a buffered file read (`IOSys::CBufferedStream` slot 16, vtable `0x8222B49C`) loading list bytes from asset files (probable), and `829EB0B8` with its caller `829EB2B0` looks like a command-buffer clone (guess). So a list compiler keyed on the list and its fixup values, rather than on its bytes, would not churn, if no other writer exists; the census in docs/archive/D3D_RENDERER_RESEARCH.md checks that. `8247B438`'s v4 address is from a context match; the others match exactly."""
+source = """docs/NEAR_NATIVE_RESEARCH.md NN-0.10, NN-2.3; docs/archive/D3D_RENDERER_RESEARCH.md"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -801,7 +801,7 @@ what = """The engine renders through its own virtual class `CD3D9GraphicsDevice`
 how = """Reverse engineering of the generated code: RTTI and vtable in the image, what each wrapper computes and which D3D emitter it reaches; static only."""
 confidence = """probable"""
 note = """Slot meanings are probable where a slot lands on a known D3D emitter and a guess otherwise (13-23 look like resource creation). D3D's state setters are mostly inlined in the engine as stores into the D3D device and its 64-bit dirty masks, so there is no SetRenderState function to hook: a D3D-level renderer would hook this vtable or read the device state at each draw. No v4 addresses yet (the v4 vtable needs the v4 image)."""
-source = """docs/D3D_RENDERER_RESEARCH.md; .local/backlog-research/d3d-renderer-2026-10-14/02-guest-d3d-seam.md"""
+source = """docs/archive/D3D_RENDERER_RESEARCH.md; .local/backlog-research/d3d-renderer-2026-10-14/02-guest-d3d-seam.md"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -812,7 +812,7 @@ what = """Lists keep their PM4 shape; per-object resources are patched into fixe
 how = """Reverse engineering of the generated code (call graph from the list owners to the executor, the dispatcher's type switch, the fixup record lookup), matched against NN-0.10's write watch, whose two main writers are the texture and constant setters."""
 confidence = """probable"""
 note = """The resource type numbering is assumed to follow the XDK; it is checked only for texture (3, by the fetch-constant layout) and command buffer (9). This explains why lists repeat byte for byte between frames yet are written after they run: only the fixup slots change. v4 addresses are in base order. NA-2.2 (#751) reviewed each pair: the mapper matched 13 exactly and the rest by alignment or call context, and every pair has the same instruction sequence with branch targets and immediates masked; every load and store displacement in `82450440`, `82C58DA8`, `8247B438`, `8247B4D0`, `8247B3A8` and `8247B3B0` is unchanged, so the command-buffer field offsets above hold in v4."""
-source = """docs/D3D_RENDERER_RESEARCH.md; .local/backlog-research/d3d-renderer-2026-10-14/02-guest-d3d-seam.md"""
+source = """docs/archive/D3D_RENDERER_RESEARCH.md; .local/backlog-research/d3d-renderer-2026-10-14/02-guest-d3d-seam.md"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -822,8 +822,8 @@ name = """command buffers from assets and run-time recording"""
 what = """Some display lists are loaded from asset files: the image holds a serialised command-buffer description (fields `Handle`, `HeaderSize`, `PhysicalSize`, `InitializationSize`, `StaticFixups`, `DynamicFixups` and their shared variants, `FixupType_ID`) read by `82C59E40` and `82C588B8`, and model assets carry a `CommandBufferGroup` beside their mesh, effect, material and texture names (strings from `0x822290C4`, read by `82C460A8`). The list bytes are streamed in by a buffered file read (`82C76A90`, `IOSys::CBufferedStream`, vtable `0x8222B49C`). Others are recorded at run time through D3D: the track settings `CommandBufferRecording`, `PrerecordNextZone`, `NumGraphsAllowed`, `NumTextureFixupsAllowed` and `TimeAllowed` (from `0x822388F0`, read by `82D505C0`), the launch options `nomodelcommandbuffers`, `notrackcommandbuffers` and `commandbuffersize` (parsed by `824F8150`), growable command-buffer allocators, and the threads "Async Command Buffer Thread" and "Free Command Buffer Thread"."""
 how = """Strings, RTTI and their readers in the generated code; static only."""
 confidence = """probable"""
-note = """Probable reading: models ship precompiled lists with fixup tables, the track records its zone lists ahead of time within a per-frame time and texture-fixup budget, and cars keep copies per tiling mode (`CCarPresentation::FreeCommandBuffers_All(_Tiled)`); the split is a guess. `829EB2B0` and its copy `829EB0B8` look like a command-buffer clone (guess). Whether the immediate draw entry points also write into lists being recorded is not known; the census in docs/D3D_RENDERER_RESEARCH.md answers it. `BeginCommandBuffer`, `EndCommandBuffer` and `BeginTiling` were not found statically (see "command-buffer recording and tiling brackets"). v4 addresses are in base order (NA-2.2, #751): the code matches instruction for instruction with immediates masked and the same load and store displacements, except the launch-option parser `824F8150`, whose v4 body holds every base instruction in order plus 32 inserted ones in four places (probably added options); the three string and vtable addresses are mapped through the code that references them."""
-source = """docs/D3D_RENDERER_RESEARCH.md; .local/backlog-research/d3d-renderer-2026-10-14/02-guest-d3d-seam.md"""
+note = """Probable reading: models ship precompiled lists with fixup tables, the track records its zone lists ahead of time within a per-frame time and texture-fixup budget, and cars keep copies per tiling mode (`CCarPresentation::FreeCommandBuffers_All(_Tiled)`); the split is a guess. `829EB2B0` and its copy `829EB0B8` look like a command-buffer clone (guess). Whether the immediate draw entry points also write into lists being recorded is not known; the census in docs/archive/D3D_RENDERER_RESEARCH.md answers it. `BeginCommandBuffer`, `EndCommandBuffer` and `BeginTiling` were not found statically (see "command-buffer recording and tiling brackets"). v4 addresses are in base order (NA-2.2, #751): the code matches instruction for instruction with immediates masked and the same load and store displacements, except the launch-option parser `824F8150`, whose v4 body holds every base instruction in order plus 32 inserted ones in four places (probably added options); the three string and vtable addresses are mapped through the code that references them."""
+source = """docs/archive/D3D_RENDERER_RESEARCH.md; .local/backlog-research/d3d-renderer-2026-10-14/02-guest-d3d-seam.md"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -833,7 +833,7 @@ what = """`82468C40` is BeginCommandBuffer: called from `8246F110`, it points th
 how = """DL-0.2: the census probe's buffer-switch log for one race frame (`pinyon_shift_d3d_census_bracket_frame`), which records each change of the device write pointer with the guest return address; Odin run dl01-brk."""
 confidence = """confirmed"""
 note = """Census of the same race (DL-0.1): drawn draws come 64-78 % from display lists and 20-30 % from immediate calls on the Odin (untiled), 60-83 % and 12-29 % on the desktop (tiled); one buffer of about 72 (Odin) to 120 (desktop) draws a frame has no known owner. 83-100 % of list runs are byte-identical to their previous run, and every list that changed was recorded at run time (the track). With the write watches re-armed, 5-13 writes a 600-frame window into known lists came from neither the fixup setters nor stream loads. DL-2.1 (confirmed, Odin and desktop race): 99 % of list runs find the list's pages unwritten since the previous run, about half of a list's register writes repeat a value the same list wrote earlier, and shader microcode stays unwritten through the race. DL-2.2 (confirmed, desktop race): no race list draw is culled per tile; each tiled list runs whole once per tile, and later tiles carry about 3.8 times the first tile's draws. No v4 addresses yet."""
-source = """docs/D3D_RENDERER_RESEARCH.md DL-0.1, DL-0.2; .local/backlog-research/d3d-renderer-2026-10-14/dl01-probe.md"""
+source = """docs/archive/D3D_RENDERER_RESEARCH.md DL-0.1, DL-0.2; .local/backlog-research/d3d-renderer-2026-10-14/dl01-probe.md"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -843,7 +843,7 @@ what = """`82416380` is the indexed draw call: r3 the device, r4 the primitive, 
 how = """Reading of the generated code, then DL-1.2's verify mode: a draw description built from this reading of the device state matched what the packets wrote for 4.68 million HUD draws (about 600 million registers) with no mismatch."""
 confidence = """confirmed"""
 note = """The tiled shader-load branch (device +11068 bit 0x40) and the per-tile state `8240F148` (mask +16 ANDed with +40) are read statically only (probable). Recorded lists can be patched between recording and their runs: one draw a race frame has `VGT_INDX_OFFSET` 0 when recorded and `0x1B8` when it runs; the fixup that does it is not identified. About 16 HUD draws a frame come from a D3D-internal buffer at physical `0x132C5F00`, which is DL-0.1's unattributed buffer (location confirmed, purpose a guess). `829EC400` looks like SetAsyncCommandBuffer (probable: fills slot r4 & 63 at device +24424 + 128 a slot; its only caller `82AD3B98` fills up to five slots through the global `0x83320990`), and `8246FB98`, which writes three INDIRECT_BUFFERs and the GPR split at +11048, like SetShaderGPRAllocation (guess). DL-2.1 (confirmed): the auto-index draw call `82415F68` (r3 device, r4 primitive, r5 start vertex written to `0x2102`, r6 vertex count; 130-380 calls a race frame, almost never while recording) runs the same flush and then a two-word predicated draw. Each nonzero mask is stored 0 after its flush, so a call with a plain flush can be replaced by storing 0 to all five masks and advancing the write pointer at +48; no other device field changes (replaced over whole races with bit-identical paused frames). The wait `824091B8` runs when mask +32 bits 62-63 are set and the byte at +11072 has bit 7 or 6 set. The fetch-constant flush ends with `0x5000`-`0x5002` = 0, `0x25000`, 0, with `0x5001` 0 instead when the segment was kicked first. The constant flush checks space through `824679E8`, which kicks the segment through `8240CF68` past the soft limit at +56 (probable); a kick leaves INVALIDATE_STATE and two EVENT_WRITE_SHD around the segment change (probable). In the Odin race about 160 calls a frame are made while recording and about 40 are queries. Race display lists hold predicated SET_CONSTANT, LOAD_ALU_CONSTANT, SET_BIN_MASK_HI, WAIT_REG_MEM and the odd EVENT_WRITE, and their headers and control words do not change between runs (0-20 recompiles per 600 swaps). The full mask-to-register table is in the DL-1.2 source note. No v4 addresses yet."""
-source = """docs/D3D_RENDERER_RESEARCH.md DL-1.2, DL-2.1; .local/backlog-research/d3d-renderer-2026-10-14/dl12.md, dl21.md RE findings"""
+source = """docs/archive/D3D_RENDERER_RESEARCH.md DL-1.2, DL-2.1; .local/backlog-research/d3d-renderer-2026-10-14/dl12.md, dl21.md RE findings"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -854,7 +854,7 @@ what = """The engine calls the list executor from `824167F8` and `82417060`, rea
 how = """Reverse engineering of the generated code; command-buffer lineage census; thread-sampler profile; callers and call counts from the generated code and the probe build (NL-2.3, 12,992 presents)."""
 confidence = """probable"""
 note = """The static-table reading is confirmed by NN-0.10's source census (see "shader constant sources"). For scale, `82411BD0` ran 264 times a presented frame in a desktop race, called from `82411C80` (156 a frame). `824168B0`'s arguments: r3 the device (+48 the last dword written, +52 the buffer end), r4 a 64-bit dirty mask read from bit 63 down, r5 the first register index, r6 16-byte-aligned source constants; it pads with type-2 NOP packets to 16-byte alignment, writes one type-0 header, copies 64 bytes per set bit, and calls `824679E8` (v4 `82497230`) when the buffer is full (NN-0.8 bench). Its single-register twin `82415EA8` (v4 `82445E58`) writes one dword a mask bit as type-0 packets, one per run of set bits, with no padding; both call `824679E8` when a run does not fit. Native versions of the two (#1071 P2) matched the original packets on all 27 million calls of a desktop race, but saved only about 20 ns a call in place, and were removed (Lessons)."""
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-0.4, Where it stands; docs/PERFORMANCE_BACKLOG.md PB-3.1; docs/NEAR_NATIVE_RESEARCH.md NN-2.3, NN-0.10"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-0.4, Where it stands; docs/archive/PERFORMANCE_BACKLOG.md PB-3.1; docs/NEAR_NATIVE_RESEARCH.md NN-2.3, NN-0.10"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -875,7 +875,7 @@ name = """model-asset submission"""
 what = """The track presentation submits each loaded model asset for a pass through `sub_82436468` > `sub_824365B0(presentation, view, …, slot, instance, matrices)`. For slots 0-2 and after a virtual query on the instance (+32), it takes the asset (instance + 4) and its model data ([asset + 48] + 128), picks the display list for view × 3 + slot, builds the per-object constant block from the view and projection matrices (r8, r8 + 64) and the instance's world matrix ([instance + 16]; the block also takes world + 64..112 and world + 208), and stamps the model with the frame counter at `0x83445588`. The first draw in a slot (bit view × 3 + slot of asset + 56 clear) also prepares the list's fixups (`sub_82450440`). For views other than 0 and 6 it looks through the model's meshes and parts for a material texture slot marked -1, which takes the instance's own texture (renderer texture and sampler setters, four floats from world + 156). Then it runs the lists (`sub_82417060`). The renderer comes from the object at `0x832DF03C` (`sub_82436588`, one of two slots picked per thread)."""
 how = """Reverse engineering of the generated code; a native port of the prepared path under a custom verify (native plan, then the original with a recorder on the list run) in a desktop race."""
 confidence = """probable"""
-note = """The native port took 0.60 µs a call without the list run against 0.96 µs for the original with it, and in 22 % of verified calls (views 1 and 4) the original's constant dirty bits were already cleared when its list run started while the native plan's were still set; the cause was not found. Removed (#1071, lessons page). `pinyon_shift_debug_skip_world` 1 replaces this function, but until 2026-11-15 it was missing from `host_overridden_functions`, so its only caller `sub_82436468` called the original directly and the skip never ran: the B4 gate's "model assets and procedural models" result (600-750 fewer draws, no frame or GPU change) was the procedural models alone, and every skip_world 1 or 3 result before then measured bit 2 only. Skip_world 7 results stand: with bit 4 (the scene walk) on, this function is reached only 268-2,949 times in a whole Deck race against about 1.4 million with bit 1 alone, so the model assets are scene-walk meshes, dropped by the walk's keep decision before they are submitted here (confirmed by the replacement's call counts, docs/FULL_FRAME_RENDERER.md)."""
+note = """The native port took 0.60 µs a call without the list run against 0.96 µs for the original with it, and in 22 % of verified calls (views 1 and 4) the original's constant dirty bits were already cleared when its list run started while the native plan's were still set; the cause was not found. Removed (#1071, lessons page). `pinyon_shift_debug_skip_world` 1 replaces this function, but until 2026-11-15 it was missing from `host_overridden_functions`, so its only caller `sub_82436468` called the original directly and the skip never ran: the B4 gate's "model assets and procedural models" result (600-750 fewer draws, no frame or GPU change) was the procedural models alone, and every skip_world 1 or 3 result before then measured bit 2 only. Skip_world 7 results stand: with bit 4 (the scene walk) on, this function is reached only 268-2,949 times in a whole Deck race against about 1.4 million with bit 1 alone, so the model assets are scene-walk meshes, dropped by the walk's keep decision before they are submitted here (confirmed by the replacement's call counts, docs/archive/FULL_FRAME_RENDERER.md)."""
 source = """GitHub issue #1071 P2; .local/leads/p1/removed/scene_submit.cpp (local)"""
 
 [[finding]]
@@ -886,8 +886,8 @@ name = """display-list owners"""
 what = """Who runs the display lists in a race, by the guest functions above the list executor (desktop race, 600-frame windows). Every list run goes through `824167F8` except the track's recorded zone lists, which `8246E8F8` (from `824726C8` < `82450160`) runs: 12 lists, 3 runs and about 165 drawn draws a frame. The procedural models (`CProceduralModels` slot 41, `82417BC0`, through `82417060`) run 15-24 lists 33-158 times a frame for 62-204 drawn draws. Loaded model assets (`824365B0` through `82417060`) run 150-470 lists 130-370 times a frame for 240-690 draws. Cloned lists (copies made at run time) are run under `82437218` through `82439960`, `82419A30` and `8243CDC0`, and under `8243CEE0`, `8244D7F0`, `8244CB50` and `8245AA98`: together 160-500 runs and 240-1,180 draws a frame. Six cloned lists under `823F69F8` (< `823F40D8`) hold the only EDRAM copies and events inside lists, 48 each a frame. In all, lists drew 1,590-1,760 draws a frame in race windows. No list wrote memory through packets (MEM_WRITE, REG_TO_MEM, COND_WRITE)."""
 how = """NA-2.2 pass census: the D3D census (`pinyon_shift_d3d_census`) keyed each list run by the first three guest functions on the host stack above the executor (generated function bodies mapped back through the function table; the guest stack has no return addresses because the generated code keeps LR in host locals), and the decoder counted draws, copies, events, memory writes, waits, constant and shader-load packets per list. Base desktop build, `fh1-race-sustained` from the `appdata-2026-09-27` seed. v4 addresses from the mapper, each reviewed by masked instruction shape."""
 confidence = """probable"""
-note = """The owner names are a guess except the procedural models (vtable slot) and the recorded zone lists (DL-0.2): the cloned lists match the car presentation's per-tiling-mode copies and the loaded ones the model assets, not yet confirmed. A list runs 2-7 times a frame on average, so one list serves several passes (main view, shadow cascades, reflections); the owner does not tell the passes apart. The procedural-model lists are the NA-2.2 pilot: they receive almost no fixups (under 0.1 a frame), contain no copies, events, memory writes or waits, set their own shader constants (13-26 constant packets and 4-10 shader loads a run) and inherit the rest of the state from the calling segment; the owner chooses which lists to run and in what order (the same order in 43-92 % of frames, by window), so a program replayed per list run keeps the title's visibility, LOD and order. The NA-2.4 pilot marks these buffers from the owner's two calls into the list runner (base `82418A24` and `82418EC8`, v4 `824489D4` and `82448E78`, hooked with the instruction after each) and runs their draws from owned programs (`gpu_d3d_program`): shadow mode matched a fresh derivation on every one of 4.6 million compared draws, but checking each draw against its record cost what the derivation did, so the complete cost was even on multivac and higher on the Odin; rejected, off (see GPU optimizations). `82437218`'s v4 body keeps the base instructions and grows by about 560 words (probable); the other pairs match instruction for instruction. Deck race census, 2026-11-15 (one race per `pinyon_shift_debug_skip_world` value, counted by the calling guest function): skipping the scene-walk meshes (4) drops the list runs from about 536 to 331 a frame and the drawn draws from about 2,500 to 1,700, so the walk's meshes, cars among them, reach the GPU as list runs. The procedural models also draw immediately: about 373 calls a frame enter D3D's draw at `82415F68` (half into the ring, half tiled, none recorded) from `82415CE0` < `82417418` < `824170D8` < `8243D2A0`, and skip 2 takes that to 29. In the Deck's frame-pointer race profile (2026-11-13, tools/re/draw-chains.py) about 47 % of the executor's time comes through `82417060` < `824365B0` and about 30 % through `82437218` < `8243D340` < `82447490` (the car presentation) < `82441718`; `82439B70` < `8244CA98` is the common parent of the model-asset, procedural and `8243BD40` paths. Deck race, 2026-11-16 (ShiftGlue ordered census v3, tools/re/batch-census.py): of about 260-280 innermost indirect buffers a frame, 89 % recur at the same address a frame later, but they carry only 60-64 % of the draws; the rest (about 450-500 draws) come through about 15 buffers that are new every frame. 89-90 % of the draws repeat their pipeline, textures, vertex fetch and index base, so a list's draws need an identity on the game's side, not the buffer address. Deck race, 2026-11-16 (G0's `gpu_replay_floor_probe` 1 counting, `pinyon_shift_debug_skip_world` 1 toggled in-run): skipping `824365B0`'s lists removed 500 host draws a frame and the drawn draws in byte-repeating buffers free of side effects fell from 747 to 218, so the model-asset lists the walk keeps repeat byte for byte between frames and could be replayed whole; replaying them that way with the draws dropped (probe 2, record thread off) left process CPU within noise, and appending their captured record entries instead of decoding them with the record thread on (probe 3) left 0.85 µs a decoded draw of decode (of 2.77) but cost the recorder and submission 0.72 µs more per draw, over the FR-3 line (docs/FULL_FRAME_RENDERER.md, "FR-3 M2")."""
-source = """docs/D3D_RENDERER_RESEARCH.md; issues #751, #753; src/native_renderer/d3d_census.cpp; src/native_renderer/d3d_program.cpp"""
+note = """The owner names are a guess except the procedural models (vtable slot) and the recorded zone lists (DL-0.2): the cloned lists match the car presentation's per-tiling-mode copies and the loaded ones the model assets, not yet confirmed. A list runs 2-7 times a frame on average, so one list serves several passes (main view, shadow cascades, reflections); the owner does not tell the passes apart. The procedural-model lists are the NA-2.2 pilot: they receive almost no fixups (under 0.1 a frame), contain no copies, events, memory writes or waits, set their own shader constants (13-26 constant packets and 4-10 shader loads a run) and inherit the rest of the state from the calling segment; the owner chooses which lists to run and in what order (the same order in 43-92 % of frames, by window), so a program replayed per list run keeps the title's visibility, LOD and order. The NA-2.4 pilot marks these buffers from the owner's two calls into the list runner (base `82418A24` and `82418EC8`, v4 `824489D4` and `82448E78`, hooked with the instruction after each) and runs their draws from owned programs (`gpu_d3d_program`): shadow mode matched a fresh derivation on every one of 4.6 million compared draws, but checking each draw against its record cost what the derivation did, so the complete cost was even on multivac and higher on the Odin; rejected, off (see GPU optimizations). `82437218`'s v4 body keeps the base instructions and grows by about 560 words (probable); the other pairs match instruction for instruction. Deck race census, 2026-11-15 (one race per `pinyon_shift_debug_skip_world` value, counted by the calling guest function): skipping the scene-walk meshes (4) drops the list runs from about 536 to 331 a frame and the drawn draws from about 2,500 to 1,700, so the walk's meshes, cars among them, reach the GPU as list runs. The procedural models also draw immediately: about 373 calls a frame enter D3D's draw at `82415F68` (half into the ring, half tiled, none recorded) from `82415CE0` < `82417418` < `824170D8` < `8243D2A0`, and skip 2 takes that to 29. In the Deck's frame-pointer race profile (2026-11-13, tools/re/draw-chains.py) about 47 % of the executor's time comes through `82417060` < `824365B0` and about 30 % through `82437218` < `8243D340` < `82447490` (the car presentation) < `82441718`; `82439B70` < `8244CA98` is the common parent of the model-asset, procedural and `8243BD40` paths. Deck race, 2026-11-16 (ShiftGlue ordered census v3, tools/re/batch-census.py): of about 260-280 innermost indirect buffers a frame, 89 % recur at the same address a frame later, but they carry only 60-64 % of the draws; the rest (about 450-500 draws) come through about 15 buffers that are new every frame. 89-90 % of the draws repeat their pipeline, textures, vertex fetch and index base, so a list's draws need an identity on the game's side, not the buffer address. Deck race, 2026-11-16 (G0's `gpu_replay_floor_probe` 1 counting, `pinyon_shift_debug_skip_world` 1 toggled in-run): skipping `824365B0`'s lists removed 500 host draws a frame and the drawn draws in byte-repeating buffers free of side effects fell from 747 to 218, so the model-asset lists the walk keeps repeat byte for byte between frames and could be replayed whole; replaying them that way with the draws dropped (probe 2, record thread off) left process CPU within noise, and appending their captured record entries instead of decoding them with the record thread on (probe 3) left 0.85 µs a decoded draw of decode (of 2.77) but cost the recorder and submission 0.72 µs more per draw, over the FR-3 line (docs/archive/FULL_FRAME_RENDERER.md, "FR-3 M2")."""
+source = """docs/archive/D3D_RENDERER_RESEARCH.md; issues #751, #753; src/native_renderer/d3d_census.cpp; src/native_renderer/d3d_program.cpp"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -908,7 +908,7 @@ what = """The title draw adapter `0x824079B8` (38 call sites in 25 functions) ca
 how = """Static inventory; pass-through hooks with exact packet-address provenance (107,455 exact matches); profiling probes at entry, header and exit; decoder census of the race."""
 confidence = """confirmed"""
 note = """Correction (DL-1.2, 2026-10-14, probable): `0x8240F4D8` is D3D's Resolve, not a draw wrapper. It writes the copy-register shadows (device +10776 to +10820), sets the render backend to copy mode, emits a three-vertex rect-list draw, handles clear flags and values, resets the copy registers and stores the device fence into the texture. Its 42 calls a frame match the executor's 44 resolves; the HUD is drawn through `82416380` (see "indexed draw call and its state flush"). `0x829F7C70` is a count-one auto-index draw helper (callers `829F9540`, `829F8D88`) never called in the race. D3D has other draw entry points that store their own draw headers, about 540 calls a presented frame (see "D3D draw entry points")."""
-source = """docs/native-renderer/archive/RENDER_PASS_CENSUS.md Verified inventory; config/rexglue/analysis/main-xex.toml PERF-11 probes; docs/native-renderer/RESEARCH.md Capture, provenance and admission; docs/PERFORMANCE_BACKLOG.md Final pass"""
+source = """docs/native-renderer/archive/RENDER_PASS_CENSUS.md Verified inventory; config/rexglue/analysis/main-xex.toml PERF-11 probes; docs/archive/xenos-era/RESEARCH.md Capture, provenance and admission; docs/archive/PERFORMANCE_BACKLOG.md Final pass"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -929,7 +929,7 @@ what = """`0x824587D8` (three direct callers) emits one `PM4_EVENT_WRITE`, two `
 how = """Static inventory and pass-through hooks."""
 confidence = """confirmed"""
 note = """Which destination each resolve feeds is not traced."""
-source = """docs/native-renderer/GUEST_VISIBLE_RENDER_DEPENDENCIES.md Title side-effect boundaries; docs/native-renderer/archive/RENDER_PASS_CENSUS.md Verified inventory"""
+source = """docs/archive/xenos-era/GUEST_VISIBLE_RENDER_DEPENDENCIES.md Title side-effect boundaries; docs/native-renderer/archive/RENDER_PASS_CENSUS.md Verified inventory"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -949,7 +949,7 @@ what = """`0x829F21A0` begins a visibility query (stores a count-one `PM4_VIZ_QU
 how = """Static inventory; pass-through hooks checked at run time."""
 confidence = """confirmed"""
 note = """The result consumer and the query's purpose are unknown."""
-source = """docs/native-renderer/archive/RENDER_PASS_CENSUS.md Verified inventory; docs/native-renderer/GUEST_VISIBLE_RENDER_DEPENDENCIES.md Title side-effect boundaries"""
+source = """docs/native-renderer/archive/RENDER_PASS_CENSUS.md Verified inventory; docs/archive/xenos-era/GUEST_VISIBLE_RENDER_DEPENDENCIES.md Title side-effect boundaries"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -959,7 +959,7 @@ name = """present path"""
 what = """The render thread presents through `sub_829EFB30`: it requests the system command buffer (`VdGetSystemCommandBuffer` at `0x829EFD80`), inserts a fence and kicks the ring, then calls `VdSwap` at `0x829EFEB8`, the title's only call to it and so the end of each title frame. `sub_823E91F0` then waits for the previous present's fence, so the title runs at most one frame ahead of the GPU; swaps are throttled at 15 pending. After a fence passes, the title reuses its dynamic vertex and index memory."""
 how = """Xref of `VdSwap`; reading the generated code and SDK; WPR and thread-sampler profiles."""
 confidence = """confirmed"""
-source = """docs/PERFORMANCE_BACKLOG.md PB-4, PB-2.11, PB-6.4; config/rexglue/analysis/main-xex.toml midasm_hook 0x829EFEB8; docs/native-renderer/archive/RENDER_PASS_CENSUS.md Verified inventory; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md Target architecture"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md PB-4, PB-2.11, PB-6.4; config/rexglue/analysis/main-xex.toml midasm_hook 0x829EFEB8; docs/native-renderer/archive/RENDER_PASS_CENSUS.md Verified inventory; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md Target architecture"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -968,7 +968,7 @@ name = """D3D GPU-to-CPU callbacks"""
 what = """The 12 `WAIT_REG_MEM`s a frame are D3D's callback handshake (InsertCallback, `sub_823E67A8`): wait until 3D idle, set `SCRATCH_REG4` to the callback, `REG5` to the context and `REG0` to the CPU mask, wait for the write-backs, `INTERRUPT`, wait for the handler (`sub_829EE1F8`) to clear the mask, then set `REG4` to `0x0BADF00D`. Two callbacks run: `0x829F5948`, D3D's predicated-tiling step, which queues the next tile's replay for the worker `sub_829F6620` (a 4-entry queue per hardware thread), and `0x82586398`, the engine's GPU frame-end timestamp. Neither releases memory that earlier draws read."""
 how = """Static analysis; completing the handshakes at decode time cut the waits from 12 to 3 a frame with correct rendering."""
 confidence = """confirmed"""
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-1.2"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-1.2"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -988,7 +988,7 @@ what = """Every `WAIT_REG_MEM` in a race is an equality wait on one of two words
 how = """Perf counters and a wait-writer tracer on `fh1-race-sync`."""
 confidence = """confirmed"""
 note = """An earlier note called `0x1FCA4000`-`0x1FCA4017` chunk-release words written only by the title's CPU; the tracer corrected it."""
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-0.2; docs/PERFORMANCE_BACKLOG.md PB-6.4"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-0.2; docs/archive/PERFORMANCE_BACKLOG.md PB-6.4"""
 
 [[finding]]
 group = """D3D inside the game"""
@@ -1008,7 +1008,7 @@ what = """`sub_829F1EF8` is D3D's `SetPWLGamma` (r3 device, r5 ramp). With its c
 how = """Traced from the gamma ramp builder and confirmed with hooks; thread sampler on the render thread; skipping unchanged ramps gave matching captures."""
 confidence = """confirmed"""
 issue = """#431"""
-source = """src/native_renderer/graphics_hooks.cpp; docs/PERFORMANCE_BACKLOG.md PB-3.12"""
+source = """src/native_renderer/graphics_hooks.cpp; docs/archive/PERFORMANCE_BACKLOG.md PB-3.12"""
 
 # ---------------------------------------------------------------------------
 # Shaders, textures and models
@@ -1020,7 +1020,7 @@ name = """texture asset formats"""
 what = """The textures the game loads from files are DXT1, DXT3, DXT5, DXT5A (BC4), DXN (BC5) and `8_8_8_8`, mostly DXT1 and DXT5: one free-roam dump held 565 DXT1, 107 DXT5, 32 DXN, 10 DXT5A and 12 `8_8_8_8` textures. `8_8_8_8` channels are stored in the game's own order and swizzled when drawn. Road, terrain, trees, lamps and HUD are among them; the other formats seen are render targets, not assets."""
 how = """Texture dumps from the texture cache and replacement tests (634 of 664 textures replaced in captures)."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-10.3; docs/MODDING.md Textures"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-10.3; docs/MODDING.md Textures"""
 
 [[finding]]
 group = """Shaders, textures and models"""
@@ -1028,7 +1028,7 @@ name = """texture formats fetched"""
 what = """22 format and dimension pairs are fetched. DXT1 2D is the most fetched (22 million), then `8_8_8_8` (mostly resolve output), `DXT4_5_AS_16_16_16_16`, DXT5, `2_10_10_10_AS_16_16_16_16` cubes (the reflection cube), DXN, `24_8`, DXT5A, `24_8_FLOAT`, `32_FLOAT`, an `8_8_8_8` 3D texture (the 16x16x16 colour-grading LUT), `8` (movie planes) and two 1D lookup textures (`1_REVERSE` and `16`). Block-compressed textures read from a resolved range are memory the CPU reused after the resolve, not resolve output."""
 how = """Census of texture fetch constants joined to earlier resolve ranges in the same 60-frame window."""
 confidence = """confirmed"""
-source = """docs/native-renderer/NATIVE_FRAME_CONTRACT.md Textures; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts"""
+source = """docs/archive/xenos-era/NATIVE_FRAME_CONTRACT.md Textures; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md FH1 frame facts"""
 
 [[finding]]
 group = """Shaders, textures and models"""
@@ -1036,7 +1036,7 @@ name = """reflection cube"""
 what = """The car reflection map is a persistent six-face, nine-level 256x256 cube in `2_10_10_10` (R10G10B10A2), fetched as `2_10_10_10_AS_16_16_16_16`. Face rendering and mip generation have distinct schedules: base race frame 8991 updates one base face but executes all six eight-draw mip chains, 48 draws and 48 resolves in total. The mip shader is 21937679208E59A5, drawing into EDRAM base 0, pitch 2, single-sample color format 3; the six cached lists contain 2,352 packets per cube. Car paint fetches it trilinearly (mips 0 to 8) with the coarse derivatives of the cube direction passed as explicit gradients, which the Xenos resolves as implicit LOD plus bias."""
 how = """Command-stream contract for a mip-chain replacement (since removed); ordered texture and resolve trace of base race frame 8991 (mip draws 1540-1587); register captures of the paint shader on two backends; layer-level reload tracking on Android. A v4 daytime Galaxy Tab S10 Ultra frame-3000 comparison with full-rate reflections, normal recorder and untile enabled finds no mip-shader draws among 1,644 draws with shadows off, and 48 among 2,326 with only shadows enabled. Per-draw shader/selector/toggle/suppression metadata and a frozen off/on/off replay validate selection. This is a route-specific coupling; its guest-code cause and cube resolve contents with shadows off remain untraced."""
 confidence = """confirmed"""
-source = """docs/native-renderer/archive/REFLECTION_MIPMAP_REPLACEMENT.md Runtime behavior, Validation; docs/NATIVE_PORT_BACKLOG.md NP-12.4; docs/ANDROID_ODIN_BACKLOG.md Cube faces and vertex multiplies; docs/MODERN_RENDERING_RESEARCH.md Reflection mip work"""
+source = """docs/native-renderer/archive/REFLECTION_MIPMAP_REPLACEMENT.md Runtime behavior, Validation; docs/archive/NATIVE_PORT_BACKLOG.md NP-12.4; docs/archive/ANDROID_ODIN_BACKLOG.md Cube faces and vertex multiplies; docs/MODERN_RENDERING_RESEARCH.md Reflection mip work"""
 
 [[finding]]
 group = """Shaders, textures and models"""
@@ -1063,7 +1063,7 @@ name = """car glass and paint shaders"""
 what = """In free roam a traffic car's glass and paint draw into the 7e3-as-16 HDR target, whose bloom resolves spread their output. The car shader jumps over a predicated cube fetch, with a texture fetch deciding the predicate. The HDR paint and glass shaders depend on the Xenos rule that 0 times infinity is 0."""
 how = """Frame dumps bisected with draw skips, null fetches and per-draw logs; audit of the translated shaders."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-12.4; docs/PERFORMANCE_BACKLOG.md PB-1.8"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-12.4; docs/archive/PERFORMANCE_BACKLOG.md PB-1.8"""
 
 [[finding]]
 group = """Shaders, textures and models"""
@@ -1071,7 +1071,7 @@ name = """shader program statistics"""
 what = """The disc's pixel shaders average 4.1 texture fetches and 47.6 ALU instructions, half of them `mul` or `mad`. 372 of 2,028 pixel shaders have jumps (511 forward, 2 backward, 10 loops), all reducible to nested ifs; vertex shaders are 99.2 % free of labels. A depth-only vertex shader is mostly D3D9-rule multiplies. About 200 pixel shaders run in a free-roam frame, none dominant."""
 how = """Audit of the translated disc shaders; per-shader GPU profile."""
 confidence = """confirmed"""
-source = """docs/PERFORMANCE_BACKLOG.md PB-1.8; docs/ANDROID_ODIN_BACKLOG.md Where the 4x Turnip frame goes, Cube faces and vertex multiplies"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md PB-1.8; docs/archive/ANDROID_ODIN_BACKLOG.md Where the 4x Turnip frame goes, Cube faces and vertex multiplies"""
 
 [[finding]]
 group = """Shaders, textures and models"""
@@ -1079,7 +1079,7 @@ name = """runtime-generated shaders"""
 what = """The title generates some shaders at run time: disc shaders patched with vertex fetches for other vertex layouts, and relinked exports, seen on car selection and in the Autoshow. The 34 vertex declarations in the assets reproduce 275 of 277 runtime vertex shaders with a disc parent; the two exceptions are DriverHands skinning variants. Five car-shader pairings read fewer interpolators than their asset declaration."""
 how = """Shader pack misses recorded per session, compared with a deterministic patcher over the extracted disc shaders."""
 confidence = """confirmed"""
-source = """docs/native-renderer/SHADER_PACK_FORMAT.md Pack misses and self-repair; docs/native-renderer/CANDIDATE_SHADER_CAPTURE.md Retail-disc corpus; docs/native-renderer/XENOS_RETIREMENT_BACKLOG.md XR-08"""
+source = """docs/archive/xenos-era/SHADER_PACK_FORMAT.md Pack misses and self-repair; docs/archive/xenos-era/CANDIDATE_SHADER_CAPTURE.md Retail-disc corpus; docs/archive/xenos-era/XENOS_RETIREMENT_BACKLOG.md XR-08"""
 
 [[finding]]
 group = """Shaders, textures and models"""
@@ -1096,7 +1096,7 @@ what = """Foliage, flags, cables and signs use alpha to coverage with the consol
 how = """Draw census of depth and coverage state; per-shader GPU profile."""
 confidence = """confirmed"""
 issue = """#413"""
-source = """docs/ANDROID_ODIN_BACKLOG.md Player reports on SMOOTH 60, EDRAM passes rebuilt for Turnip, Hand-edited hot shaders"""
+source = """docs/archive/ANDROID_ODIN_BACKLOG.md Player reports on SMOOTH 60, EDRAM passes rebuilt for Turnip, Hand-edited hot shaders"""
 
 [[finding]]
 group = """Shaders, textures and models"""
@@ -1106,7 +1106,7 @@ what = """`proceduralGeometry::CProceduralModels` owns procedurally placed items
 how = """RTTI, construction and destruction traces; scene capture runs; for the data source, the RF-7 placement match and memory snapshot (2026-11-19)."""
 confidence = """probable"""
 note = """What a record's mesh and material are is not established; the model ID lists in the .pgeo model records are the lead."""
-source = """docs/native-renderer/RESEARCH.md Procedural models, visibility and batching, Rayman and scene-native era; docs/formats/WORLD_GEOMETRY.md#pgeo-tiles"""
+source = """docs/archive/xenos-era/RESEARCH.md Procedural models, visibility and batching, Rayman and scene-native era; docs/formats/WORLD_GEOMETRY.md#pgeo-tiles"""
 
 [[finding]]
 group = """Shaders, textures and models"""
@@ -1115,7 +1115,7 @@ what = """Car draws form 30 color families: 15 geometry contributions with two v
 how = """Prepared-draw census and private replay of the car families."""
 confidence = """confirmed"""
 negative = true
-source = """docs/native-renderer/RESEARCH.md Vehicles and shadow epochs"""
+source = """docs/archive/xenos-era/RESEARCH.md Vehicles and shadow epochs"""
 
 [[finding]]
 group = """Frame structure and views"""
@@ -1161,7 +1161,7 @@ what = """The renderer's per-pass bucket headers sit at [renderer+13844] (see "p
 how = """A search of the generated code for loads at +13844 and the guest instructions around each; a probe that wrapped the walk and tried to arm the access watch on the bucket pages (removed)."""
 confidence = """probable"""
 issue = """#1071"""
-source = """docs/FULL_FRAME_RENDERER.md "FR-3: what is still unknown""""
+source = """docs/archive/FULL_FRAME_RENDERER.md "FR-3: what is still unknown""""
 note = """Negative result: neither a static search for +13844 nor a page watch finds the bucket readers."""
 
 [[finding]]
@@ -1182,7 +1182,7 @@ name = """light glow sprites"""
 what = """Street lamps, outpost lights and car headlights are camera-facing sprites drawn into the 4x main scene, in each predicated tile, after the opaque world: pixel shaders E6A37477D3491A43 (lamps; vertex shaders FB9E8663EA73E066 and F1663100A698025F) and 36ADB4C3E44F265F (headlights), blending `SRC_ALPHA`/`ONE` (`RB_BLENDCONTROL0` 0x01060106). The vertex shader moves each sprite a little toward the camera and takes its brightness from the vertex data; the pixel shader multiplies a sprite texture by a 1D colour ramp. Occlusion is the per-pixel depth test alone: `GREATER_EQUAL` without depth writes against the scene's reversed depth (viewport z scale -1, offset 1)."""
 how = """A night frame's draw log with every draw's textures and depth and stencil state; hiding one blended pixel shader at a time in a live drive; the vertex shaders' translated microcode. The MR-0 base parked trace at time 23 with shadows enabled independently finds seven lamp-shader and 76 headlight-shader draws. Five-block live suppression on five Vulkan devices establishes only small or unresolved marginal costs in this view, not a budget for smoke; the tyre-smoke record covers that."""
 confidence = """confirmed"""
-source = """docs/native-renderer/HEADLIGHT_FLICKER.md Lights through the car and terrain; docs/MODERN_RENDERING_RESEARCH.md Night lights and missing particle scope"""
+source = """docs/archive/xenos-era/HEADLIGHT_FLICKER.md Lights through the car and terrain; docs/MODERN_RENDERING_RESEARCH.md Night lights and missing particle scope"""
 
 [[finding]]
 group = """Light glows"""
@@ -1190,7 +1190,7 @@ name = """car depth stamp"""
 what = """After the player's car (drawn with stencil reference 0x15, `REPLACE` on pass), a depth-only draw of eight rectangles (vertex shader 18EA40EB...) with viewport z scale 0 and offset 1 writes depth 1.0, the nearest value, wherever the stencil is not 0. Depth-tested glows, smoke and other blended effects drawn later then fail on the car's pixels in cockpit and chase views."""
 how = """Draw log of the stencil and viewport registers; making the stamp ignore the stencil hid every later depth-tested draw on the whole screen."""
 confidence = """confirmed"""
-source = """docs/native-renderer/HEADLIGHT_FLICKER.md Lights through the car and terrain"""
+source = """docs/archive/xenos-era/HEADLIGHT_FLICKER.md Lights through the car and terrain"""
 
 [[finding]]
 group = """Light glows"""
@@ -1207,7 +1207,7 @@ what = """Some of the lamp glows (vertex shader F1663100A698025F) and of the hea
 how = """Draw logs of three night frames; hiding, then depth-testing, the ALWAYS glows in a live drive: a street lamp and oncoming headlights behind the A-pillar were hidden behind it and stayed visible in view."""
 confidence = """confirmed"""
 note = """What hides these glows on the console is not known (see "light glows have no visibility test"); that it does is from players' reports of the port, not console captures."""
-source = """docs/native-renderer/HEADLIGHT_FLICKER.md Lights through the car and terrain"""
+source = """docs/archive/xenos-era/HEADLIGHT_FLICKER.md Lights through the car and terrain"""
 
 [[finding]]
 group = """Light glows"""
@@ -1215,7 +1215,7 @@ name = """light glows have no visibility test"""
 what = """At night in free roam the game issues no viz queries (no `PM4_VIZ_QUERY` packets, no draws under `PA_SC_VIZ_QUERY`, no draw packets with the conditional bit of their viz query word), no occlusion queries and no `REG_TO_MEM` copies, and the guest CPU reads none of the resolved ranges, including the per-frame 1280x720 depth resolve. No GPU result reaches the glows' vertex data, and nothing in the GPU state of the ALWAYS glows hides them."""
 how = """Counters of viz query packets, probe draws, conditional draws and `REG_TO_MEM` registers over 600-frame windows, parked and driving at 23:00; guest CPU access traps on every resolved range (`fh1_trace_resolve_cpu_accesses`)."""
 confidence = """confirmed"""
-source = """docs/native-renderer/HEADLIGHT_FLICKER.md Lights through the car and terrain"""
+source = """docs/archive/xenos-era/HEADLIGHT_FLICKER.md Lights through the car and terrain"""
 
 [[finding]]
 group = """Render targets and EDRAM"""
@@ -1271,7 +1271,7 @@ group = """Shaders, textures and models"""
 base = """sub_82D91088, sub_82DAE4C8, sub_82D92620, sub_82D92768, sub_82DAB540, sub_82D92820, sub_82DD3A30, sub_82DD8930, sub_82DD97F0, sub_82D9BDA0, 0x832B4170"""
 v4 = """sub_82D91088 -> sub_82E53328, sub_82DD97F0 -> sub_82E9BDF0, sub_82D9BDA0 -> sub_82E5E030"""
 name = """car visual damage 10x10x10 voxel grid, k_10_11_11 morph shader, and CarDamageTextures PS wipe"""
-what = """Exterior car deformation and paint scrapes are driven by a `10 x 10 x 10` car-space voxel grid (`32,000` B GPU buffer on `vf89` `damageStream`, 8 corners/cell ordered per `0x832B4170`) combined with the `.carbin` 4-byte per-vertex **`k_10_11_11`** signed-normalized crush tail (`vf90` `morphStream`, doubled `* 2.0` to `[-2, +2] m`). `shaders_v16.fxobj` `VS#0` trilinearly samples `damageStream`, scales by `MorphDamageScale = 6.0` and `TextureDamageScale = 1.0` (`0.03` hood/cockpit, loaded from `GlobalCarAttribs.xml` by `sub_82D91088`), displaces `pos + morph_t * morph` (leaving normals untouched), and exports `tex_t` in `o1.w`. `PS#258` performs an alpha-threshold wipe over static `damage_LOD0.xds`/`damage.xds` (`DamageSpecularKillAmount = 0.7`, `DamageEnvironmentKillAmount = 0.2`); `PS#293` overlays `Shared/glass_texture.xds` via `glassdamageAmount[40]`; `PS#287` masks lamp lenses with `DamageLightsSampler.a` when `tex_t > 0`. On impact, `sub_82DD3A30` -> `sub_82DAB540` evaluates the 4-point MPH->`(radius, amount)` curve (`sub_82DAE4C8`/`sub_82D92620`), blends voxel corners asymptotically (`sub_82D92768`, with exact algebraic inverse for rewind), triggers glass shatter at `part_dmg > 0.005` (`sub_82DD8930`, `sub_82DD97F0`), and `sub_82D92820` mirrors the voxel lookup on CPU for lamp `crush_offset / 256`."""
+what = """Exterior car deformation and paint scrapes are driven by a `10 x 10 x 10` car-space voxel grid (`32,000` B GPU buffer on `vf89` `damageStream`, 8 corners/cell ordered per `0x832B4170`) combined with the `.carbin` 4-byte per-vertex **`k_10_11_11`** signed-normalized crush tail (`vf90` `morphStream`, doubled `* 2.0` to `[-2, +2] m`). `shaders_v16.fxobj` `VS#0` trilinearly samples `damageStream`, scales by `MorphDamageScale = 6.0` and `TextureDamageScale = 1.0` (`0.03` hood/cockpit, loaded from `GlobalCarAttribs.xml` by `sub_82D91088`), displaces `pos + morph_t * morph` (leaving normals untouched), and exports `tex_t` in `o1.w`. `PS#258` performs an alpha-threshold wipe over static `damage_LOD0.xds`/`damage.xds` (`DamageAlphaScale = 0.6`, `DamageSpecularKillAmount = 0.7`, `DamageEnvironmentKillAmount = 0.2`, `DamageAlphaEnvironmentKillAmount = 3.0`); `PS#293` overlays `Shared/glass_texture.xds` via `glassdamageAmount[40]` (`glass_rgb += crack.rgb * g_dmg`, `alpha = clamp((alpha + g_dmg * lum) * crack.a, 0, 1)`); `PS#287`/`PS#288` mask broken lamp lenses with `DamageLightsSampler.a` (`damagelights_lod0.xds`) when `tex_t > 0`. On impact, `sub_82DD3A30` -> `sub_82DAB540` evaluates the 4-point MPH->`(radius, amount)` curve (`sub_82DAE4C8`/`sub_82D92620`), blends voxel corners asymptotically (`sub_82D92768`, with exact algebraic inverse for rewind), triggers glass shatter at `part_dmg > 0.005` (`sub_82DD8930`, `sub_82DD97F0`), and `sub_82D92820` mirrors the voxel lookup on CPU for lamp `crush_offset / 256`."""
 how = """Generated PPC trace of visual damage and rewind functions, 176-car base `.carbin`/`.xds` census, and Xenos microcode decode of `shaders_v16.fxobj` `VS#0`, `PS#258`, `PS#287`, and `PS#293`."""
 confidence = """confirmed"""
 source = """docs/specs/VEHICLE_DAMAGE.md"""
@@ -1315,3 +1315,130 @@ how = """Generated PowerPC translation of `sub_824D0878`, `sub_824D5818`, `sub_8
 confidence = """confirmed"""
 note = """v4 `sub_82543E70` corresponds to `sub_824D5818` (from the simulation-loop call graph in `site/findings/threads.toml`); `sub_82DD4CC0` and `sub_82DD4BD0` are not yet mapped on v4. Steering-wheel speed multiplier table constants remain open (`docs/specs/CAR_LAMPS.md` Section 8)."""
 source = """docs/specs/CAR_LAMPS.md"""
+
+[[finding]]
+group = """Light glows"""
+base = """.pgeo kind 6 (CProceduralLightGlows) and kind 8 (CProceduralLightMaps)"""
+v4 = """same"""
+name = """Procedural kind-6 light-glow records and kind-8 world lightmap grid cells"""
+what = """Kind-6 `CProceduralLightGlows` (`278` Colorado tiles) packs two record groups after its 20-byte header and group descriptors: Group A (`60` B bulb cores: `+0` `f32[3]` game-frame position, `+12` `f32[3]` unit lamp direction, `+24/+28` inner/outer cone angles in radians, `+40` bulb radius in metres, `+56` packed ARGB colour) and Group B (`52` B soft outer halos: `+0` position, `+12` direction, `+28` glow radius, `+32` outer falloff radius, `+48` packed ARGB colour). Kind-8 `CProceduralLightMaps` (`444` Colorado tiles, e.g. `LightMap_97_53`) packs a 56-byte grid cell record after its 16-byte-aligned tile name: `+0x00` `f32[2]` world grid origin `(-6080, -6208)`, `+0x08` `f32` scale (`1.0`), `+0x0C` `u32[3]` grid dimensions `(102, 80, 128 m)`, `+0x18` `f32[2]` cell origin `(origin + ix * 128, origin + iz * 128)`, `+0x20` `u32[2]` tile indices `(ix, iz)`, `+0x2C` `u32` entry count, and `+0x30` packed texture reference."""
+how = """Binary payload inspection across retail `media/tracks/colorado/bin.zip` `.pgeo` members and unit-tested decoding in Shift Engine (`libs/fh1data/src/pgeo_header.cpp`, `pgeo_lightmaps.cpp`)."""
+confidence = """confirmed"""
+source = """docs/specs/GRASS_AND_VEGETATION.md; docs/specs/SKY_AND_TOD.md"""
+
+[[finding]]
+group = """Frame structure and views"""
+base = """sub_82440CF8, sub_8240F4D8, sub_82460998, sub_829F7C70, sub_824610C0, sub_823FA0A8, sub_82416A00, sub_8240DC70, sub_82408B70"""
+name = """Stage 4 zero-draw guest D3D elision and BeginVertices return-value constraint"""
+what = """In Stage 4 native driving bypass (when native 3D and native Stage 4 HUD own the entire frame), returning early from `sub_82440CF8` (upstream scene-walk entry), the six `void` D3D draw/command-buffer entry points (`sub_8240F4D8`, `sub_82460998`, `sub_829F7C70`, `sub_824610C0`, `sub_823FA0A8`, and `sub_82416A00` `RunCommandBuffer`), and the previously hooked draw wrappers drops steady-state guest Xenos `draw_calls` and `gpu_decoded_draws` to exact `0` (`0` median, `0` max over 1,500 steady 4K frames) and cuts `gpu_decoder_cpu_ns` to `0.43 ms`. `sub_82416A00` (`RunCommandBuffer`) sets `RB_COLOR_INFO` inside the recorded command buffer while the device shadow still holds the prior 3D format, so it must only be skipped when full Stage 4 bypass is active (never during Stage 3 Xenos HUD/Pause/Map overlay capture). `sub_8240DC70` (`D3DDevice_BeginVertices`) returns a ring-buffer vertex write pointer in `r3`, and `sub_82408B70` (`D3DDevice_BeginIndexedVertices`) returns `HRESULT` plus two out-pointers (`ppIndexData`/`ppVertexData`); skipping either with `return_on_true` corrupts caller writes and faults, so both must remain observe-only."""
+how = """Generated-code signature inspection plus live 4K Stage 4 soak (`fh1-free-roam.fh1test`) and Stage 3 HUD lockstep regression (`suite_05_hud`) with `pinyon_shift_native_renderer_bypass_stage=4`."""
+confidence = """confirmed"""
+source = """config/rexglue/analysis/main-xex.toml; src/native_renderer/d3d_census.cpp; src/guest_native/scene_cull.cpp"""
+
+[[finding]]
+group = """Light glows"""
+v4 = """FH1FRM01 maintown_midnight #678 / #3046, brekenridge_dawn #375"""
+name = """TU4 deferred headlight frustum, virtual normal lift (HeadLightParams1), and ShadowMask decode"""
+what = """In live TU4 night/dawn captures (`maintown_midnight.fh1frame` draw `#678`, `brekenridge_dawn.fh1frame` draw `#375`), each projected vehicle headlight pass renders a depth-reconstructed full-screen quad with multiplicative blend (`RB_BLENDCONTROL0` `0x00080008`, `SRC=ZERO, DST=SRC_COLOR`) into the 1280x720 `ShadowMask` (`A8R8G8B8`, channels `.rgb`), writing `exp2(-4.0 * cookie(u,v) * lut1d(dist / 60.0) * saturate(z_light - 1.5) * color)`. Exact live constants: `c5 = (1/2.2, 1/0.3, 60.0, 1.5)` (`tan_x = 2.2`, `tan_y = 0.3`, `range = 60 m`, `near_fade = 1.5 m`), `c6 = (4.0, 1/60.0, 0, 0)`, and `c7 = (1.0, 1.0, 0.8)` warm halogen for `MAZ_Miata_94` (`lamp_kind = 1`; xenon `lamp_kind = 2` uses `(0.60, 0.70, 1.20)`), sampling `headlight_beam_dip.xds` (`256x128 CTX1`) linearly with the frustum origin ~0.6 m ahead of car center so `near_fade` begins at the front bumper. World receivers (e.g. `H_VBLND_AO_LM` `#3046`) decode `ShadowMask.rgb` as `-0.5 * log2(max(rgb, 1/256)) * saturate(dot(N, normalize(HeadLightParams1 - world_pos)))` (`c169 = (0.5, 2.0, 60.0, 0)`), clamping un-faced radiance at `4.0` before the normal term. Crucially, `HeadLightParams1` (`c168`) is elevated `+1.984 m` above the car's origin (`+1.42 m` above the physical headlamp lens, `+2.5 m` above asphalt), giving ~4.2x stronger road `N dot L` than evaluating from the physical lamp mount."""
+how = """XenosRecomp microcode disassembly and live constant dumps of `maintown_midnight.fh1frame` (`#678`, `#1246`, `#3046`) and `brekenridge_dawn.fh1frame` (`#375`) via `tools/re/inspect-fh1-pixel.py`, cross-checked against `maz_miata_94.carbin` lamp points."""
+confidence = """confirmed"""
+source = """shift-engine apps/carview/showroom_lights.cpp; shift-engine apps/carview/shaders/world_frag.glsl"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+v4 = """FH1FRM01 maintown_golden #3539/#3540, #3201; anim_mainstage_lights.pgeo"""
+name = """TU4 2-pass lamp covers, Cascade 0 shadow extent, H_VBLND_*_OPAC* vertex alpha, and mixed-stride stage-light .pgeo"""
+what = """Live TU4 frame inspection establishes four additional rendering equations: (1) Two-pass exterior lamp covers draw Pass 1 (multiply) with `clamp(t1.rgb + 0.03310, 0, 1)` (`#3539`) and Pass 2 (additive) with `mix(0.40, 0.10, pow(NdotV, 5.0)) * env` (`#3540`), without synthetic box-projected emissive regions, and cars such as `VW_BEETLE_68` bind flat exterior glass under the `"window"` technique. (2) Sun shadow Cascade 0 covers a `55.0 m` half-extent (`#3540`) with two-sided world shadow casting so single-sided street-facing eaves and awnings cast shadows. (3) `H_VBLND_*_OPAC*` (`#3201`) evaluates opacity from `COLOR0.r` (`1 - saturate(0.5 + (COLOR0.r - 0.5)*c4.x + (Noise.r - 0.5)*c4.y)`) while preserving `COLOR0.a^2` vertex darkening, distinct from `H_VBLND_DECAL*` which blends via `COLOR0.a`. (4) Festival searchlight `.pgeo` archives (`anim_mainstage_lights.pgeo`, `204,780` B) mix per-group vertex strides within one file (`19` opaque housing groups at `16 B`/vert plus `13` additive beam groups at `12 B`/vert), and per-submesh `alpha_blend` marks the additive searchlight cone submeshes across multi-submesh archives (`anim_mainstage_lasers.pgeo`, `anim_autoshow_lights.pgeo`)."""
+how = """Live TU4 `FH1FRM01` draw disassembly via `tools/re/inspect-fh1-pixel.py` and binary parsing of `media/animatedobjects.zip` `.pgeo` payloads."""
+confidence = """confirmed"""
+source = """shift-engine apps/carview/shaders/showroom_frag.glsl; shift-engine libs/world/src/pgeo_anim_parser.cpp; shift-engine apps/carview/showroom_shadows.cpp"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+v4 = """sub_82E312B0, sub_8249BB48, sub_8248FD80, sub_8241E7A8, sub_82478DE8, sub_824650E0; FH1FRM01 maintown_golden / maintown_midnight / brekenridge_dawn"""
+name = """TU4 CTrackSHManager 6-key .sh probe timestamps, hex lookup, and vc37..vc39 packing"""
+what = """`CTrackSHManager` (`CTrackRenderer + 0x650`) hardcodes the six `.sh` light-probe Time-of-Day timestamps in `sub_82E312B0` at `shMgr + 336..356`: `27000 s` (`07:30`), `32400 s` (`09:00`), `39600 s` (`11:00`), `57600 s` (`16:00`), `64800 s` (`18:00`), and `72000 s` (`20:00`), wrapping cyclically across `86400 s` (`key[5] -> key[0]`, `41400 s` span) in `sub_8249BB48` and `sub_8248FD80`. Spatial lookup resolves one hex-grid tile without cross-tile blending (`sub_8241E7A8` XZ bilinear over `c0=SW, c1=SE, c2=NE, c3=NW`, vertical `+-2..4 m` smoothstep to fallback tables at `+32/+192`), and when a lookup misses, `sub_82478DE8` retains the car's last valid probe SH (`car + 5056`). Before uploading `vc37..vc39` (`shHemisphericalLightR/G/B`), CPU code applies only uniform `TimeOfDayA.xml` `IBLAmbientScale` (`world + 8756`) and orthogonal Order-2 SH rotation (`sub_8244A320`), with no extra SH basis multiplier (verified to 5 decimal places across all 12 floats in `maintown_golden`, `maintown_midnight`, and `brekenridge_dawn`)."""
+how = """TU4 PPC analysis of `sub_82E312B0`, `sub_8249BB48`, `sub_8248FD80`, `sub_8241E7A8`, `sub_82478DE8`, and numerical cross-check against live `FH1FRM01` `vc37..vc39` captures."""
+confidence = """confirmed"""
+source = """shift-engine libs/fh1data/src/sh_probes.cpp; shift-engine libs/forzatech_render/src/forzatech_sh_scenarios.cpp"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+v4 = """0x82E51918 (CDriverHands::Load), 0x82E45320, 0x82E5D6D0 (CCarDriverModel::Render); DriverHands/DiffNormSpec.fxobj; shaders_v16.fxobj PS #293/#316/#318/#339/#346/#348/#356/#434"""
+name = """TU4 driver/cockpit hands selection, DriverHands constants, and shaders_v16 in-race interior, glass and decal lighting"""
+what = """`CDriverHands::Load` (`0x82E51918`) selects cockpit hands from `CCarModelResource`: `mode = (u32[+0x874] >> 30) & 3` (`0` = red gloves `DriverLOD002/004.gr2` + `basicDiffuse02/04.xds` / `Driver02.skinbin`, `1` = bare hands `DriverLOD001/003.gr2` + `basicDiffuse01/03.xds` / `Driver01.skinbin`) and `wristband = u32[+0x88]` (`0` = none, `1..8` = `wristbandDiffuse1..8.xds`). `DriverHands/DiffNormSpec.fxobj` packs `psDriverLightScales = (0.43, 100.0, 0.12, 0.33)` (`0.43` shadow floor, `100` gloss scale, `0.12` ambient, `0.33` directional), `psDriverSSSSettings = (0.30, 0.20, 0, 0)` (wrap diffuse `(NdotL + 0.20)/1.20`), and `psDriverSSSColour = (0.15, 0, 0, 0)`. Exterior `CCarDriverModel` (`0x82E5D6D0`, Draw `#1736` PS #12) replaces outdoor hemisphere ambient with `DriverAmbient = 0.015` (closed) / `DriverOpenAmbient = 0.035` (open), applies roof occlusion `1 - saturate(N.y)` with `DriverDiffuseScale = 0.80` / `DriverSpecularScale = 0.80`, and ramps shadows cleanly to `0.0` via `min(saturate((sh - 0.30)/0.70), sh)`. Exterior glass (`PS#293` `<frontwindow>`/`<window>`) uses `Normal.xml` `FresnelIndex = 4.35` (`F0 = 0.3921`), `FresnelScalar = 0.70`, `GlassColor.a` (`0.05` front / `0.29` side), and `alpha = clamp(GlassColor.a + spec + F_env, 0, 1)`. In-race car interiors run inside `shaders_v16.fxobj`: plain/bumped plastic, leather, cloth, mottled, and stitching (`PS #348/#356-359`) sample zero environment cubemap, clamp cast shadows at `MinCockpitShadow = 0.10` (`0.60` smooth metal, `0.20` cockpit chrome), and use `Shared.zip/ShaderSettings/Normal.xml` `PaintScale` defaults (`0.50` plastic/leather/cloth, `0.35` mottled, `0.30` bump_plastic, `0.25` wood, `1.00` smooth_metal, **`0.002` `cockpit_metal` `PS#339`**), while `cockpit_chrome` (`PS#346`) sets `ChromeDiffuseScale = 0.0` and `CubeScale = 0.30`. Gauge shaders (`PS#316`/`PS#318`) use `CockpitPlasticPaintScale = 1.0`, `shLightScalars = (2.5, 4.0)`, `GaugeDirectionalAmt = 0.12`, `GaugeAmbientAmt = 0.003`, zero PRT attenuation, and `PS#318` (`cockpit_z_gauge_emissive_alpha`) cutouts on `CockpitInteriorHiSampler.a` (`interior_lod0.xds` DXT5, not DXT1 emissive). Body graphics on `stripe_badge` (`PS#434`) alpha-cutout `baseSampler.a >= 0.063`, blend `mix(PaintColor, StripeColor.w > 0 ? StripeColor.rgb : baseSampler.rgb, baseSampler.a)` with matte clearcoat (`coat_mask = 0`), and `gamedb.slt` `Combo_Colors.BaseTexture` + `Combo_Colors_Exceptions` (`HasStripe`, `ColorStripe`) select car-specific stripe atlases (`nodamagestripe_lod0.xds`) decoded using each `.xds` header's `gamma` sRGB flag."""
+how = """TU4 Ghidra (`fh1_tu4.gpr`) disassembly of `0x82E51918`, `0x82E45320`, `0x82E5D6D0`, `XenosRecomp` disassembly of `DriverHands/*.fxobj` and `shaders_v16.fxobj`, and retail `Driver.zip` / `Shared.zip` asset decoding."""
+confidence = """confirmed"""
+source = """shift-engine apps/carview/showroom_actors.cpp; shift-engine apps/carview/shaders/world_frag.glsl; shift-engine apps/carview/shaders/showroom_frag.glsl; shift-engine apps/carview/showroom_car_material.cpp"""
+
+[[finding]]
+group = """Frame structure and views"""
+v4 = """sub_825E6D08, sub_82494D58, sub_82495120; FH1FRM01 maintown_golden #4001/#4003/#4005/#4007/#4145"""
+name = """TU4 4-pass full-coverage auto-exposure pyramid, linear EV filmicTone, and pause adaptation freeze"""
+what = """Retail TU4 meters 100% of HDR screen pixels through a 4-pass pyramid before temporal EMA: `#4001` (`1280x720 -> 320x192`, 4x4 linear RGB box average -> `sqrt`), `#4003` (`320x192 -> 64x32`, 4x4 linear RGB box -> `sqrt`), `#4005` (`64x32 -> 32x32`, 16-tap horizontal average in `sqrt` space), and `#4007` (`MultiSampleAndAccumulate`, 16-tap squared vertical linear average weighted by 1D vertical smoothstep `(0, 0)` exterior / `(0.25, 0.40)` cockpit, dotted with `(0.2125, 0.7154, 0.0721)` and temporally blended by `ToneMapeDelay = 0.075`). During pause/UI overlays, `sub_82494D58` sets `ToneMapeDelay = 0.0f` to freeze adaptation seamlessly. `TrackSettings.xml` `<filmicTone Version="2" exposure="0.309999"/>` stores exposure directly in EV stops (not linear): live `vc38.w` is identically `+0.31000` EV across day, dawn, and midnight, linearly interpolated in EV space by `sub_825E6D08`."""
+how = """`XenosRecomp` disassembly and constant inspection of live TU4 `FH1FRM01` draws `#4001/#4003/#4005/#4007/#4145` (`maintown_golden`, `brekenridge_dawn`, `maintown_midnight`) and TU4 PPC reading of `sub_825E6D08` and `sub_82494D58`."""
+confidence = """confirmed"""
+source = """shift-engine apps/carview/render/post_luminance.cpp; shift-engine apps/carview/shaders/post.frag; shift-engine libs/world/src/tod.cpp; shift-engine libs/forzatech_render/src/forzatech_post_sync.h"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+v4 = """TREE_DIFF_OPAC_DIRLIGHT_2_2SD.fxobj (VS [0], PS [4]/[5]); FH1FRM01 maintown_golden #1952"""
+name = """TU4 3D tree canopy wrap (no shadow-map sampler) vs kind-7 billboard shadow mask"""
+what = """In `TREE_DIFF_OPAC_DIRLIGHT_2_2SD.fxobj`, pixel shaders `[4]` and `[5]` bind only `s0 = Diffuse_TextureSampler` with no shadow-map sampler, so 3D alpha-cutout trees never self-shadow leaf-on-leaf from the cascaded shadow map; vertex shader `[0]` evaluates a smoothstep half-Lambert canopy wrap `h = saturate(dot(canopy_n, sunDir) * 0.5 + 0.5); s = h*h*(3 - 2*h)` blending ambient (`ambColor * vc360_3.x`) to direct sun (`sunColor * vc360_4.x * pow(saturate(dot(SurfaceNormalAndShadowPower.xyz, sunDir)), w) + ambColor * vc360_3.x`). By contrast, kind-7 distant tree billboards (`#1952`) sample the full terrain shadow mask down to `0.0` with no artificial shadow floor or bounce lift."""
+how = """`XenosRecomp` microcode inspection of `TREE_DIFF_OPAC_DIRLIGHT_2_2SD.fxobj` and live `FH1FRM01` draw inspection (`#1952`)."""
+confidence = """confirmed"""
+source = """shift-engine apps/carview/shaders/world_frag.glsl; shift-engine libs/world/src/fh2_pgeo_billboards.cpp"""
+
+[[finding]]
+group = """Post effects"""
+v4 = """sub_82494D58, sub_824A8870; TimeOfDayA.xml <lightrays>; Sky/Post .fxobj"""
+name = """TU4 BloomPersist 60x scaling, 7e3 linear ceiling, and LightRays sqrt-space composite"""
+what = """`sub_82494D58` scales `TrackSettings.xml`/`Bloom_Templates.xml` `BloomPersist` by `59.999996f` (`~60.0f`) before applying `BloomPersistMultiplier`, and the 5-level bloom pyramid averages zone weights with `1/5` (`0.2f`) over linear HDR values up to the `7e3` `exp_bias = -2` ceiling (`16.0`). `sub_824A8870` projects `sun_object_dir` (scaled by `sun_object_size / 300.0f` for the additive `sqrt`-space sun disc) with a pure forward-dot angle weight and no screen-edge cone cutoff, marching radial sun rays with `depthMultiplier = 90.0` and `lengthScale = 0.50`, composited with bloom in `sqrt` space as `(sqrt(bloom) + ray * LightRaysColour)^2 * exp_scale`."""
+how = """TU4 PPC analysis of `sub_82494D58` and `sub_824A8870`, cross-checked against retail `TimeOfDayA.xml` curves and `.fxobj` sky/post microcode."""
+confidence = """confirmed"""
+source = """shift-engine libs/forzatech_render/src/forzatech_post_sync.h; shift-engine apps/carview/shaders/bloom_down.frag; shift-engine apps/carview/shaders/sky.frag; shift-engine apps/carview/shaders/post.frag"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+v4 = """sub_82DC01F8 (CWindModifier::Update), sub_82DC0098, sub_82DC0430, sub_82412E60, sub_82DC3F50, sub_82DC8A18; particles_common_vs/.fxobj"""
+name = """TU4 particle modifiers (CWindModifier, friction, BubbleMotion), lighting, and screen-size fade"""
+what = """`CWindModifier::Update` (`sub_82DC01F8`) applies `(xml_wind_dir + turbulence) * strength * dt^2` (per-frame `strength / 30.0f` step scale) only when an effect XML declares an explicit `<Wind>` modifier; effects without `<Wind>` receive zero wind acceleration and never inherit global `TrackSettings.xml` wind. Drag (`sub_82DC0098`) scales velocity by `clamp(1.0 - strength * |v| * dt, 0.0, 1.0)`, `BubbleMotion` (`sub_82DC0430`) adds sinusoidal lateral oscillation, and `sub_82DC3F50` linearizes `RGBStart`/`RGBMid`/`RGBEnd` uniformly via `pow(c, 2.0)`. Vertex shading (`sub_82412E60`, `particles_common_vs`) evaluates `amb = luma(amb) * y + x`, `sun = (dif * z + spc) * desat50(sun) * sh`, `lit = lerp(1.0, amb + sun + head, w)`, clamps billboard size against `max_screen_size`, and fades over-sized quads via `saturate(4.0 * scale - 1.2)`. Pixel shaders discard `tex.a < 0.06`, sample `_gradient` textures (`sub_82DC8A18`) by normalized particle age `age_u`, and soften `_soft` particles by `saturate(Density * dz)`."""
+how = """TU4 PPC analysis of `sub_82DC01F8`, `sub_82DC0098`, `sub_82DC0430`, `sub_82412E60`, `sub_82DC3F50`, `sub_82DC8A18`, and `XenosRecomp` inspection of particle `.fxobj` programs."""
+confidence = """confirmed"""
+source = """shift-engine libs/world/src/vfx_xml_ext.cpp; shift-engine libs/world/src/vfx.cpp; shift-engine apps/carview/shaders/particle.vert; shift-engine apps/carview/shaders/particle.frag"""
+
+[[finding]]
+group = """Light glows"""
+v4 = """0x833A56AC..0x833A56DC, 0x833A570C, 0x835A2256, sub_82ECAB38, sub_82EB99E0, sub_82EB9C08, sub_82EB9D00, sub_82EE2F00, sub_8246E1C0, sub_8246EBF0, sub_82476A90, sub_82EB9E80, sub_8247DFF8; PROC_CHARACTER_SKIN*/BILLBOARD*.fxobj"""
+name = """TU4 CProceduralCharacters crowd ownership, extra_flag gate, lighting, and camera flashes"""
+what = """`CProceduralCharacters` (`kind == 3` `.pgeo` tiles in `scene_ctx + 2876..2880` and dynamic list `scene_ctx + 2916`) are gated for active-route visibility by `sub_8246EBF0` (`*(u32*)(pgeo+48) == 1 && *(u8*)(pgeo+64) != 0`), `sub_82476A90` (`*(u32*)(pgeo+108) > 0 || *(u8*)(pgeo+53) != 0`), and `*(u8*)(pgeo+52) != 0` (`sub_82ECAB38`). Static spectators (`*(pgeo+124)` -> `bmin`, `bmax`, `count` at `+32`, 12-byte records at `+36`; runtime state at `*(pgeo+148)` with IEEE float16 scale at `+0`, frame at `+2`, model slot at `+4`, clip at `+5`) skip records with `extra_flag != 0` (`rec+8`) unless Photo-Mode/zoom gate `0x835A2256` (`sub_8246E1C0`) is nonzero; moving walkers live at `*(pgeo+152)` (stride `80 B`, `pos` at `+0`, `fwd` at `+16`, count at `data+40`) and both submit up to `500` 3D skinned spectators per frame into `CCrowdRenderQueue` (`sub_82EB9C08`, `sub_82EB9D00`, `sub_82EE2F00`). None of the retail crowd shaders (`PROC_CHARACTER_SKIN_{DAY_,}{VS,PS}` or `PROC_CHARACTER_BILLBOARD_{VS,PS}`) read `TrackSettings.xml` `<Crowds dark/light>` (`c149..c151`); all multiply unmodified spectator albedo (`1.0`) by `saturate(dot(N, sunDir)) * sunColor * shadow + globalAmb + batchLightMap * (EmissiveSwitchOn.y * 0.32f) + headlight` (where `0x833A570C = 0.32f`). Crowd camera flashes (`sub_82ECAB38`, `sub_82EB9E80`, `sub_8247DFF8`, constants `0x833A56AC..0x833A56DC`) select up to `1,250` in-frustum camera-facing spectators in `[20, 500] m`, trigger flashes at `0.1 + clamp((n - 75) / 145, 0, 1) * 23.9` flashes/s (`life = 0.144 s`, cap `25` simultaneous additive billboards of size `2.4 x 3.05 m`) using `effects.zip/GR_CameraFlash_DIFF.xds` with brightness `lerp(0.4, 1.0, EmissiveSwitchOn.y)`."""
+how = """TU4 PPC analysis of `sub_82ECAB38`, `sub_82EB99E0`, `sub_82EB9C08`, `sub_82EB9D00`, `sub_82EE2F00`, `sub_8246E1C0`, `sub_8246EBF0`, `sub_82476A90`, `.rdata` constant inspection (`0x833A56AC..0x833A570C`), `XenosRecomp` disassembly of `PROC_CHARACTER_*.fxobj`, and verification against `Spectators.zip` and `effects.zip`."""
+confidence = """confirmed"""
+source = """horizon1-recomp src/native_renderer/forzatech_bridge/forzatech_bridge.cpp; shift-engine libs/world/src/world_crowd_builder.cpp; shift-engine libs/forzatech_render/src/forzatech_crowd_reconcile.cpp; shift-engine libs/forzatech_render/src/forzatech_crowd_flashes.cpp"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+v4 = """H_DIFF_FADE, H_DIFF_SPEC_REFL_NORM_AO_4, BUNTING_DIFF_FADE_MASK_1.fxobj"""
+name = """TU4 H_DIFF_FADE / H_DIFF_SPEC_REFL_NORM_AO_4 opaque blend and BUNTING local wave"""
+what = """`H_DIFF_FADE` (used by Colorado highway barrels and traffic cylinders) and `H_DIFF_SPEC_REFL_NORM_AO_4` (used by all 9 derelict Barn Find cars) are opaque render materials, not alpha-blended or alpha-to-coverage materials; classifying them as transparent caused semi-translucent traffic cylinders and missing derelict barn car bodies. `BUNTING_DIFF_FADE_MASK_1.fxobj` animates festival bunting/banners with local `+Y/+Z` sinusoidal wave displacement masked by `COLOR0.rg` with backface culling enabled (distinct from `ANIM_FLAG_*` world-space flag wave)."""
+how = """Retail `.rmb.bin` material inspection across Colorado props and Barn Find members plus `XenosRecomp` disassembly of `BUNTING_DIFF_FADE_MASK_1.fxobj`."""
+confidence = """confirmed"""
+source = """shift-engine libs/world/src/world.cpp; shift-engine libs/world/src/world_material_constants.cpp; shift-engine apps/carview/shaders/world_vert.glsl"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+v4 = """sub_82EAC430, sub_82EAC030, sub_82EABF08, sub_82EABD18, sub_82EABBE8, sub_82DCDA80, sub_82DCD8D0; vtables 0x82001E8C / 0x82256574"""
+name = """TU4 CParticleManagerComponent, CParticleSystemManagerNew, and live CParticle ring buffer"""
+what = """`CParticleManagerComponent` (8,848 bytes, factory `sub_82EAC430`, ctor `sub_82EAC030` -> `sub_82EABF08`, dtor `sub_82EABD18` -> `sub_82EABBE8`, derived vtable `0x82001E8C`, base vtable `0x82256574`) embeds `CParticleSystemManagerNew` at `+16`. Each frame's indirect update job `sub_82DCDA80(r3, r4=pmgr, r5=event, f1=dt)` calls `sub_82DCD8D0(pmgr, dt)`. `pmgr + 8032` holds `std::map<std::string, CParticleEmitter*>` (`_Myhead` at `+8036`; node layout `_Left +0`, `_Parent +4`, `_Right +8`, `std::string key +12`, `CParticleEmitter* +40`, `_Isnil +45`). Each `CParticleEmitter` exposes `IParticleRenderer*` at `+36`, ring buffer `data_ptr`/`head`/`cap`/`count` at `+40/+48/+52/+56`, `enabled` at `+104`, `local_space` byte at `+536`, and `float4x4` world transform at `+544..+607`. Live 64-byte `CParticle` entries store `f32 pos[3]` at `+0..+11`, `f16 vel[4]` at `+16..+23`, `f16 size_x/size_y` at `+32/+34`, `f16 age` at `+36`, `f16 rand_seed` at `+38`, `f16 lifetime` at `+40`, `f16 rotation` at `+54`, and alive mask `(flags & 3) == 3` at `+60`. Retail `effects.zip` `.xds` textures include non-square strips such as `gr_dirt_8x1_diff.xds` (`32x256`, 1x8 vertical frames) that must be uploaded at native aspect without square-cell squashing or authored-alpha mutation."""
+how = """TU4 PPC analysis of `sub_82EAC430`, `sub_82EAC030`, `sub_82EABF08`, `sub_82EABD18`, `sub_82DCDA80`, and `sub_82DCD8D0`; live runtime capture binding `CParticleManagerComponent` (`vtable=0x82001E8C`) with up to 1,264 live particles across `AMB_Balloon`, `AMB_Ground_Flare_1`, and `Debris`; and retail `effects.zip` `.xds` header inspection."""
+confidence = """confirmed"""
+source = """horizon1-recomp src/guest_native/scene_cull.cpp; horizon1-recomp src/native_renderer/forzatech_bridge/forzatech_bridge.cpp; shift-engine libs/forzatech_render/src/forzatech_particle_reconcile.cpp; shift-engine apps/carview/render/particle_native_textures.cpp; shift-engine apps/carview/render/particle_gpu_pool.cpp; shift-engine tests/particles_ownership_tests.cpp"""
+
+[[finding]]
+group = """Shaders, textures and models"""
+v4 = """media/shaders/Cars/shaders_v16.fxobj PS#287, PS#288, PS#318; detail_glass_red.fxobj PS#2, PS#3; cockpit_headliner.fxobj PS#1"""
+name = """TU4 2-pass car lamp lens transmittance (PS#287/PS#288) and cockpit headliner half-Lambert wrap"""
+what = """Retail 2-pass vehicle lamp covers (`detail_glass_red`, `lights_glass`, `shaders_v16.fxobj`) execute Pass 1 Multiply (`PS#287`) directly on linear `LightsSampler` (`s1`) with red-channel remap `mix(DarkValues.x, LightValues.x, s1.r)` (base floor `0.03310`) and `DamageLightsSampler.a` (`s2`) masking broken lenses, writing `sqrt(abs(trans))` so multiplying into the `sqrt`-encoded HDR buffer produces exact `L_bg * T_lens` without chroma washout. Pass 2 Additive (`PS#288`) samples only `envSampler`/`envStaticSampler` dampened by `ShadowMaskSamp` (`DynamicEnvLightmapDampner`) and weighted by `mix(Glancing, Direct, pow(NdotV, FresnelPower) * FresnelScale + FresnelBiasA)` masked by `DamageLightsSampler.a`, with **zero sun specular** (`psLightDirWS` is absent) and no `sqrt` encode — meaning its additive Fresnel values (`0.10..0.40` in `sqrt` space) correspond to `F_cov^2` (`0.01..0.16`) in linear HDR targets. `cockpit_headliner.fxobj` (`PS#1`) shades downward-facing cabin cloth with half-Lambert squared wrap `(0.5 + 0.5 * saturate(dot(N, L)))^2` (`[0.25, 1.0]`) plus cabin ambient (`AmbientColor`), and `PS#318` (`cockpit_gauge_emissive`) relies on cabin/dashboard self-shadowing (`max(ShadowMask, MinCockpitShadow = 0.10)`) so unlit daylight dials stay shaded."""
+how = """`XenosRecomp` disassembly via `tools/re/fxobj-inspect.py` of `shaders_v16.fxobj` (`PS#287`, `PS#288`, `PS#318`), `detail_glass_red.fxobj` (`PS#2`, `PS#3`), and `cockpit_headliner.fxobj` (`PS#1`), verified by lockstep `suite_01_freeroam` and `suite_02_festival` captures and structural contract tests in `world_material_constants_tests`."""
+confidence = """confirmed"""
+source = """shift-engine apps/carview/shaders/showroom_frag.glsl; shift-engine apps/carview/showroom_shadows.cpp; shift-engine apps/carview/shaders/world_frag.glsl; shift-engine tests/world_material_constants_tests.cpp"""
