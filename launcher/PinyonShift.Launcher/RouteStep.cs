@@ -8,7 +8,7 @@ public enum StepState { Waiting, Active, Complete, Failed }
 
 public sealed class RouteStep : INotifyPropertyChanged
 {
-    public static readonly string[] StageOrder = ["verify", "tools", "extract", "build", "play"];
+    public static readonly string[] StageOrder = ["verify", "extract", "tu4", "ready"];
 
     private Brush _brush = new SolidColorBrush(Color.FromRgb(57, 64, 57));
     private string _marker;

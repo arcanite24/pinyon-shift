@@ -316,7 +316,7 @@ class ToolchainPinTests(unittest.TestCase):
         configure = {item["name"]: item for item in presets["configurePresets"]}
         build = {item["name"] for item in presets["buildPresets"]}
         game = pinyon_setup.PRESETS["macos-x86_64"]["game"]
-        for suffix in ("release", "v4"):
+        for suffix in ("release",):
             self.assertIn(f"{game}-{suffix}", configure)
             self.assertIn(f"{game}-{suffix}", build)
         base = configure["macos-amd64-base"]["cacheVariables"]
@@ -335,12 +335,13 @@ class ToolchainPinTests(unittest.TestCase):
                       {item["name"] for item in sdk["configurePresets"]})
 
     def test_the_payload_ships_the_posix_setup(self):
-        script = (ROOT / "tools/package-launcher.ps1").read_text(encoding="utf-8")
-        include = script.split("$include = @(", 1)[1].split("\n)", 1)[0]
-        for required in ("tools/pinyon_setup.py", "tools/pinyon_steam.py", "config/steam",
-                         "tools/verify-codegen-log.py", "cmake"):
-            self.assertIn(f"'{required}'", include)
-            self.assertTrue((ROOT / required).exists(), required)
+        script = (ROOT / "tools/package-launcher.py").read_text(encoding="utf-8")
+        for required in ("libshift_forzatech_render.so", "libshift_forzatech_audio.so",
+                         "gamecontrollerdb.txt", "recomplauncher.json", "portable.txt"):
+            self.assertIn(required, script)
+        for kept in ("tools/pinyon_setup.py", "tools/pinyon_steam.py", "config/steam",
+                     "tools/verify-codegen-log.py", "cmake"):
+            self.assertTrue((ROOT / kept).exists(), kept)
 
 
 class MacPchTests(unittest.TestCase):

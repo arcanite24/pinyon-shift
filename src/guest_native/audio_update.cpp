@@ -218,12 +218,17 @@ bool Gate(PPCContext& ctx, uint8_t* base) {
       state.entries[i].skipped = ~0u;
     }
   }
-  // While shift_forzatech_audio.dll owns driving playback, throttle guest
-  // engine/CRadioSystem (kIndex==1) to 1-in-8 (~18 Hz at 144 fps) so radio and
-  // VO/countdown cues stay responsive, and throttle car_models/slot52/slot64 to
-  // 1-in-16 (~9 Hz) to retire residual guest CAudioThread CPU while keeping
-  // instant handback on Pause / Map / Rewind.
-  const uint32_t native_interval = (kIndex == 1) ? 8u : 16u;
+  // Scale residual guest CAudioThread polling by real frame time so unlocked
+  // high-FPS driving (200-400+ fps) keeps the same ~18 Hz radio/VO and ~9 Hz
+  // car-model stub cadence measured at 144 fps instead of running 2-3x more often.
+  uint32_t native_interval = (kIndex == 1) ? 8u : 16u;
+  if (state.frame_time > 0.0f) {
+    const double target_hz = (kIndex == 1) ? 18.0 : 9.0;
+    const uint32_t scaled = uint32_t((1.0 / target_hz) / double(state.frame_time) + 0.5);
+    const uint32_t lo = (kIndex == 1) ? 8u : 16u;
+    const uint32_t hi = (kIndex == 1) ? 64u : 128u;
+    native_interval = scaled < lo ? lo : (scaled > hi ? hi : scaled);
+  }
   const uint32_t interval = native_audio ? native_interval : Interval();
   const bool on =
       interval > 1 && (native_audio || ((REXCVAR_GET(pinyon_shift_audio_update_mask) >> kIndex) & 1));

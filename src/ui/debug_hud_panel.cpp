@@ -195,10 +195,14 @@ class DebugHudState {
     };
 
     const float raw_fps = float(m.shown_fps > 0.1 ? m.shown_fps : m.guest.fps);
+    const float raw_real_fps = float(m.real_fps > 0.0 ? m.real_fps : m.guest.fps);
+    const float raw_gen_fps = float(std::max(0.0, m.generated_fps));
     const float raw_ms = prof.has_frame
                              ? prof.latest.frame_ms
                              : (raw_fps > 0.1f ? 1000.0f / raw_fps : float(m.guest.frame_time_ms));
     ema(ema_fps_, raw_fps);
+    ema(ema_real_fps_, raw_real_fps);
+    ema(ema_gen_fps_, raw_gen_fps);
     ema(ema_frame_ms_, raw_ms);
 
     if (prof.history_count > 0u) {
@@ -355,7 +359,7 @@ class DebugHudState {
       ImGui::SetWindowFontScale(ui_scale);
       DrawHeader(nr, prof);
       if (compact_mode_) {
-        DrawCompactStrip(prof, panel_w - 20.0f);
+        DrawCompactStrip(presenter, prof, panel_w - 20.0f);
       } else {
         DrawFullTabs(m, presenter, prof, nr, aud, panel_w - 20.0f, max_h - 56.0f);
       }
@@ -379,6 +383,11 @@ class DebugHudState {
     ImGui::SameLine();
     ImGui::TextColored(prof.total_hitches > 0 ? ColorVec4(250, 120, 96) : ColorVec4(150, 162, 180),
                        "H:%llu", static_cast<unsigned long long>(prof.total_hitches));
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Gameplay hitches: %llu\nBoot/loading hitches: %llu",
+                        static_cast<unsigned long long>(prof.total_hitches),
+                        static_cast<unsigned long long>(prof.boot_loading_hitches));
+    }
     ImGui::SameLine();
     const float btn_w = 62.0f;
     const float avail = ImGui::GetContentRegionAvail().x;
@@ -388,10 +397,19 @@ class DebugHudState {
     }
   }
 
-  void DrawCompactStrip(const ProfilerUiSnapshot& prof, float inner_w) {
-    ImGui::Text("%5.1f FPS  %5.2f ms (P99 %4.1f)  GPU %4.1f  CPU %4.1f", ema_fps_, ema_frame_ms_,
-                ema_p99_ms_, ema_total_gpu_ms_,
-                std::max(ema_native_cpu_ms_, ema_xenos_dec_ms_ + ema_xenos_sub_ms_));
+  void DrawCompactStrip(rex::ui::Presenter* presenter, const ProfilerUiSnapshot& prof,
+                        float inner_w) {
+    const auto p =
+        presenter ? presenter->GetPresentStatsFromUIThread() : rex::ui::Presenter::PresentStats{};
+    const bool fg_on = !p.frame_generation.empty() || ema_gen_fps_ > 0.1f;
+    if (fg_on) {
+      ImGui::Text("%5.1f FPS (%4.1fR+%4.1fG)  %4.1fms  GPU %4.1f", ema_fps_, ema_real_fps_,
+                  ema_gen_fps_, ema_frame_ms_, ema_total_gpu_ms_);
+    } else {
+      ImGui::Text("%5.1f FPS  %5.2f ms (P99 %4.1f)  GPU %4.1f  CPU %4.1f", ema_fps_, ema_frame_ms_,
+                  ema_p99_ms_, ema_total_gpu_ms_,
+                  std::max(ema_native_cpu_ms_, ema_xenos_dec_ms_ + ema_xenos_sub_ms_));
+    }
     if (prof.history_count > 1u) {
       DrawFrameSparkline(prof.frame_ms_history, prof.history_count, inner_w, 34.0f, spark_max_ms_,
                          true);
@@ -432,23 +450,106 @@ class DebugHudState {
     ImGui::EndTabBar();
   }
 
+  static std::string FormatUpscalerSummary(const rex::ui::Presenter::PresentStats& p,
+                                           const NativeRenderUiSnapshot& nr) {
+    const std::string eff = rex::cvar::GetFlagByName("present_effect");
+    const uint32_t rw = nr.render_w ? nr.render_w : p.render_width;
+    const uint32_t rh = nr.render_h ? nr.render_h : p.render_height;
+    const uint32_t ow = nr.output_w ? nr.output_w : p.output_width;
+    const uint32_t oh = nr.output_h ? nr.output_h : p.output_height;
+    const int pct = (oh > 0u && rh > 0u) ? int(std::lround(100.0 * double(rh) / double(oh))) : 100;
+
+    std::string name = p.upscaler;
+    const bool temporal = !name.empty();
+    if (name.empty()) {
+      if (eff == "fsr") name = "FSR 1";
+      else if (eff == "cas") name = "CAS";
+      else if (eff == "bilinear" || eff.empty()) name = "OFF (Bilinear)";
+      else name = eff + " (fallback FSR 1)";
+    }
+
+    std::string detail;
+    if (temporal) {
+      const std::string qm = rex::cvar::GetFlagByName("present_fsr_quality_mode");
+      if (qm == "nativeaa") detail = "Native AA";
+      else if (qm == "quality") detail = "Quality";
+      else if (qm == "balanced") detail = "Balanced";
+      else if (qm == "performance") detail = "Perf";
+      else if (qm == "ultra_performance") detail = "Ultra Perf";
+      else detail = "Custom";
+
+      if (eff == "dlss") {
+        const std::string preset = rex::cvar::GetFlagByName("present_dlss_preset");
+        if (preset == "auto" || preset.empty()) {
+          const char* mapped = (qm == "performance")         ? "M"
+                               : (qm == "ultra_performance") ? "L"
+                                                             : "K";
+          detail += std::string(" | Preset:Auto->") + mapped;
+        } else {
+          std::string up = preset;
+          for (char& c : up) c = char(std::toupper(static_cast<unsigned char>(c)));
+          detail += " | Preset:" + up;
+        }
+      }
+    }
+
+    if (eff != "bilinear" && !eff.empty()) {
+      const std::string sr_str = rex::cvar::GetFlagByName("present_fsr_sharpness_reduction");
+      double red = 0.2;
+      if (!sr_str.empty()) {
+        try {
+          red = std::stod(sr_str);
+        } catch (...) {
+        }
+      }
+      const int sharp_pct = int(std::lround(std::clamp(1.0 - red * 0.5, 0.0, 1.0) * 100.0));
+      if (!detail.empty()) detail += " | ";
+      detail += (sharp_pct > 0) ? ("Sharp:" + std::to_string(sharp_pct) + "%") : "Sharp:Off";
+    }
+
+    if (temporal && rw > 0u && ow > rw) {
+      const float auto_mip = std::clamp(std::log2(float(rw) / float(ow)), -2.0f, 0.0f);
+      char mbuf[24];
+      std::snprintf(mbuf, sizeof(mbuf), " | Mip:%.2f", auto_mip);
+      detail += mbuf;
+    }
+
+    char buf[256];
+    if (rw > 0u && ow > 0u) {
+      std::snprintf(buf, sizeof(buf), "%s  (%ux%u->%ux%u %d%%)%s%s", name.c_str(), rw, rh, ow, oh,
+                    pct, detail.empty() ? "" : "\n  ", detail.c_str());
+    } else {
+      std::snprintf(buf, sizeof(buf), "%s%s%s", name.c_str(), detail.empty() ? "" : "  ",
+                    detail.c_str());
+    }
+    return std::string(buf);
+  }
+
   void DrawOverviewTab(const rex::ui::DebugOverlayFrameMetrics& m, rex::ui::Presenter* presenter,
                        const ProfilerUiSnapshot& prof, const NativeRenderUiSnapshot& nr,
                        float inner_w) {
+    const auto p =
+        presenter ? presenter->GetPresentStatsFromUIThread() : rex::ui::Presenter::PresentStats{};
+    const bool fg_enabled = !p.frame_generation.empty();
+
     if (ImGui::BeginTable("##kpi", 4, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchSame)) {
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
       ImGui::TextColored(ColorVec4(150, 162, 182), "SHOWN FPS");
       ImGui::TextColored(ColorVec4(240, 244, 250), "%5.1f", ema_fps_);
       ImGui::TableNextColumn();
+      ImGui::TextColored(ColorVec4(150, 162, 182), "REN + GEN");
+      if (fg_enabled || ema_gen_fps_ > 0.1f) {
+        ImGui::TextColored(ColorVec4(104, 232, 168), "%4.1f+%4.1f", ema_real_fps_, ema_gen_fps_);
+      } else {
+        ImGui::Text("%4.1f + 0.0", ema_real_fps_);
+      }
+      ImGui::TableNextColumn();
       ImGui::TextColored(ColorVec4(150, 162, 182), "FRAME / P99");
       ImGui::Text("%4.1f / %4.1f", ema_frame_ms_, ema_p99_ms_);
       ImGui::TableNextColumn();
-      ImGui::TextColored(ColorVec4(150, 162, 182), "GPU TOTAL");
-      ImGui::Text("%5.2f ms", ema_total_gpu_ms_);
-      ImGui::TableNextColumn();
-      ImGui::TextColored(ColorVec4(150, 162, 182), "NATIVE CPU");
-      ImGui::Text("%5.2f ms", ema_native_cpu_ms_);
+      ImGui::TextColored(ColorVec4(150, 162, 182), "GPU / CPU");
+      ImGui::Text("%4.1f / %4.1f", ema_total_gpu_ms_, ema_native_cpu_ms_);
       ImGui::EndTable();
     }
 
@@ -479,12 +580,54 @@ class DebugHudState {
     };
     DrawStackedBar("##cpu_bar", cpu_segs, std::size(cpu_segs), bar_scale, 10.0f, inner_w);
 
+    // Upscaler + Frame Generation live state
     if (presenter) {
-      const auto p = presenter->GetPresentStatsFromUIThread();
+      ImGui::Separator();
+      const std::string up_summary = FormatUpscalerSummary(p, nr);
+      ImGui::TextColored(ColorVec4(130, 212, 250), "Upscaler: %s", up_summary.c_str());
+
+      if (fg_enabled) {
+        const std::string& fg_name =
+            p.frame_generation_name.empty() ? p.frame_generation : p.frame_generation_name;
+        const bool fg_making = p.frame_generation_waiting.empty() && m.generated_fps > 0.1;
+        const ImVec4 fg_col = fg_making ? ColorVec4(82, 232, 148) : ColorVec4(250, 196, 72);
+        const char* fg_state = fg_making ? "ACTIVE"
+                                         : (p.frame_generation_waiting.empty()
+                                                ? "WAITING"
+                                                : p.frame_generation_waiting.c_str());
+        std::string fg_cfg;
+        if (p.frame_generation == "lsfg") {
+          const bool perf = rex::cvar::GetFlagByName("present_lsfg_performance") == "true";
+          const bool fp16 = rex::cvar::GetFlagByName("present_lsfg_fp16") != "false";
+          const std::string fl_str = rex::cvar::GetFlagByName("present_lsfg_flow_scale");
+          double fl = 1.0;
+          if (!fl_str.empty()) {
+            try {
+              fl = std::stod(fl_str);
+            } catch (...) {
+            }
+          }
+          char fbuf[96];
+          std::snprintf(fbuf, sizeof(fbuf), "Mode:%s | FP16:%s | Flow:%d%%",
+                        perf ? "Perf" : "Quality", fp16 ? "ON" : "OFF",
+                        int(std::lround(std::clamp(fl, 0.25, 1.0) * 100.0)));
+          fg_cfg = fbuf;
+        } else {
+          fg_cfg = "2x Motion-Interpolated";
+        }
+        ImGui::TextColored(fg_col, "FG: %s [%s]", fg_name.c_str(), fg_state);
+        ImGui::TextColored(ColorVec4(180, 194, 212),
+                           "  %s | Tot %lluR + %lluG%s", fg_cfg.c_str(),
+                           static_cast<unsigned long long>(p.real_presents),
+                           static_cast<unsigned long long>(p.generated_presents),
+                           m.failed_per_second > 0.1 ? " (skips!)" : "");
+      } else {
+        ImGui::TextColored(ColorVec4(142, 154, 172), "FG: OFF  (Rendered %llu frames)",
+                           static_cast<unsigned long long>(p.real_presents));
+      }
+
       ImGui::TextColored(ColorVec4(175, 186, 204),
-                         "Out %ux%u  MSAA %ux  %s  VSync:%s  Speed:%4.1f%%",
-                         nr.output_w ? nr.output_w : p.output_width,
-                         nr.output_h ? nr.output_h : p.output_height, nr.msaa,
+                         "MSAA:%ux  %s  VSync:%s  Speed:%4.1f%%", nr.msaa,
                          p.hdr ? "HDR" : "SDR", p.vsync ? "ON" : "OFF", m.title_speed * 100.0);
     }
 
@@ -569,7 +712,8 @@ class DebugHudState {
       diagnostics::RequestManualTraceDump("manual");
     }
     ImGui::SameLine();
-    ImGui::Text("Total: %llu", static_cast<unsigned long long>(prof.total_hitches));
+    ImGui::Text("Gameplay: %llu  Boot/Load: %llu", static_cast<unsigned long long>(prof.total_hitches),
+                static_cast<unsigned long long>(prof.boot_loading_hitches));
     if (!prof.last_dump_path.empty()) {
       const auto fname = std::filesystem::path(prof.last_dump_path).filename().string();
       ImGui::TextColored(ColorVec4(145, 224, 175), "Last trace: %s", fname.c_str());
@@ -792,6 +936,8 @@ class DebugHudState {
   int selected_hitch_ = 0;
 
   float ema_fps_ = 0.0f;
+  float ema_real_fps_ = 0.0f;
+  float ema_gen_fps_ = 0.0f;
   float ema_frame_ms_ = 0.0f;
   float ema_p99_ms_ = 0.0f;
   float ema_total_gpu_ms_ = 0.0f;

@@ -1490,7 +1490,16 @@ void HostUi::DrawMenu(rex::ui::UIDrawContext& context) {
 
   if (!note.empty()) {
     const float note_top = rows_top + float(std::min(rows.size(), visible_rows)) * kRowPitch;
-    DrawText(Face::kLabel, kValueSize, note, kRowsLeft, note_top + 44.0f, kOrange);
+    const float max_note_width = kSafeRight - kRowsLeft;
+    Text& measure = TextFor(Face::kLabel, kValueSize);
+    const std::u32string decoded = DecodeUtf8(note);
+    PrepareText(measure, decoded);
+    if (measure.atlas->Measure(decoded) / canvas_.scale <= max_note_width) {
+      DrawText(Face::kLabel, kValueSize, note, kRowsLeft, note_top + 44.0f, kOrange);
+    } else {
+      DrawWrapped(Face::kLabel, 22.0f, note, kRowsLeft, note_top + 2.0f, max_note_width, kOrange,
+                  2);
+    }
   }
 
   // Button help bar, with the marks of the pad in hand.

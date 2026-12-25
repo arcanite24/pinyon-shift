@@ -37,6 +37,7 @@
 
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
+#include "guest_native/render_profile.h"
 #include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "pinyon_shift_runtime_hooks.h"
 
@@ -114,9 +115,12 @@ bool UiUpdateNative(PPCContext& ctx, uint8_t* base) {
   // max_hz rate capping.
   bool should_skip = false;
   if (stage4_hud && !PinyonShiftIsNarrowView() && dt > 0.0 && dt < 0.05) {
-    // During Stage 4 native driving HUD, throttle guest UI4 tree walk to ~20 Hz
-    // (keeping Start/Map/D-pad transitions <50 ms while eliminating periodic high-FPS spikes).
-    should_skip = (state.carried + dt) < 0.048 && state.skipped < 24;
+    // During Stage 4 native driving HUD, keep guest UI4 tree walk at ~60 Hz
+    // (<= 16 ms steps so Anark prompt Hide/Show timelines and [X] event activations
+    // never miss a callback or hit CUserInterface4::Update's max_dt clamp, while
+    // CustomRendererNative still skips minimap Xenos submissions).
+    // Allow up to 7 skips so unlocked 250-500 FPS stays smoothly at ~60 Hz instead of bursting every 5th frame.
+    should_skip = (state.carried + dt) < 0.015 && state.skipped < 7;
   } else if (state.control_count != 0) {
     if (explicit_interval > 1) {
       should_skip = (state.skipped + 1) < explicit_interval;
@@ -126,6 +130,7 @@ bool UiUpdateNative(PPCContext& ctx, uint8_t* base) {
     }
   }
   if (should_skip) {
+    GetRenderProfileCounters().ui_skip_calls.fetch_add(1u, std::memory_order_relaxed);
     ++state.skipped;
     state.carried += dt;
     if (!stage4_hud) {
@@ -137,6 +142,7 @@ bool UiUpdateNative(PPCContext& ctx, uint8_t* base) {
     }
     return true;  // the rest of the update waits for the next full frame
   }
+  GetRenderProfileCounters().ui_full_calls.fetch_add(1u, std::memory_order_relaxed);
   // A full update with the summed time; it records the custom renderers.
   ctx.f1.f64 += state.carried;
   state.skipped = 0;

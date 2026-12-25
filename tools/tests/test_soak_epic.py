@@ -39,7 +39,7 @@ class SoakEpicContractTests(unittest.TestCase):
         diagnostics = (ROOT / "src/pinyon_shift_diagnostics.cpp").read_text(
             encoding="utf-8"
         )
-        self.assertIn("config/source-provenance.json", package)
+        self.assertIn("config/release-provenance.json", package)
         for field in (
             "pinyon_shift_commit",
             "pinyon_shift_dirty",

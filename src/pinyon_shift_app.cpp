@@ -43,6 +43,9 @@
 #if REX_HAS_VULKAN
 #include <rex/ui/vulkan/provider.h>
 #endif
+#if defined(__ANDROID__)
+#include <rex/ui/vulkan/android_gpu_driver.h>
+#endif
 #include <rex/ui/windowed_app_context.h>
 #include <rex/ui/window.h>
 
@@ -57,7 +60,9 @@
 #include "pinyon_shift_diagnostics.h"
 #include "platform/display_hdr.h"
 #include "platform/graphics_probe.h"
+#include "platform/hardware_profile.h"
 #include "platform/host_platform.h"
+#include "guest_native/loading_screen.h"
 #include "pinyon_shift_runtime_hooks.h"
 #include "config/default_keys.h"
 #include "config/host_config.h"
@@ -108,7 +113,7 @@ REXCVAR_DEFINE_BOOL(pinyon_shift_touch_controls, REX_PLATFORM_ANDROID, "Pinyon S
                     "On-screen controls for touch screens: a steering stick, throttle, brake "
                     "and buttons, shown on a touch and hidden after a while without one")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
-REXCVAR_DEFINE_UINT32(pinyon_shift_config_schema, 30, "Pinyon Shift",
+REXCVAR_DEFINE_UINT32(pinyon_shift_config_schema, 31, "Pinyon Shift",
                       "Pinyon Shift host configuration schema version");
 REXCVAR_DEFINE_STRING(enabled_mods, "", "Mods",
                       "Mods to load from <state>/mods, in order, separated by commas. With any "
@@ -232,6 +237,7 @@ std::string DefaultConfigText() {
             "xma_relaxed_padding_admission = false\n"
             "pinyon_shift_stabilize_vehicle_presentation = false\n"
             "pinyon_shift_skip_opening_movies = false\n"
+            "pinyon_shift_skip_copyright_screen = true\n"
             // LOW-SPEC 60 (LS-1.5): never the display's rate, which on a
             // 144-240 Hz display renders and simulates that many frames.
             // A capable machine moves to PERFORMANCE 120 once its GPU is
@@ -1138,6 +1144,27 @@ void PinyonShiftApp::OnPostLoadXexImage() {
   char title[16]{};
   std::snprintf(title, sizeof(title), "%08X", title_id);
   pinyon_shift::diagnostics::RecordEvent("xex.loaded", {{"title_id", title}});
+
+  // Probe the live GPU now that runtime() and graphics_system() are initialized,
+  // and apply hardware-tier Native ForzaTech defaults for any unset settings.
+  auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
+  auto* provider = graphics ? graphics->provider() : nullptr;
+  const auto gpu = pinyon_shift::platform::ProbeActiveGpu(provider);
+  const auto preset = pinyon_shift::platform::RecommendHardwarePreset(gpu);
+  size_t applied = 0;
+  if (host_config_ && !pinyon_shift::fh1_render_test::Enabled()) {
+    applied = pinyon_shift::platform::ApplyRecommendedDefaultsIfUnset(
+        preset, *host_config_, config_created_);
+    if (applied > 0 && graphics && graphics->presenter()) {
+      graphics->presenter()->RefreshGuestOutputPaintConfigFromUIThread();
+    }
+  }
+  pinyon_shift::diagnostics::RecordEvent(
+      "hardware.profile.detected",
+      {{"gpu", gpu.device_name},
+       {"tier", preset.tier_id},
+       {"vram_mb", std::to_string(gpu.vram_bytes / (1024ull * 1024ull))},
+       {"applied_defaults", std::to_string(applied)}});
 }
 
 PinyonShiftApp::~PinyonShiftApp() = default;
@@ -1250,10 +1277,10 @@ void PinyonShiftApp::OpenSettingsMenu() {
   services.achievements = [this] { return CreateAchievementsMenu(); };
   services.save_backups = save_backups_.get();
   services.save_sync = save_sync_.get();
-#if !defined(__ANDROID__)
-  // Android leaves through the system's back and home gestures.
-  services.quit = [this] { QuitFromMenu(); };
+#if defined(__ANDROID__)
+  services.return_to_launcher = [this] { ReturnToLauncherFromMenu(); };
 #endif
+  services.quit = [this] { QuitFromMenu(); };
   services.mods_root = pinyon_shift::diagnostics::StateRoot() / "mods";
   services.draw_resolution_scale = [this]() -> uint32_t {
     auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
@@ -1298,6 +1325,12 @@ void PinyonShiftApp::OpenSettingsMenu() {
     auto* presenter = graphics ? graphics->presenter() : nullptr;
     return presenter ? presenter->GetFrameGenerators() : std::vector<rex::ui::UpscalerInfo>{};
   };
+  services.recommended_preset = [this]() -> pinyon_shift::platform::HardwarePreset {
+    auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
+    auto* provider = graphics ? graphics->provider() : nullptr;
+    return pinyon_shift::platform::RecommendHardwarePreset(
+        pinyon_shift::platform::ProbeActiveGpu(provider));
+  };
   services.save_photo = [this] {
     pinyon_shift::ui::SavePhoto(runtime() && runtime()->graphics_system()
                                     ? runtime()->graphics_system()->presenter()
@@ -1326,6 +1359,11 @@ void PinyonShiftApp::UpdateHorPlus() {
 
 void PinyonShiftApp::ApplyMapView(bool open) {
   map_view_open_ = open;
+  if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
+    if (auto* presenter = graphics->presenter()) {
+      presenter->SetGuestOutputForceLetterbox(open);
+    }
+  }
   if (host_ui_) host_ui_->HudChanged();  // the tracked achievement's chip
   // The HUD scale (#520) is for the gameplay HUD; the map's and the menus'
   // screens are drawn through the same HUD view and keep their size.
@@ -1384,7 +1422,21 @@ void PinyonShiftApp::OnPostSetup() {
                                             [this] { ApplyMapView(map_view_open_); UpdateHorPlus(); });
                                       }
                                     });
-  UpdateHorPlus();
+  PinyonShiftSetForceLetterboxCallback([this](bool force) {
+    if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
+      if (auto* presenter = graphics->presenter()) {
+        presenter->SetGuestOutputForceLetterbox(force);
+      }
+    }
+  });
+  pinyon_shift::guest_native::SetLoadingScreenShownCallback([this]() {
+    if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
+      if (auto* presenter = graphics->presenter()) {
+        presenter->SetGuestOutputForceLetterbox(true);
+      }
+    }
+  });
+  ApplyMapView(true);
   // WINDOWS HDR switched in the menu applies at once.
   rex::cvar::RegisterChangeCallback("pinyon_shift_windows_hdr",
                                     [this](std::string_view, std::string_view value) {
@@ -2125,6 +2177,8 @@ void PinyonShiftApp::OnShutdown() {
   rex::cvar::UnregisterChangeCallbacks("pinyon_shift_hor_plus");
   rex::cvar::UnregisterChangeCallbacks("pinyon_shift_windows_hdr");
   PinyonShiftSetMapViewCallback(nullptr);
+  PinyonShiftSetForceLetterboxCallback(nullptr);
+  pinyon_shift::guest_native::SetLoadingScreenShownCallback(nullptr);
   if (resize_listener_added_ && window()) {
     window()->RemoveListener(&resize_listener_);
     resize_listener_added_ = false;
@@ -2173,12 +2227,34 @@ void PinyonShiftApp::OnShutdown() {
   RecordShutdownOnce();
 }
 
+void PinyonShiftApp::ReturnToLauncherFromMenu() {
+  app_context().CallInUIThread([this] {
+#if defined(__ANDROID__)
+    OnWindowCloseRequested();
+    rex::FlushLogging();
+    if (!rex::ui::vulkan::CallAndroidActivityMethod("returnToLauncher") && window()) {
+      window()->RequestClose();
+    }
+#else
+    if (window() && OnWindowCloseRequested()) window()->RequestClose();
+#endif
+  });
+}
+
 void PinyonShiftApp::QuitFromMenu() {
   // A programmatic close skips OnWindowCloseRequested, which finishes
   // photos, the last save backup and the HDR switch before the SDK's hard
   // exit; run it first, as the close button does.
   app_context().CallInUIThread([this] {
+#if defined(__ANDROID__)
+    OnWindowCloseRequested();
+    rex::FlushLogging();
+    if (!rex::ui::vulkan::CallAndroidActivityMethod("exitApp") && window()) {
+      window()->RequestClose();
+    }
+#else
     if (window() && OnWindowCloseRequested()) window()->RequestClose();
+#endif
   });
 }
 

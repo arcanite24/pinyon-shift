@@ -3,6 +3,21 @@
 cmake_minimum_required(VERSION 3.25)
 project(pinyon_shift LANGUAGES C CXX)
 
+# Guard against empty Release optimization flags (e.g. Clang on Windows
+# initialized from a cached preset or environment with blank *_FLAGS_RELEASE),
+# which silently compiles generated PPC code and the host bridge at -O0.
+if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT MSVC AND
+   CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    if(NOT CMAKE_CXX_FLAGS_RELEASE MATCHES "(^| )-O([1-3s]|fast)($| )")
+        message(WARNING "CMAKE_CXX_FLAGS_RELEASE ('${CMAKE_CXX_FLAGS_RELEASE}') lacks optimization flags; forcing '-O3 -DNDEBUG'")
+        set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "Flags used by the CXX compiler during RELEASE builds." FORCE)
+    endif()
+    if(NOT CMAKE_C_FLAGS_RELEASE MATCHES "(^| )-O([1-3s]|fast)($| )")
+        message(WARNING "CMAKE_C_FLAGS_RELEASE ('${CMAKE_C_FLAGS_RELEASE}') lacks optimization flags; forcing '-O3 -DNDEBUG'")
+        set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "Flags used by the C compiler during RELEASE builds." FORCE)
+    endif()
+endif()
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -99,11 +114,13 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/config/host_config.cpp
     src/platform/display_hdr.cpp
     src/platform/graphics_probe.cpp
+    src/platform/hardware_profile.cpp
     src/platform/host_platform.cpp
     src/platform/sha256.cpp
     ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/crypto/sha256.cpp
     src/native_audio/forzatech_audio_bridge.cpp
     src/native_renderer/forzatech_bridge/forzatech_bridge.cpp
+    src/native_renderer/forzatech_bridge/parity_bundle_writer.cpp
     src/native_renderer/graphics_hooks.cpp
     src/native_renderer/guest_output_renderer.cpp
     src/native_renderer/shader_capture.cpp
@@ -122,6 +139,12 @@ if(PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR AND
     if(WIN32)
         set(PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL
             "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_render/shift_forzatech_render.dll")
+    elseif(APPLE)
+        set(PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_render/libshift_forzatech_render.dylib")
+    elseif(ANDROID)
+        set(PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/out/android-arm64-forzatech/libs/forzatech_render/libshift_forzatech_render.so")
     else()
         set(PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL
             "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_render/libshift_forzatech_render.so")
@@ -137,6 +160,12 @@ if(PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR AND
     if(WIN32)
         set(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL
             "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_audio/shift_forzatech_audio.dll")
+    elseif(APPLE)
+        set(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_audio/libshift_forzatech_audio.dylib")
+    elseif(ANDROID)
+        set(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/out/android-arm64-forzatech/libs/forzatech_audio/libshift_forzatech_audio.so")
     else()
         set(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL
             "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_audio/libshift_forzatech_audio.so")
@@ -319,6 +348,16 @@ add_executable(pinyon_shift_fh1_edram_tiles_tests EXCLUDE_FROM_ALL
 target_include_directories(pinyon_shift_fh1_edram_tiles_tests PRIVATE ${REXSDK_DIR}/include)
 target_link_libraries(pinyon_shift_fh1_edram_tiles_tests PRIVATE rex::runtime)
 
+add_executable(pinyon_shift_readable_page_cache_tests EXCLUDE_FROM_ALL
+    tests/native_renderer/readable_page_cache_test.cpp
+)
+target_include_directories(pinyon_shift_readable_page_cache_tests PRIVATE src)
+
+add_executable(pinyon_shift_loading_screen_aspect_tests EXCLUDE_FROM_ALL
+    tests/ui/loading_screen_aspect_test.cpp
+)
+target_link_libraries(pinyon_shift_loading_screen_aspect_tests PRIVATE rex::runtime rex::ui)
+
 add_executable(pinyon_shift_overlay_device_tests EXCLUDE_FROM_ALL
     tests/mod/overlay_device_test.cpp src/mod/overlay_device.cpp)
 target_include_directories(pinyon_shift_overlay_device_tests PRIVATE src)
@@ -355,6 +394,8 @@ add_dependencies(pinyon_shift_host_tests
     pinyon_shift_telemetry_tests
     pinyon_shift_overlay_device_tests
     pinyon_shift_fh1_edram_tiles_tests
+    pinyon_shift_readable_page_cache_tests
+    pinyon_shift_loading_screen_aspect_tests
     pinyon_shift_head_tracking_tests
     pinyon_shift_pad_chord_tests
     pinyon_shift_mod_hello_telemetry)

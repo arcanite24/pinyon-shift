@@ -1,0 +1,37 @@
+pinyon-shift-fh1-render-test-v1
+# Fixed wall-time route for Main Horizon Festival Hub 4K performance & hitch benchmarking.
+# Requires --pinyon_shift_cheats=true. Teleports directly to the Main Festival Hub
+# (Dak's Garage / Bose Mainstage plaza, FPS-independent), settles, then drives a loop
+# past Bose Mainstage, crowds, and fairground attractions.
+# clock-hz 60
+input 0 0000 0 0 0 0 0 0
+input 360 1000 0 0 0 0 0 0
+input 366 0000 0 0 0 0 0 0
+input 480 1000 0 0 0 0 0 0
+input 486 0000 0 0 0 0 0 0
+input 600 1000 0 0 0 0 0 0
+input 606 0000 0 0 0 0 0 0
+input 720 1000 0 0 0 0 0 0
+input 726 0000 0 0 0 0 0 0
+wait 960 3600 freeroam
+
+# Teleport to Main Horizon Festival Hub (Dak's Garage / Bose Mainstage / Fairground)
+cvar 1140 cheat_time_of_day 12
+input 1200 0020 0 0 0 0 0 0
+input 1230 0000 0 0 0 0 0 0
+cvar 1350 cheat_teleport_destination -1032,-7,-142
+input 1530 1000 0 0 0 0 0 0
+input 1560 0000 0 0 0 0 0 0
+
+# Let Festival Hub finish loading and settle, then capture plaza/stage/fairground view
+capture 2100 festival-hub-start
+# Drive through the Main Festival Hub plaza past Bose Mainstage, crowds, and fairground rides
+input 2160 0000 0 180 0 0 0 0
+input 2340 0000 0 180 10000 0 0 0
+input 2460 0000 0 180 0 0 0 0
+input 2640 0000 0 160 -12000 0 0 0
+input 2820 0000 0 180 0 0 0 0
+input 3000 0000 0 160 -12000 0 0 0
+input 3120 0000 0 0 0 0 0 0
+capture 3180 festival-hub-end
+stop 3260

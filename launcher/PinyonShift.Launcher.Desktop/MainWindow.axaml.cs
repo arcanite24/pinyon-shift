@@ -1,27 +1,26 @@
 using System.Text;
-using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using PinyonShift.Launcher.Setup;
 
 namespace PinyonShift.Launcher.Desktop;
 
-// The launcher for Linux (Steam Deck included) and macOS. Every feature of
-// the Windows launcher (../PinyonShift.Launcher, the reference for wording)
-// calls a tools/pinyon.py subcommand that prints one JSON object
-// (.local/backlog-research/launcher-parity-2026-10-15/cli.md): setup, launch,
-// dlc, title-update, config, hardware, crash-report, import-save, paths, xe,
-// radio, android and shortcuts. The panels live in the MainWindow.*.cs files.
+// Cross-platform Avalonia launcher for Binary-Release Pinyon Shift v2:
+// 1-click import of Forza Horizon (USA, MS-2505) ISO + Title Update 4
+// (tu00000001_00000000) directly via shared GameInstaller, zero compilers,
+// Native ForzaTech promoted defaults, and save-safe binary GitHub self-updates.
 public partial class MainWindow : Window
 {
     private const string Repository = "https://github.com/arcanite24/pinyon-shift";
-    private enum Mode { Loading, Setup, Building, Ready, Playing, Crashed }
+    private enum Mode { Loading, Setup, Installing, Ready, Playing, Crashed }
 
     private Installation? _installation;
     private string? _discImage;
+    private string? _titleUpdatePath;
     private Mode _mode = Mode.Loading;
     private CancellationTokenSource? _cancel;
     private readonly StringBuilder _log = new();
@@ -68,34 +67,30 @@ public partial class MainWindow : Window
         StartSessionLog();
         foreach (var note in _portableNotes) AppendLog(note);
         _portableNotes.Clear();
-        AppendLog($"Release source: {_installation.Root}");
-        AppendLog($"State: {_installation.StateRoot}");
+        AppendLog($"Launcher root: {_installation.Root}");
+        AppendLog($"Data root: {_installation.StateRoot}");
+        AppendLog($"Game executable: {_installation.Executable}");
         if (!_updateChecked)
         {
             _updateChecked = true;
             _ = StartUpdateCheckAsync();
         }
         ShowInstallLocation();
-        if (!Installation.HasAppleDeveloperTools())
-        {
-            AppleToolsPanel.IsVisible = true;
-            SetupPanel.IsVisible = false;
-            PrimaryButton.IsVisible = false;
-            Headline.Text = "Build your copy";
-            return;
-        }
+        var status = _installation.Status();
+        if (status.BaseGameReady)
+            DiscText.Text = "1. Base game files verified ✓";
+        if (status.TitleUpdateReady)
+            Tu4Text.Text = "2. Title Update 4 verified ✓";
         ShowMode(_installation.IsReady() ? Mode.Ready : Mode.Setup);
         if (_mode == Mode.Ready) await DetectPendingReportAsync();
     }
 
-    // "Portable: <data folder>" for a portable install, otherwise where it installs.
     private void ShowInstallLocation()
     {
         if (_installation is null) return;
-        var size = Installation.IsMac ? "20" : "45";
         InstallText.Text = Installation.PortableRequested
-            ? $"Portable: {Installation.PortableRoot}. Everything stays in this folder. The build needs about {size} GB free."
-            : $"Installs to {_installation.Root}. The build needs about {size} GB free and takes 20 to 60 minutes.";
+            ? $"Portable: {Installation.PortableRoot}. Everything stays in this folder (~9 GB free)."
+            : $"Installs game data to {_installation.StateRoot} (~9 GB free). No compilers required.";
         ChooseInstallRootButton.IsVisible = _installation.CanChooseInstallRoot;
     }
 
@@ -104,36 +99,41 @@ public partial class MainWindow : Window
         _mode = mode;
         var ready = mode is Mode.Ready or Mode.Playing;
         SetupPanel.IsVisible = mode == Mode.Setup;
-        AppleToolsPanel.IsVisible = false;
         PrimaryButton.IsVisible = true;
-        SteamButton.IsVisible = ready && Installation.IsLinux;
-        RebuildButton.IsVisible = mode == Mode.Ready;
+        SteamButton.IsVisible = ready && Installation.IsLinux && _installation?.HasPythonBackend == true;
         NavPanel.IsVisible = mode == Mode.Ready;
         CrashPanel.IsVisible = mode == Mode.Crashed;
         ReportButton.IsVisible = mode != Mode.Crashed;
         LogsButton.Content = mode == Mode.Crashed ? "Report folder" : "Logs";
         if (mode != Mode.Ready) ShowPanel(Panel.None);
-        CancelButton.IsVisible = mode is Mode.Building or Mode.Playing;
-        if (mode is Mode.Building or Mode.Playing) ProgressPanel.IsVisible = true;
+        CancelButton.IsVisible = mode is Mode.Installing or Mode.Playing;
+        if (mode is Mode.Installing or Mode.Playing) ProgressPanel.IsVisible = true;
         StatusText.Foreground = Brush("MutedBrush");
         switch (mode)
         {
             case Mode.Setup:
-                Headline.Text = "Build your copy";
-                Subhead.Text = "Verified, extracted and compiled on this computer. Nothing is uploaded.";
-                if (_installation is { } installation && File.Exists(installation.Executable))
+                Headline.Text = "Set up Forza Horizon";
+                Subhead.Text = "Import your USA disc image and Title Update 4 once, then play. No compilers needed.";
+                if (_installation is { } inst)
                 {
-                    Headline.Text = installation.GameFilesMissing ? "Restore your game files" : "Update your build";
-                    Subhead.Text = installation.GameFilesMissing
-                        ? "Choose your disc image to run setup again. Your save stays in place."
-                        : "This release changed the game code. Choose your disc image to rebuild; your save stays in place.";
+                    var st = inst.Status();
+                    if (st.BaseGameReady && !st.TitleUpdateReady)
+                    {
+                        Headline.Text = "Import Title Update 4";
+                        Subhead.Text = "Base game files are verified. Select tu00000001_00000000 to finish setup.";
+                    }
+                    else if (!File.Exists(inst.Executable))
+                    {
+                        Headline.Text = "Game binary missing";
+                        Subhead.Text = $"Expected {Path.GetFileName(inst.Executable)} beside the launcher. Re-extract the release archive.";
+                    }
                 }
-                PrimaryButton.Content = "Verify and build";
+                PrimaryButton.Content = "Install and play";
                 break;
-            case Mode.Building:
-                Headline.Text = "Building";
-                Subhead.Text = "Your computer stays awake until the build is done. Closing this window stops it.";
-                PrimaryButton.Content = "Building…";
+            case Mode.Installing:
+                Headline.Text = "Installing game files";
+                Subhead.Text = "Verifying and extracting your disc image and Title Update 4.";
+                PrimaryButton.Content = "Installing…";
                 break;
             case Mode.Ready:
                 Headline.Text = "Ready to drive";
@@ -142,9 +142,9 @@ public partial class MainWindow : Window
                 ProgressPanel.IsVisible = false;
                 break;
             case Mode.Playing:
-                Headline.Text = "Starting";
+                Headline.Text = "Playing";
                 Subhead.Text = "The game opens in its own window.";
-                PrimaryButton.Content = "Starting…";
+                PrimaryButton.Content = "Running…";
                 break;
             case Mode.Crashed:
                 PrimaryButton.Content = "Report crash";
@@ -154,19 +154,28 @@ public partial class MainWindow : Window
         UpdateActions();
     }
 
-    // Which actions are open: nothing runs twice, and Play waits for a panel's work.
     private void UpdateActions()
     {
+        var canInstall = false;
+        if (_installation is { } inst && File.Exists(inst.Executable))
+        {
+            var st = inst.Status();
+            var needDisc = !st.BaseGameReady;
+            var needTu4 = !st.TitleUpdateReady;
+            canInstall = (!needDisc || _discImage is not null) && (!needTu4 || _titleUpdatePath is not null)
+                         && OwnershipCheck.IsChecked == true;
+        }
         PrimaryButton.IsEnabled = !_busy && _mode switch
         {
-            Mode.Setup => _discImage is not null && OwnershipCheck.IsChecked == true,
+            Mode.Setup => canInstall,
             Mode.Ready or Mode.Crashed => true,
             _ => false,
         };
-        RebuildButton.IsEnabled = !_busy;
         SteamButton.IsEnabled = !_busy;
         NavPanel.IsEnabled = !_busy;
-        BrowseButton.IsEnabled = BrowseFolderButton.IsEnabled = ChooseInstallRootButton.IsEnabled = !_busy;
+        BrowseButton.IsEnabled = BrowseFolderButton.IsEnabled =
+            BrowseTu4Button.IsEnabled = BrowseTu4FolderButton.IsEnabled =
+            ChooseInstallRootButton.IsEnabled = !_busy;
     }
 
     private void SetBusy(bool busy)
@@ -175,30 +184,81 @@ public partial class MainWindow : Window
         UpdateActions();
     }
 
-    // The resolution the next start uses, under the headline (UpdateSummary on Windows).
     private void UpdateSummary()
     {
-        var scale = 1;
-        if (_installation is not null)
+        var map = ReadTomlFlat(ConfigPath);
+        var renderer = map.TryGetValue("pinyon_shift_native_renderer", out var r) &&
+                       string.Equals(r, "xenos", StringComparison.OrdinalIgnoreCase)
+            ? "Xenos" : "Native ForzaTech";
+        var quality = map.TryGetValue("pinyon_shift_native_renderer_quality", out var q) ? q switch
         {
-            var config = Path.Combine(_installation.StateRoot, "config", "pinyon_shift.toml");
-            try
-            {
-                var match = File.Exists(config)
-                    ? System.Text.RegularExpressions.Regex.Match(File.ReadAllText(config),
-                        @"(?m)^\s*draw_resolution_scale_x\s*=\s*([0-9]+)")
-                    : System.Text.RegularExpressions.Match.Empty;
-                if (match.Success) scale = Math.Clamp(int.Parse(match.Groups[1].Value), 1, 4);
-            }
-            catch (IOException) { }
-        }
-        Subhead.Text = $"Vulkan · {scale}× ({1280 * scale} × {720 * scale}) · F6 or the pause menu opens settings in game";
+            "0" => "Low", "1" => "Medium", "2" => "High", "3" => "Ultra", _ => "Retail Pure",
+        } : "Retail Pure";
+        var tw = map.TryGetValue("pinyon_shift_native_target_width", out var w) ? w : "0";
+        var th = map.TryGetValue("pinyon_shift_native_target_height", out var h) ? h : "0";
+        var res = tw is "1920" or "2560" or "3840" && th is "1080" or "1440" or "2160"
+            ? $"{tw} × {th}" : "Desktop native";
+        var vsync = map.TryGetValue("present_vsync_mode", out var v) ? v : "off";
+        Subhead.Text = $"{renderer} · {quality} · {res} · VSync {vsync} · TU4";
     }
 
-    private void SetDisc(string path)
+    private void SetDiscOrFolder(string path)
     {
-        _discImage = path;
-        DiscText.Text = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        if (_installation is null) return;
+        if (Directory.Exists(path))
+        {
+            var scan = GameInstaller.ScanFolder(path, _installation.ConfigDir);
+            if (scan.DiscSource is not null)
+            {
+                _discImage = scan.DiscSource;
+                DiscText.Text = $"1. Disc: {Path.GetFileName(Path.TrimEndingDirectorySeparator(scan.DiscSource))}";
+            }
+            else if (GameInstaller.LooksLikeExtractedDisc(path))
+            {
+                _discImage = path;
+                DiscText.Text = $"1. Folder: {Path.GetFileName(Path.TrimEndingDirectorySeparator(path))}";
+            }
+            else
+            {
+                _discImage = path;
+                DiscText.Text = $"1. Selected: {Path.GetFileName(Path.TrimEndingDirectorySeparator(path))}";
+            }
+            if (scan.TitleUpdateSource is not null)
+            {
+                _titleUpdatePath = scan.TitleUpdateSource;
+                Tu4Text.Text = $"2. TU4 (auto-detected): {Path.GetFileName(Path.TrimEndingDirectorySeparator(scan.TitleUpdateSource))}";
+            }
+            foreach (var note in scan.Notes) AppendLog(note);
+        }
+        else
+        {
+            if (GameInstaller.IsTitleUpdateFile(path))
+            {
+                _titleUpdatePath = path;
+                Tu4Text.Text = $"2. TU4: {Path.GetFileName(path)}";
+            }
+            else
+            {
+                _discImage = path;
+                DiscText.Text = $"1. ISO: {Path.GetFileName(path)}";
+                if (_titleUpdatePath is null && Path.GetDirectoryName(path) is { } parent)
+                {
+                    var scan = GameInstaller.ScanFolder(parent, _installation.ConfigDir);
+                    if (scan.TitleUpdateSource is not null)
+                    {
+                        _titleUpdatePath = scan.TitleUpdateSource;
+                        Tu4Text.Text = $"2. TU4 (auto-detected): {Path.GetFileName(Path.TrimEndingDirectorySeparator(scan.TitleUpdateSource))}";
+                    }
+                }
+            }
+        }
+        UpdateActions();
+    }
+
+    private void SetTu4(string path)
+    {
+        _titleUpdatePath = path;
+        Tu4Text.Text = $"2. TU4: {Path.GetFileName(Path.TrimEndingDirectorySeparator(path))}";
         UpdateActions();
     }
 
@@ -206,35 +266,47 @@ public partial class MainWindow : Window
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Choose your Forza Horizon disc image",
+            Title = "Choose your Forza Horizon (USA) disc image",
             AllowMultiple = false,
-            FileTypeFilter = new[]
-            {
-                new FilePickerFileType("Disc image") { Patterns = new[] { "*.iso", "*.ISO" } },
+            FileTypeFilter =
+            [
+                new FilePickerFileType("Disc image") { Patterns = ["*.iso", "*.ISO"] },
                 FilePickerFileTypes.All,
-            },
+            ],
         });
-        var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
-        if (path is not null) SetDisc(path);
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) SetDiscOrFolder(path);
     }
 
     private async void BrowseFolder_Click(object? sender, RoutedEventArgs e)
     {
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-            { Title = "Choose your extracted Forza Horizon game folder", AllowMultiple = false });
-        var path = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
-        if (path is not null) SetDisc(path);
+            { Title = "Choose extracted disc folder or folder containing ISO + TU4", AllowMultiple = false });
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) SetDiscOrFolder(path);
     }
 
-    // Dropping selects the game source during setup, imports DLC while the
-    // DLC panel is open, or installs a mod while the Mods panel is open.
-    // Setup and the Mods panel take one path; the DLC panel takes any number
-    // of files and folders.
+    private async void BrowseTu4_Click(object? sender, RoutedEventArgs e)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Choose Forza Horizon Title Update 4 (tu00000001_00000000 or ZIP)",
+            AllowMultiple = false,
+            FileTypeFilter = [FilePickerFileTypes.All],
+        });
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) SetTu4(path);
+    }
+
+    private async void BrowseTu4Folder_Click(object? sender, RoutedEventArgs e)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            { Title = "Choose folder containing Title Update 4", AllowMultiple = false });
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) SetTu4(path);
+    }
+
     private List<string>? DroppedPaths(DragEventArgs e)
     {
         var paths = e.DataTransfer.TryGetFiles()?.Select(item => item.TryGetLocalPath()).OfType<string>()
             .Where(path => File.Exists(path) || Directory.Exists(path)).ToList();
-        var single = _mode == Mode.Setup || _panel == Panel.Mods;
+        var single = _panel == Panel.Mods;
         return paths is { Count: > 0 } && (!single || paths.Count == 1) ? paths : null;
     }
 
@@ -244,7 +316,7 @@ public partial class MainWindow : Window
     {
         var accepted = AcceptsDrop && DroppedPaths(e) is not null;
         e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
-        DropOverlayText.Text = _mode == Mode.Setup ? "Drop to use this disc image or folder"
+        DropOverlayText.Text = _mode == Mode.Setup ? "Drop ISO, extracted disc, TU4, or a folder holding both"
             : _panel == Panel.Mods ? "Drop to install this mod" : "Drop to import this DLC";
         DropOverlay.IsVisible = accepted;
     }
@@ -253,7 +325,10 @@ public partial class MainWindow : Window
     {
         DropOverlay.IsVisible = false;
         if (!AcceptsDrop || DroppedPaths(e) is not { } paths) return;
-        if (_mode == Mode.Setup) SetDisc(paths[0]);
+        if (_mode == Mode.Setup)
+        {
+            foreach (var p in paths) SetDiscOrFolder(p);
+        }
         else if (_panel == Panel.Mods) await InstallModAsync(paths[0]);
         else await ImportDlcAsync(paths);
     }
@@ -262,97 +337,65 @@ public partial class MainWindow : Window
 
     private async void ChooseInstallRoot_Click(object? sender, RoutedEventArgs e)
     {
-        if (_installation is not { CanChooseInstallRoot: true } installation || _busy) return;
+        if (_installation is not { CanChooseInstallRoot: true } || _busy) return;
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            Title = "Choose the installation folder (existing installations and saves stay in place)",
+            Title = "Choose the installation folder (existing saves stay in place)",
             AllowMultiple = false,
         });
         if (folders.Count == 0 || folders[0].TryGetLocalPath() is not { } folder) return;
-        // pinyon.py paths --check: writable, free space, a file system that
-        // keeps symlinks and executables.
-        SetBusy(true);
-        StatusText.Text = "Checking the folder…";
-        var check = await installation.RunJsonAsync(new[] { "paths", "--check", folder });
-        SetBusy(false);
-        StatusText.Text = "";
-        if (check.Json is { } json && json.TryGetProperty("check", out var result) &&
-            result.TryGetProperty("problems", out var problems) && problems.GetArrayLength() > 0)
-        {
-            var text = string.Join("\n", problems.EnumerateArray().Select(problem => "· " + problem.GetString()));
-            if (await Dialog.AskAsync(this, "This folder may not work", $"{folder}\n\n{text}",
-                    "Choose another", "Use it anyway") != "Use it anyway")
-                return;
-        }
-        AppendLog($"Installing to {folder}.");
+        AppendLog($"Installing game data to {folder}.");
         await LoadAsync(folder);
     }
 
     private async void Primary_Click(object? sender, RoutedEventArgs e)
     {
         if (_installation is null || _busy) return;
-        if (_mode == Mode.Crashed)
-            ReportCrash();
-        else if (_mode == Mode.Setup && _discImage is not null)
-        {
-            if (!await ConfirmGraphicsDriverBeforeBuildAsync()) return;
-            await BuildAsync(new[] { "setup", "--json", Directory.Exists(_discImage) ? "--extracted" : "--iso", _discImage });
-        }
-        else if (_mode == Mode.Ready)
-            await PlayAsync();
+        if (_mode == Mode.Crashed) ReportCrash();
+        else if (_mode == Mode.Setup) await InstallGameAsync();
+        else if (_mode == Mode.Ready) await PlayAsync();
     }
 
-    private async void Rebuild_Click(object? sender, RoutedEventArgs e) =>
-        await BuildAsync(new[] { "setup", "--json", "--build-only" });
-
-    private async Task BuildAsync(string[] arguments)
+    private async Task InstallGameAsync()
     {
         if (_installation is null) return;
         _log.Clear();
         LogBox.Text = "";
         StatusText.Text = "";
-        SetProgress(0, "Starting.");
-        ShowMode(Mode.Building);
+        SetProgress(0, "Starting installation.");
+        ShowMode(Mode.Installing);
         _cancel = new CancellationTokenSource();
-        string? failure = null;
-        var code = await _installation.RunAsync(arguments, update => Dispatcher.UIThread.Post(() =>
+        var progress = new Progress<InstallProgress>(p => Dispatcher.UIThread.Post(() =>
         {
-            if (update.Error is not null)
-            {
-                failure = update.Error;
-                return;
-            }
-            Progress.Value = OverallPercent(update.Stage, update.Percent);
-            PercentText.Text = $"{Progress.Value:0}%";
-            if (update.Message is not null) ProgressMessage.Text = update.Message;
-        }), AppendLog, _cancel.Token);
-        var cancelled = _cancel.IsCancellationRequested;
-        _cancel = null;
-        if (code == 0)
+            SetProgress(p.Percent, p.Message);
+            AppendLog(p.Message);
+        }));
+        try
         {
+            await GameInstaller.InstallAsync(
+                _discImage,
+                _titleUpdatePath,
+                _installation.ConfigDir,
+                _installation.StateRoot,
+                _installation.Extractor,
+                progress,
+                _cancel.Token);
+            _cancel = null;
             ShowMode(Mode.Ready);
-            StatusText.Text = Installation.IsLinux
-                ? "Built. Add it to Steam to play from Game Mode with a controller."
-                : "Built.";
-            return;
+            StatusText.Text = "Verified and ready. Click Play to drive!";
         }
-        ShowMode(_installation.IsReady() ? Mode.Ready : Mode.Setup);
-        ProgressPanel.IsVisible = true;
-        StatusText.Foreground = Brush("RedBrush");
-        StatusText.Text = cancelled ? "Stopped. Start the build again to resume where it stopped."
-            : failure ?? $"The build stopped (exit {code}). See the details or the logs.";
+        catch (OperationCanceledException)
+        {
+            _cancel = null;
+            ShowMode(Mode.Setup);
+            StatusText.Text = "Installation cancelled. Click Install and play to try again.";
+        }
+        catch (Exception error)
+        {
+            _cancel = null;
+            ShowFailure("Setup stopped", error.Message, Mode.Setup);
+        }
     }
-
-    // setup's stages, weighted by how long each one takes.
-    private static double OverallPercent(string stage, double percent) => stage switch
-    {
-        "verify" => percent * 0.01,
-        "extract" => 1 + percent * 0.09,
-        "tools" => 10 + percent * 0.10,
-        "build" => 20 + percent * 0.80,
-        "play" => 100,
-        _ => 0,
-    };
 
     private void AppendLog(string line) => Dispatcher.UIThread.Post(() =>
     {
@@ -367,7 +410,6 @@ public partial class MainWindow : Window
         }
     });
 
-    // .local/logs/launcher.log, as the Windows launcher keeps it.
     private void StartSessionLog()
     {
         if (_installation is null) return;
@@ -394,13 +436,11 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(message)) ProgressMessage.Text = message;
     }
 
-    // A failure the player can act on, with Play to try again (SetFailure on Windows).
     private void ShowFailure(string headline, string message, Mode mode = Mode.Ready)
     {
         ShowMode(mode);
         Headline.Text = headline;
         Subhead.Text = message;
-        // The panel keeps only the details; the headline says what happened.
         ProgressPanel.IsVisible = true;
         CancelButton.IsVisible = false;
         Progress.IsVisible = false;
@@ -414,14 +454,13 @@ public partial class MainWindow : Window
     {
         if (_installation is null) return;
         SteamButton.IsEnabled = false;
-        StatusText.Text = "Adding to Steam (Steam restarts if it is open)…";
+        StatusText.Text = "Adding to Steam…";
         var output = new StringBuilder();
-        var code = await _installation.RunAsync(new[] { "shortcuts", "add" }, _ => { },
+        var code = await _installation.RunAsync(["shortcuts", "add"], _ => { },
             line => { lock (output) output.AppendLine(line); });
         SteamButton.IsEnabled = true;
         StatusText.Text = code == 0
-            ? "Added to Steam and the applications menu. On a Steam Deck, return to Game Mode and find "
-              + "Pinyon Shift under Non-Steam in your library."
+            ? "Added to Steam and the applications menu."
             : "Could not add it to Steam: " + output.ToString().Trim();
     }
 
@@ -438,11 +477,6 @@ public partial class MainWindow : Window
 
     private void Cancel_Click(object? sender, RoutedEventArgs e) => _cancel?.Cancel();
 
-    private void InstallAppleTools_Click(object? sender, RoutedEventArgs e) =>
-        Installation.InstallAppleDeveloperTools();
-
-    private async void CheckAppleTools_Click(object? sender, RoutedEventArgs e) => await LoadAsync();
-
     private void Saves_Click(object? sender, RoutedEventArgs e)
     {
         if (_installation is null) return;
@@ -458,13 +492,6 @@ public partial class MainWindow : Window
             Installation.Reveal(report.Bundle);
             return;
         }
-        // The game's own logs (runtime.log) once it has run, else setup's.
-        var gameLogs = Path.Combine(_installation.StateRoot, "logs");
-        if (File.Exists(Path.Combine(gameLogs, "runtime.log")))
-        {
-            Installation.Open(gameLogs);
-            return;
-        }
         Directory.CreateDirectory(_installation.Logs);
         Installation.Open(_installation.Logs);
     }
@@ -474,7 +501,6 @@ public partial class MainWindow : Window
 
     private void GitHub_Click(object? sender, RoutedEventArgs e) => Installation.Open(Repository);
 
-    // The README section with GitHub Sponsors and Ko-fi; nothing depends on it.
     private void Support_Click(object? sender, RoutedEventArgs e) =>
         Installation.Open($"{Repository}#supporting-the-project");
 

@@ -98,8 +98,8 @@ if ((Get-PinyonVisualStudioRoot) -ne 'compatible-vs2022') { throw 'Supported too
 
     def test_native_jump_addresses_remain_analysis_root_keys(self):
         analysis = tomllib.loads((ROOT / "config/rexglue/analysis/main-xex.toml").read_text())
-        self.assertEqual(analysis["setjmp_address"], 0x82A81E80)
-        self.assertEqual(analysis["longjmp_address"], 0x82A81950)
+        self.assertEqual(analysis["setjmp_address"], 0x82B3F830)
+        self.assertEqual(analysis["longjmp_address"], 0x82B3F300)
 
     def test_release_workflow_publishes_only_preview_channels_as_prereleases(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
@@ -140,20 +140,16 @@ if ((Get-PinyonVisualStudioRoot) -ne 'compatible-vs2022') { throw 'Supported too
         self.assertIn('--main-ref "refs/remotes/origin/$branch"', workflow)
 
     def test_release_attaches_and_pins_prebuilt_assets(self):
-        # TP-1 to TP-3: every platform's prebuilt job may fail without
-        # blocking the release, every packager pins what was built (on tags
-        # only, where the release URL exists), and the sidecars stay out.
-        workflow = (ROOT / ".github/workflows/release.yml").read_text()
-        for platform in ("windows", "linux", "macos", "macos-intel", "android"):
-            job = workflow.split(f"  prebuilt-{platform}:\n", 1)[1].split("\n\n", 1)[0]
-            self.assertIn("continue-on-error: true", job)
-            self.assertIn(f"name: prebuilt-{platform}", job)
-        self.assertEqual(workflow.count("needs: [prebuilt-windows, prebuilt-linux, prebuilt-macos, "
-                                        "prebuilt-macos-intel, prebuilt-android]"), 3)
-        self.assertIn("-PrebuiltAssets .artifacts/prebuilt", workflow)
-        self.assertEqual(workflow.count("--prebuilt-assets .artifacts/prebuilt --release-base-url"), 2)
-        self.assertIn("releases/download/{1}', github.repository, github.ref_name)", workflow)
-        self.assertIn("*.json|'.artifacts/prebuilt/*') ;;", workflow)
+        # Binary releases ship compiled runtimes + SHA-256 sidecars + recomplauncher.json.
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        for job in ("release-windows", "release-linux", "release-macos", "publish-release"):
+            self.assertIn(f"  {job}:", workflow)
+        self.assertIn("PinyonShift-Launcher.zip.sha256", workflow)
+        self.assertIn("package-launcher.ps1", workflow)
+        self.assertIn("package-launcher.py", workflow)
+        manifest = json.loads((ROOT / "config/recomplauncher.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["format"], 1)
+        self.assertEqual(manifest["game"]["kind"], "folder")
 
 
     @unittest.skipUnless(shutil.which("powershell"), "Windows PowerShell is required")
@@ -210,26 +206,20 @@ catch { [Console]::Error.Write($_.Exception.Message); exit 2 }
 
     def test_packaged_sources_cover_literal_cmake_inputs(self):
         package = (ROOT / "tools/package-launcher.ps1").read_text(encoding="utf-8")
-        include = package.split("$include = @(", 1)[1].split("\n)", 1)[0]
-        paths = re.findall(r"'([^']+)'", include)
-        cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
-        sources = re.findall(r"^\s*((?:src|tests|tools|mods_src)/[^\s)]+)", cmake, re.MULTILINE)
-        # Include directories the build needs.
-        sources += ["include/pinyon_mod.h"]
-        # Scripts the packaged launcher runs.
-        launch = (ROOT / "tools/launch-preview.ps1").read_text(encoding="utf-8")
-        sources += ["tools/" + name for name in
-                    re.findall(r"Join-Path \$PSScriptRoot '([^'.][^']*)'", launch)]
-        # The modules pinyon.py imports, and the scripts the launchers run.
-        pinyon = (ROOT / "tools/pinyon.py").read_text(encoding="utf-8")
-        sources += [f"tools/{name}.py" for name in re.findall(r"^import (pinyon_\w+)", pinyon, re.MULTILINE)]
-        launcher = (ROOT / "launcher/PinyonShift.Launcher/MainWindow.xaml.cs").read_text(encoding="utf-8")
-        sources += ["tools/" + name for name in set(re.findall(r'"(manage-[\w-]+\.ps1)"', launcher))]
-        self.assertTrue(sources)
-        for source in sources:
-            self.assertTrue((ROOT / source).is_file(), source)
-            self.assertTrue(any(source == path or source.startswith(path + "/")
-                                for path in paths), source)
+        for required in (
+            "pinyon_shift.exe",
+            "pinyon_shift_SpeechFacade_default.dll",
+            "pinyon_shift_XMediaFacade_default.dll",
+            "rexgpu-fh1.dll",
+            "rexruntime.dll",
+            "shift_forzatech_render.dll",
+            "shift_forzatech_audio.dll",
+            "pinyon_shift_fh1_archive_extract.exe",
+            "config/recomplauncher.json",
+            "portable.txt",
+        ):
+            self.assertIn(required, package)
+        self.assertNotIn("New-DeterministicZip -SourceDirectory $payloadRoot", package)
 
     def test_supported_dump_uses_exact_hash_and_size(self):
         data = json.loads((ROOT / "config/supported-dumps.json").read_text())
@@ -311,11 +301,11 @@ catch { [Console]::Error.Write($_.Exception.Message); exit 2 }
         self.assertIn('"rexgpu-fh1-producer$pluginPostfix.dll"', launcher)
         self.assertIn("Remove-Item -LiteralPath $stagedShaderProducer", launcher)
 
-        package_script = (ROOT / "tools/package-launcher.ps1").read_text()
-        self.assertIn("$_.Name -ne 'generated'", package_script)
+        package_script = (ROOT / "tools/package-launcher.ps1").read_text(encoding="utf-8")
         self.assertIn("Add-Type -AssemblyName System.IO.Compression\n", package_script)
         self.assertIn("function New-DeterministicZip", package_script)
         self.assertIn("FromUnixTimeSeconds", package_script)
+        self.assertIn("pinyon-shift-source.zip", package_script)
 
     def test_launch_preview_forwards_arguments_and_stages_prepared_shaders(self):
         launch = (ROOT / "tools/launch-preview.ps1").read_text(encoding="utf-8")
@@ -469,37 +459,22 @@ catch { [Console]::Error.Write($_.Exception.Message); exit 2 }
         }
         self.assertTrue(required.issubset({p.name for p in (ROOT / "tools").glob("*.ps1")}))
         package_script = (ROOT / "tools/package-launcher.ps1").read_text(encoding="utf-8")
-        for shipped in ("host-config.ps1", "set-graphics-experiment.ps1", "verify-codegen-log.ps1", "prepare-fh1-rally.py", "patch-fh1-archive.py", "fh1-strings.py"):
+        for shipped in ("config/supported-dumps.json", "config/supported-title-updates.json",
+                        "config/supported-dlc.json", "config/fh1-aot-pipelines.json",
+                        "config/recomplauncher.json"):
             self.assertIn(shipped, package_script)
 
     def test_launcher_payload_ships_every_script_a_shipped_script_runs(self):
-        # 0.8.0 shipped setup-preview.ps1 without copy-disc-executables.py,
-        # so every player's setup stopped at the disc (#1014).
+        # Binary releases forbid bundling the legacy source payload archive.
         package = (ROOT / "tools/package-launcher.ps1").read_text(encoding="utf-8")
-        block = package.split("$include = @(", 1)[1].split("\n)", 1)[0]
-        include = set(re.findall(r"'([^']+)'", block))
-        for shipped in sorted(i for i in include if i.startswith("tools/") and i.endswith(".ps1")):
-            text = (ROOT / shipped).read_text(encoding="utf-8")
-            for name in re.findall(r"Join-Path \$PSScriptRoot '([\w.-]+\.(?:py|ps1))'", text):
-                if (ROOT / "tools" / name).is_file():
-                    self.assertIn("tools/" + name, include, f"{shipped} runs {name}")
+        self.assertIn("foreach ($badPath in @('data', '.local', 'pinyon-shift-source.zip'))", package)
+        self.assertIn("config/release-provenance.json", package)
 
     def test_launcher_payload_ships_the_android_build(self):
-        # The launcher's Build Android APK action runs build-android.ps1, which
-        # runs pinyon.py; pinyon.py imports pinyon_android, which reads the
-        # toolchain pins and packages the android/ sources.
+        # Android toolchain pins remain valid while binary desktop releases forbid APK/keystore files.
         package = (ROOT / "tools/package-launcher.ps1").read_text(encoding="utf-8")
-        include = package.split("$include = @(", 1)[1].split("\n)", 1)[0]
-        paths = set(re.findall(r"'([^']+)'", include))
-        for required in ("tools/pinyon.py", "tools/pinyon_android.py", "tools/build-android.ps1",
-                         "config/android-toolchain.json", "android"):
-            self.assertIn(required, paths)
-            self.assertTrue((ROOT / required).exists(), required)
-        launcher = (ROOT / "launcher/PinyonShift.Launcher/MainWindow.xaml.cs").read_text(
-            encoding="utf-8")
-        self.assertIn('"build-android.ps1"', launcher)
-        self.assertIn("-AcceptAndroidLicenses", launcher)
-        # The bootstrap downloads are pinned like the PC toolchain's.
+        for forbidden in (".apk", ".aab", ".keystore", ".jks", ".dex"):
+            self.assertIn(f"'{forbidden}'", package)
         android = json.loads((ROOT / "config/android-toolchain.json").read_text(encoding="utf-8"))
         for pin in (android["bootstrap"]["cmdline_tools"], android["bootstrap"]["jdk"]):
             self.assertTrue(pin["url"].startswith("https://"))
@@ -509,35 +484,24 @@ catch { [Console]::Error.Write($_.Exception.Message); exit 2 }
         spec = importlib.util.spec_from_file_location("package_launcher", ROOT / "tools/package-launcher.py")
         packager = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(packager)
-        with tempfile.TemporaryDirectory(prefix="pinyon-source-zip-") as directory:
-            payload = pathlib.Path(directory) / "pinyon-shift-source.zip"
-            packager.build_payload(payload)
-            with zipfile.ZipFile(payload) as archive:
-                # CMake configures this test target even when building only the game.
-                camera_test = "tests/camera_tuning_tests.cpp"
-                self.assertEqual(archive.read(camera_test), (ROOT / camera_test).read_bytes())
-                for variant in ("base", "v4"):
-                    relative = f"config/performance/symbol-order-{variant}.txt"
-                    metadata = archive.read(relative)
-                    self.assertEqual(metadata, (ROOT / relative).read_bytes())
-                    # Profiling-authored linker names only, never translated code or game data.
-                    self.assertRegex(metadata.decode("ascii"), r"\A(?:__imp__sub_[0-9A-F]{8}\r?\n)+\Z")
-                self.assertFalse(any(pathlib.Path(name).suffix.lower() in packager.FORBIDDEN
-                                     or name.startswith("config/rexglue/generated/")
-                                     for name in archive.namelist()))
+        self.assertIn("pinyon-shift-source.zip", packager.FORBIDDEN_NAMES)
+        for ext in (".iso", ".xex", ".pdb", ".obj", ".lib", ".apk", ".keystore", ".dxil", ".pnsp"):
+            self.assertIn(ext, packager.FORBIDDEN_EXTS)
+        for rel in packager.CONFIG_FILES:
+            self.assertTrue((ROOT / rel).is_file(), rel)
 
     def test_native_tools_use_the_configured_sdk_and_ship_their_sources(self):
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         package = (ROOT / "tools/package-launcher.ps1").read_text(encoding="utf-8")
         self.assertNotIn("thirdparty/shiftglue-sdk/", cmake)
         self.assertIn("${REXSDK_DIR}/src/graphics/fh1_shader_pack.cpp", cmake)
+        self.assertIn("pinyon_shift_fh1_archive_extract.exe", package)
         for source in ("tests/native_renderer", "tools/fh1_archive_extract.cpp",
                        "tools/fh1_texture_import.cpp", "tools/thread_sampler.cpp",
                        "tools/vram_balloon.cpp",
                        "tools/extract-fh1-shader-corpus.py",
                        "tools/build-fh1-gpu-prewarm.py", "tools/produce-fh1-artifacts.ps1",
                        "config/render-tests"):
-            self.assertIn("'" + source + "'", package)
             self.assertTrue((ROOT / source).exists())
 
     @unittest.skipUnless(shutil.which("powershell"), "Windows PowerShell is required")
@@ -627,7 +591,7 @@ catch { [Console]::Error.Write($_.Exception.Message); exit 2 }
 
     def test_graphics_schema_and_diagnostics_contract(self):
         app = (ROOT / "src/pinyon_shift_app.cpp").read_text(encoding="utf-8")
-        self.assertIn("constexpr uint32_t kConfigSchema = 30", app)
+        self.assertIn("constexpr uint32_t kConfigSchema = 31", app)
         self.assertIn(".schema", app)
         # create-crash-report.ps1 is a wrapper over tools/pinyon_crash.py, the
         # crash bundler every OS uses (LX-3.5).
@@ -689,8 +653,8 @@ catch { [Console]::Error.Write($_.Exception.Message); exit 2 }
         launcher_xaml = (ROOT / "launcher/PinyonShift.Launcher/MainWindow.xaml").read_text(
             encoding="utf-8"
         )
-        self.assertIn("constexpr uint32_t kConfigSchema = 30;", app)
-        self.assertRegex(app, r"pinyon_shift_config_schema,\s*30,")
+        self.assertIn("constexpr uint32_t kConfigSchema = 31;", app)
+        self.assertRegex(app, r"pinyon_shift_config_schema,\s*31,")
         self.assertIn('"pinyon_shift_stabilize_vehicle_presentation = false\\n"', app)
         # New files get every keyboard bind; older ones keep the keys they had.
         keys = (ROOT / "src/config/default_keys.h").read_text(encoding="utf-8")
@@ -786,32 +750,23 @@ catch { [Console]::Error.Write($_.Exception.Message); exit 2 }
         )
         self.assertIn('"clear_memory_page_state = false\\n"', app)
         self.assertNotIn("Accurate showroom", launcher_xaml)
-        # NP-1.7: the launcher keeps only the internal resolution; the rest
-        # is set in game and a launcher save must not overwrite it.
-        self.assertIn("ResolutionComboBox", launcher_xaml)
+        # Binary release launcher keeps unified Native ForzaTech display &
+        # graphics controls; legacy per-toggle Xenos switches remain absent.
+        self.assertIn("TargetResolutionComboBox", launcher_xaml)
+        self.assertIn("NativeQualityComboBox", launcher_xaml)
+        self.assertIn("RendererComboBox", launcher_xaml)
         self.assertNotIn("DisableMotionBlurCheckBox", launcher_xaml)
         self.assertNotIn("AnisotropyComboBox", launcher_xaml)
         self.assertNotIn('"-Anisotropy"', launcher)
-        self.assertIn('"-ResolutionScale", SelectedTag(ResolutionComboBox)', launcher)
-        # Schema 28: player settings use Vulkan exclusively.
-        self.assertIn('"-GraphicsApi", "vulkan"', launcher)
+        # Schema 28+: player settings use Vulkan exclusively and write directly to config.
+        self.assertIn('("gpu_backend", "\\"vulkan\\"")', launcher)
         self.assertNotIn("GraphicsApiComboBox", launcher_xaml)
-        self.assertIn('Text="Vulkan"', launcher_xaml)
-        # The output scaling, with the rendered and shown sizes beside it.
-        self.assertIn('"-OutputScaling", SelectedTag(OutputScalingComboBox)', launcher)
-        self.assertIn("ResolutionLineText", launcher_xaml)
+        self.assertIn("OutputScalingComboBox", launcher_xaml)
         # The Treasure Map, on unless the player turns it off.
-        self.assertIn('"-TreasureMap", TreasureMapCheckBox.IsChecked == true', launcher)
+        self.assertIn('TreasureMapCheckBox.IsChecked == true ? "true" : "false"', launcher)
         self.assertIn('x:Name="TreasureMapCheckBox"', launcher_xaml)
         self.assertNotIn("NativeRendererComboBox", launcher_xaml)
         self.assertNotIn("ResetRendererButton", launcher_xaml)
-        # The renderer choice is gone: native is the only renderer.
-        self.assertNotIn("RENDERER", launcher_xaml)
-        self.assertNotIn("RendererComboBox", launcher_xaml)
-        self.assertNotIn("Xenos", launcher_xaml)
-        self.assertNotIn("RendererComboBox", launcher)
-        self.assertNotIn('"-Renderer"', launcher)
-        self.assertNotIn('JsonPropertyName("renderer")', launcher)
         self.assertIn('Environment.GetEnvironmentVariable("PINYON_SHIFT_STATE_ROOT")', launcher)
         self.assertIn('"-StateRoot", _stateRoot', launcher)
         self.assertIn("DetectPendingReport();\n            UpdatePrimaryButton();", launcher)
@@ -840,7 +795,7 @@ catch { [Console]::Error.Write($_.Exception.Message); exit 2 }
         patch = (ROOT / "config/rexglue/analysis/fh1-post-processing.toml").read_text(
             encoding="utf-8"
         )
-        for address in ("0x82D7894C", "0x8245B494", "0x8245846C", "0x8245849C"):
+        for address in ("0x82E3A924", "0x8248AB7C", "0x82487B54", "0x82487B84"):
             self.assertIn(address, patch)
         self.assertIn("DB40DF605ADE49A612B35A7A24C38F6004BCB17A88ED6B48288DE16DF9E3987C", patch)
         build = (ROOT / "tools/build-preview.ps1").read_text(encoding="utf-8")
@@ -863,13 +818,7 @@ catch { [Console]::Error.Write($_.Exception.Message); exit 2 }
                 self.assertIn(binding, line)
 
         package_script = (ROOT / "tools/package-launcher.ps1").read_text(encoding="utf-8")
-        self.assertIn("config/gamecontrollerdb.txt", package_script)
-
-        launcher = (ROOT / "launcher/PinyonShift.Launcher/MainWindow.xaml.cs").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn(".pinyon-source-sha256", launcher)
-        self.assertIn("StageControllerMappings", launcher)
+        self.assertIn("gamecontrollerdb.txt", package_script)
 
     @unittest.skipUnless(shutil.which("powershell"), "Windows PowerShell is required")
     def test_crash_report_redacts_paths_and_excludes_sensitive_files(self):

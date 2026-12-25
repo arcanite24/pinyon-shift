@@ -55,6 +55,8 @@
 #include "platform/host_platform.h"
 #include "fh1_render_test.h"
 #include "auto_start.h"
+#include "guest_native/loading_screen.h"
+#include "guest_native/render_profile.h"
 #include "pinyon_shift_runtime_hooks.h"
 #include "cheats.h"
 #include "achievements/achievement_progress.h"
@@ -327,6 +329,13 @@ std::atomic<bool> g_opening_movie_skip_logged{};
 // Set by the guest file-open observer: true while the most recently opened
 // .wmv is a boot splash intro rather than the title loop or a later movie.
 std::atomic<bool> g_opening_movie_is_splash{};
+// Set for any non-looping fullscreen movie (splash_intros/*.wmv or fmv_*.wmv),
+// never for the looping PressStart.wmv title background.
+std::atomic<bool> g_movie_is_skippable_fmv{};
+std::atomic<bool> g_movie_skip_requested{};
+std::atomic<bool> g_movie_skip_armed{};
+std::atomic<uint64_t> g_movie_opened_ns{};
+std::atomic<uint16_t> g_movie_skip_prev_buttons{0xFFFFu};
 std::mutex g_vehicle_hook_sample_mutex;
 std::mutex g_save_snapshot_mutex;
 std::mutex g_geometry_zero_index_buffer_mutex;
@@ -705,6 +714,73 @@ bool OpeningMovieSkipRequested() {
   return pinyon_shift::platform::EnvironmentFlag("PINYON_SHIFT_SKIP_OPENING_MOVIES");
 }
 
+uint64_t MovieNowNs() {
+  return static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+}
+
+// Allows a fresh button press (controller face/Start/Back or mapped keyboard
+// Space/Enter/Escape/Backspace/E/Tab/M/LMB) to skip any non-looping fullscreen
+// FMV (splash_intros/*.wmv and fmv_*.wmv) without skipping PressStart.wmv or
+// double-skipping consecutive boot movies.
+bool PollUserMovieSkipRequested() {
+  if (!g_movie_is_skippable_fmv.load(std::memory_order_acquire)) {
+    return false;
+  }
+  if (g_movie_skip_requested.load(std::memory_order_acquire)) {
+    return true;
+  }
+  if (rex::kernel::xam::xeXamIsUIActive()) {
+    return false;
+  }
+  auto* input = rex::input::InputSystem::Live();
+  if (!input) {
+    return false;
+  }
+  constexpr uint16_t kSkipMask = static_cast<uint16_t>(
+      rex::input::X_INPUT_GAMEPAD_A | rex::input::X_INPUT_GAMEPAD_B |
+      rex::input::X_INPUT_GAMEPAD_X | rex::input::X_INPUT_GAMEPAD_Y |
+      rex::input::X_INPUT_GAMEPAD_START | rex::input::X_INPUT_GAMEPAD_BACK);
+  uint16_t cur = 0u;
+  rex::input::X_INPUT_STATE st{};
+  if (input->GetState(0u, &st) == 0u) {
+    cur |= static_cast<uint16_t>(st.gamepad.buttons) & kSkipMask;
+  }
+  for (uint32_t port = 0u; port < 4u; ++port) {
+    rex::input::X_INPUT_STATE pad{};
+    if (input->GetHostPadState(port, &pad) == 0u) {
+      cur |= static_cast<uint16_t>(pad.gamepad.buttons) & kSkipMask;
+    }
+  }
+  constexpr uint64_t kSkipCooldownNs = 250'000'000ull;
+  const uint64_t opened_ns = g_movie_opened_ns.load(std::memory_order_acquire);
+  if (MovieNowNs() - opened_ns < kSkipCooldownNs) {
+    g_movie_skip_prev_buttons.store(cur, std::memory_order_release);
+    return false;
+  }
+  if (!g_movie_skip_armed.load(std::memory_order_acquire)) {
+    if (cur == 0u) {
+      g_movie_skip_prev_buttons.store(0u, std::memory_order_release);
+      g_movie_skip_armed.store(true, std::memory_order_release);
+    } else {
+      g_movie_skip_prev_buttons.store(cur, std::memory_order_release);
+    }
+    return false;
+  }
+  const uint16_t prev = g_movie_skip_prev_buttons.exchange(cur, std::memory_order_acq_rel);
+  if ((cur & static_cast<uint16_t>(~prev)) != 0u) {
+    g_movie_skip_requested.store(true, std::memory_order_release);
+    pinyon_shift::native_renderer::forzatech_bridge::CloseNativeFmv();
+    pinyon_shift::diagnostics::RecordEvent(
+        "opening_movie.user_skipped",
+        {{"buttons", fmt::format("0x{:04X}", static_cast<uint32_t>(cur))}});
+    return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 static bool PinyonShiftGuestRangeReadable(uint32_t address, uint32_t size);
@@ -899,13 +975,21 @@ bool PinyonShiftDisableDepthOfField(PPCRegister& r11) {
 void PinyonShiftCompleteOpeningMovie(PPCRegister& r3, PPCRegister& r30,
                                      PPCRegister& r31) {
   const uint32_t original_result = r3.u32;
-  // Only boot splash intros are skipped. Completing every XMedia stream also
-  // ended the title's PressStart.wmv loop, leaving zeroed (green) or stale
-  // (noisy) video planes behind the Press Start and single-player menus.
-  const bool skip = (OpeningMovieSkipRequested() &&
-                     g_opening_movie_is_splash.load(std::memory_order_acquire)) ||
+  if (original_result == 0x16660026u || (original_result & 0x80000000u) != 0u) {
+    pinyon_shift::native_renderer::forzatech_bridge::CloseNativeFmv();
+  } else {
+    pinyon_shift::native_renderer::forzatech_bridge::NoteGuestMoviePoll();
+  }
+  // Auto-skip applies only to boot splash intros (never the PressStart.wmv
+  // background loop); interactive user skip applies to all non-looping FMVs
+  // (splash_intros/*.wmv and fmv_*.wmv).
+  const bool auto_skip = OpeningMovieSkipRequested() &&
+                         g_opening_movie_is_splash.load(std::memory_order_acquire);
+  const bool user_skip = PollUserMovieSkipRequested();
+  const bool skip = auto_skip || user_skip ||
                     pinyon_shift::native_renderer::forzatech_bridge::ConsumeNativeFmvFinished();
   if (skip) {
+    pinyon_shift::native_renderer::forzatech_bridge::CloseNativeFmv();
     // This is the XMedia facade's normal end-of-stream result. Returning it
     // through the title's own wrapper runs the ordinary movie-finished event
     // path instead of bypassing profile/setup state.
@@ -962,7 +1046,13 @@ void PinyonShiftObserveGuestFileOpen(std::string_view guest_path) {
     return;
   }
   const bool splash = path.find("splash_intros") != std::string::npos;
+  const bool skippable = splash || (path.find("fmv_") != std::string::npos);
   g_opening_movie_is_splash.store(splash, std::memory_order_release);
+  g_movie_skip_requested.store(false, std::memory_order_release);
+  g_movie_skip_armed.store(false, std::memory_order_release);
+  g_movie_skip_prev_buttons.store(0xFFFFu, std::memory_order_release);
+  g_movie_opened_ns.store(MovieNowNs(), std::memory_order_release);
+  g_movie_is_skippable_fmv.store(skippable, std::memory_order_release);
   pinyon_shift::native_renderer::forzatech_bridge::ObserveMovieOpened(
       path, OpeningMovieSkipRequested() && splash);
   pinyon_shift::fh1_render_test::ObserveMovieOpened(path);
@@ -4912,7 +5002,7 @@ static void UpdateUiSounds(PPCContext& ctx, uint8_t* base) {
   if (requested != consumed) {
     consumed = requested;
     const uint32_t manager = LoadGuestU32(FH1_ADDR(0x83439490u));
-    const auto create = method(manager, 300);
+    const auto create = method(manager, pinyon_shift::fh1::kTitleUpdateV4 ? 304u : 300u);
     auto* memory = rex::system::kernel_state()->memory();
     if (!scratch) scratch = memory->SystemHeapAlloc(128, 16);
     if (create && scratch) {
@@ -5819,6 +5909,13 @@ static void UpdateMapView();
 
 void PinyonShiftTraceFrameTelemetry(PPCRegister& r28, PPCRegister& r31) {
   PROFILE_SIMULATION_TICK();
+#if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4
+  // Direct TU4 midasm hook at loc_8241DAD0 (sub_8241D948 top of loop, right
+  // after the previous step finished and before sub_824ADE68 waits for the next
+  // step event). Publish camera+vehicle poses into the wait-free ring here
+  // rather than via weak sub_82412248 override (direct bl calls __imp__).
+  pinyon_shift::native_renderer::forzatech_bridge::PublishCoherentSimPoseSnapshot();
+#endif
   // LS-0.3: the CPU time of the title's frame thread (simulation and scene
   // submission) between its frames; cycle-exact on Windows.
   {
@@ -5849,6 +5946,7 @@ void PinyonShiftTraceFrameTelemetry(PPCRegister& r28, PPCRegister& r31) {
     static uint32_t music_frames = 0;
     if (++music_frames >= 30) {
       music_frames = 0;
+      const pinyon_shift::dlc::ScopedReadablePageCache cache;
       pinyon_shift::music::SetInGame(pinyon_shift::dlc::GameModeReady());
     }
   }
@@ -6683,7 +6781,44 @@ void RaiseStepEvent() {
     event->Set(0, false);
   }
 }
+
+uint32_t ReadTu4RenderQueueDepth() {
+  if constexpr (!pinyon_shift::fh1::kTitleUpdateV4) return UINT32_MAX;
+  auto& prof = pinyon_shift::guest_native::GetRenderProfileCounters();
+  if (prof.tu4_render_queue_mode.load(std::memory_order_relaxed) != 2u) return UINT32_MAX;
+  const uint32_t q = prof.tu4_render_queue_addr.load(std::memory_order_relaxed);
+  if (q < 0x10000u || q >= 0xDFFFE000u || ((q & 3u) != 0u)) return UINT32_MAX;
+  if (!PinyonShiftGuestRangeReadable(q + 60u, 4u) || !PinyonShiftGuestRangeReadable(q + 128u, 4u)) {
+    return UINT32_MAX;
+  }
+  // TU4 sub_82424B38(r24): *(r24 + 60) != 0 ? 1 : *(r24 + 128).
+  if (LoadGuestU32(q + 60u) != 0u) return 1u;
+  return LoadGuestU32(q + 128u);
+}
 }  // namespace
+
+void pinyon_shift::guest_native::OnRenderQueueEmpty() {
+  if (!REXCVAR_GET(pinyon_shift_step_backpressure)) return;
+  if (!g_step_raise_held.load(std::memory_order_acquire)) return;
+  bool raise = false;
+  {
+    std::lock_guard lock(g_step_gate_mutex);
+    if (g_step_raise_held.load(std::memory_order_relaxed)) {
+      const int64_t lead = StepLead();
+      if (lead >= 2) {
+        // Render is asleep with an empty TU4 queue (b38 == 0) while step_gate
+        // holds the simulation thread: StepLead() has drifted ahead of actual
+        // queued frames, so realign to 1 (sim will advance to 2 upon starting).
+        g_step_gate_base += lead - 1;
+        pinyon_shift::guest_native::GetRenderProfileCounters().gate_realigns.fetch_add(
+            1u, std::memory_order_relaxed);
+      }
+      g_step_raise_held.store(false, std::memory_order_release);
+      raise = true;
+    }
+  }
+  if (raise) RaiseStepEvent();
+}
 
 // Pacing diagnostic (pinyon_shift_step_pacing_log): how many steps started
 // between consecutive title swaps (0 shows a frame again, 2 or more skip
@@ -6691,15 +6826,27 @@ void RaiseStepEvent() {
 // between the swaps. Logged every second as simulation.step_pacing.
 void PinyonShiftNoteTitleSwap() {
   g_title_swaps.fetch_add(1, std::memory_order_release);
+  auto& prof = pinyon_shift::guest_native::GetRenderProfileCounters();
   bool raise = false;
   if (g_step_raise_held.load(std::memory_order_acquire)) {
     // A raise is held for this swap: raise it now rather than at the next
     // vblank, so a frame that missed its vblank pair still gets its step.
+    const uint32_t qd = ReadTu4RenderQueueDepth();
     {
       std::lock_guard lock(g_step_gate_mutex);
-      if (g_step_raise_held.load(std::memory_order_relaxed) && StepLead() < 2) {
-        g_step_raise_held.store(false, std::memory_order_release);
-        raise = true;
+      if (g_step_raise_held.load(std::memory_order_relaxed)) {
+        int64_t lead = StepLead();
+        if (lead >= 2 && qd == 0u) {
+          // After incrementing swaps, TU4's render queue is empty (b38 == 0),
+          // so sim cannot be >= 2 completed frames ahead: realign drift.
+          g_step_gate_base += lead - 1;
+          lead = 1;
+          prof.gate_realigns.fetch_add(1u, std::memory_order_relaxed);
+        }
+        if (lead < 2) {
+          g_step_raise_held.store(false, std::memory_order_release);
+          raise = true;
+        }
       }
     }
     // Raise after unlocking: the vblank callback takes g_step_gate_mutex
@@ -6713,6 +6860,89 @@ void PinyonShiftNoteTitleSwap() {
     g_step_gate_base = int64_t(rex::session_probe::Scalar(rex::session_probe::Kind::kHostHook, UINT64_C(0x8247C6F100000003), uint64_t(g_step_gate_base), true));
   }
   if (raise) RaiseStepEvent();
+  {
+    using PClock = std::chrono::steady_clock;
+    static PClock::time_point s_prev_swap{};
+    static uint32_t s_win_frames = 0u;
+    static double s_wall_sum_ms = 0.0, s_max_gap_ms = 0.0;
+    const PClock::time_point pnow = PClock::now();
+    if (s_prev_swap != PClock::time_point{}) {
+      const double gap_ms = std::chrono::duration<double, std::milli>(pnow - s_prev_swap).count();
+      if (gap_ms < 250.0) {
+        s_wall_sum_ms += gap_ms;
+        if (gap_ms > s_max_gap_ms) s_max_gap_ms = gap_ms;
+        ++s_win_frames;
+        if (s_win_frames >= 600u) {
+          auto& prof = pinyon_shift::guest_native::GetRenderProfileCounters();
+          const double inv_f = 1.0 / double(s_win_frames);
+          const double wall_ms = s_wall_sum_ms * inv_f;
+          const uint64_t cull_c = prof.cull_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t mod_c = prof.model_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t mod_p9 = prof.model_p9_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t mod_v48 = prof.model_v48_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t mod_tot = prof.model_tot_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t p9b_c = prof.pass9b18_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t p9b_p9 = prof.pass9b18_p9_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t p9b_oth = prof.pass9b18_other_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t slp_c = prof.sleep_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t slp_ns = prof.sleep_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t slp_r22 = prof.sleep_r22_misses.exchange(0u, std::memory_order_relaxed);
+          const uint64_t slp_b38 = prof.sleep_b38_misses.exchange(0u, std::memory_order_relaxed);
+          const uint64_t slp_wk = prof.sleep_wakes.exchange(0u, std::memory_order_relaxed);
+          const uint64_t qd_sum = prof.queue_depth_sum.exchange(0u, std::memory_order_relaxed);
+          const uint64_t qd_n = prof.queue_depth_samples.exchange(0u, std::memory_order_relaxed);
+          const uint64_t g_r = prof.gate_raises.exchange(0u, std::memory_order_relaxed);
+          const uint64_t g_h = prof.gate_holds.exchange(0u, std::memory_order_relaxed);
+          const uint64_t g_sr = prof.gate_swap_raises.exchange(0u, std::memory_order_relaxed);
+          const uint64_t g_to = prof.gate_timeouts.exchange(0u, std::memory_order_relaxed);
+          const uint64_t g_ra = prof.gate_realigns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t e078_ns = prof.e078_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t ui_full = prof.ui_full_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t ui_skip = prof.ui_skip_calls.exchange(0u, std::memory_order_relaxed);
+          const double slp_ms = double(slp_ns) * inv_f * 1e-6;
+          int64_t cur_lead = 0;
+          {
+            std::lock_guard lock(g_step_gate_mutex);
+            cur_lead = StepLead();
+          }
+          REXLOG_INFO(
+              "RenderThreadProfile (600f): wall={:.3f}ms [work={:.3f} max={:.2f}] | p9b18={:.3f}ms "
+              "(p9={:.3f} oth={:.3f} n={:.1f}) | mcull={:.3f}ms (v48={:.3f} n={:.0f} p9={:.0f}) | "
+              "cull_n={:.0f} | sleep={:.3f}ms ({:.2f}/f r22={:.2f} b38={:.2f} wake={:.2f} q={:.2f}) | "
+              "gate=[lead={} r={} h={} sr={} to={} ra={}] | sim_e078={:.3f}ms | ui={:.2f}/{:.2f}f",
+              wall_ms, wall_ms - slp_ms, s_max_gap_ms,
+              double(p9b_p9 + p9b_oth) * inv_f * 1e-6,
+              double(p9b_p9) * inv_f * 1e-6,
+              double(p9b_oth) * inv_f * 1e-6,
+              double(p9b_c) * inv_f,
+              double(mod_tot) * inv_f * 1e-6,
+              double(mod_v48) * inv_f * 1e-6,
+              double(mod_c) * inv_f,
+              double(mod_p9) * inv_f,
+              double(cull_c) * inv_f,
+              slp_ms,
+              double(slp_c) * inv_f,
+              double(slp_r22) * inv_f,
+              double(slp_b38) * inv_f,
+              double(slp_wk) * inv_f,
+              qd_n ? double(qd_sum) / double(qd_n) : 0.0,
+              cur_lead,
+              g_r,
+              g_h,
+              g_sr,
+              g_to,
+              g_ra,
+              double(e078_ns) * inv_f * 1e-6,
+              double(ui_full) * inv_f,
+              double(ui_skip) * inv_f);
+          s_win_frames = 0u;
+          s_wall_sum_ms = 0.0;
+          s_max_gap_ms = 0.0;
+        }
+      }
+    }
+    s_prev_swap = pnow;
+  }
   if (!REXCVAR_GET(pinyon_shift_step_pacing_log)) {
     return;
   }
@@ -6789,8 +7019,11 @@ void PinyonShiftGateSimulationStep(PPCRegister& r11) {
     held_ms += std::chrono::duration<double, std::milli>(now - held_since).count();
     held_since = {};
     ++swap_raises;
+    pinyon_shift::guest_native::GetRenderProfileCounters().gate_swap_raises.fetch_add(
+        1u, std::memory_order_relaxed);
   }
   if ((r11.u32 & 0xFF) != 0) {
+    auto& prof = pinyon_shift::guest_native::GetRenderProfileCounters();
     std::lock_guard lock(g_step_gate_mutex);
     if (trace && rex::session_probe::Replaying()) {
       r11.u64 = rex::session_probe::Scalar(rex::session_probe::Kind::kHostHook, UINT64_C(0x8247C6F000000001), 0, true);
@@ -6810,15 +7043,18 @@ void PinyonShiftGateSimulationStep(PPCRegister& r11) {
         if (held_since == Clock::time_point{}) {
           held_since = now;
           ++holds;
+          prof.gate_holds.fetch_add(1u, std::memory_order_relaxed);
         }
         const double max_hold = REXCVAR_GET(pinyon_shift_step_backpressure_max_hold_ms);
         if (std::chrono::duration<double, std::milli>(now - held_since).count() < max_hold) {
           hold = true;
         } else {
-          // The render thread is not taking steps: run this one and count
-          // from the usual one step ahead.
-          g_step_gate_base += lead - 1;
+          // The render thread is not taking steps: realign to 0 before releasing
+          // this step so starting it leaves StepLead() at 1 instead of 2 (which
+          // previously latched a permanent +1 ping-pong hold after any loading stall).
+          g_step_gate_base += lead;
           ++timeouts;
+          prof.gate_timeouts.fetch_add(1u, std::memory_order_relaxed);
         }
       }
     }
@@ -6831,6 +7067,7 @@ void PinyonShiftGateSimulationStep(PPCRegister& r11) {
         held_since = {};
       }
       ++raises;
+      prof.gate_raises.fetch_add(1u, std::memory_order_relaxed);
     }
     if (trace) {
       rex::session_probe::Scalar(rex::session_probe::Kind::kHostHook, UINT64_C(0x8247C6F000000001), r11.u64);
@@ -7133,6 +7370,8 @@ void PinyonShiftObserveSaveDecrypted(PPCRegister& r24, PPCRegister& r30) {
   auto* kernel_state = rex::system::kernel_state();
   auto* body = kernel_state->memory()->TranslateVirtual<uint8_t*>(address);
   pinyon_shift::dlc::GrantProfileUnlocks(body, size);
+  pinyon_shift::dlc::InvalidateTreasureMap();
+  pinyon_shift::dlc::InvalidateTokenUnlocks();
   pinyon_shift::cheats::EditLoadedProfile(body, size);
   pinyon_shift::achievements::ObserveProfile(body, size);
   pinyon_shift::native_renderer::forzatech_bridge::NotifySaveDecrypted();
@@ -7170,20 +7409,33 @@ namespace {
 std::atomic<uint64_t> g_title_frames{0};
 std::atomic<uint64_t> g_map_view_frame{0};
 std::atomic<uint64_t> g_game_view_frame{0};
-std::atomic<bool> g_narrow_view{false};
+std::atomic<bool> g_narrow_view{true};
 std::mutex g_map_view_mutex;
 std::function<void(bool)> g_map_view_callback;
+std::mutex g_force_letterbox_mutex;
+std::function<void(bool)> g_force_letterbox_callback;
 
 }  // namespace
+
+static void NotifyForceLetterbox(bool force) {
+  std::function<void(bool)> cb;
+  {
+    std::lock_guard lock(g_force_letterbox_mutex);
+    cb = g_force_letterbox_callback;
+  }
+  if (cb) cb(force);
+}
 
 static void UpdateMapView() {
   // Hor+ widens only the gameplay camera's view. Without it (title, menus,
   // Autoshow, loading, pause map) the frame is the title's own 16:9 layers,
   // which a widened, stretched presentation squeezes beside garbage (#363);
-  // those frames are shown 16:9 instead. The pause map switches at once; the
-  // rest after half a second without the gameplay view, so brief gaps (a
-  // dialog, a camera cut) do not flicker.
-  static bool narrow = false;
+  // those frames are shown 16:9 instead. Loading screens and the pause map
+  // switch immediately; the rest after half a second without the gameplay view,
+  // so brief gaps (a dialog, a camera cut) do not flicker.
+  static bool narrow = true;
+  static uint64_t last_loading_seq = 0;
+  static uint64_t loading_start_frame = 0;
   const uint64_t frame = g_title_frames.fetch_add(1, std::memory_order_relaxed) + 1;
   const uint64_t map = g_map_view_frame.load(std::memory_order_relaxed);
   const uint64_t game = g_game_view_frame.load(std::memory_order_relaxed);
@@ -7191,17 +7443,30 @@ static void UpdateMapView() {
   const bool game_active = game != 0 && frame - game <= 6;
   const bool map_recent = map != 0 && frame - map <= 3;
   const bool game_gone = game == 0 || frame - game > 30;
+  bool loading_active = pinyon_shift::guest_native::IsLoadingScreenActive();
+  if (loading_active) {
+    const uint64_t seq = pinyon_shift::guest_native::LoadingScreenShownSeq();
+    if (seq != last_loading_seq) {
+      last_loading_seq = seq;
+      loading_start_frame = frame;
+    } else if (game_recent && frame > loading_start_frame + 2) {
+      pinyon_shift::guest_native::ClearLoadingScreenActive();
+      loading_active = false;
+    }
+  }
   pinyon_shift::native_renderer::forzatech_bridge::SetGameViewActive(game_active);
   pinyon_shift::native_renderer::forzatech_bridge::SetMapViewActive(map_recent && !game_recent);
   // The map's view keeps running in free roam once opened, so only the
-  // gameplay view decides; the map just makes the switch immediate.
-  const bool now_narrow = narrow ? !game_recent
-                                 : (game_gone || (map_recent && frame - game > 3));
+  // gameplay view decides; loading screens and the map switch immediately.
+  const bool now_narrow = loading_active ||
+                          (narrow ? !game_recent
+                                  : (game_gone || (map_recent && frame - game > 3)));
   if (now_narrow == narrow) return;
   narrow = now_narrow;
   g_narrow_view.store(narrow, std::memory_order_relaxed);
   g_narrow_view_for_feedback.store(narrow, std::memory_order_relaxed);
   pinyon_shift::native_renderer::forzatech_bridge::SetNarrowView(narrow);
+  NotifyForceLetterbox(narrow);
   const bool open = narrow;
   std::function<void(bool)> callback;
   {
@@ -7214,6 +7479,11 @@ static void UpdateMapView() {
 void PinyonShiftSetMapViewCallback(std::function<void(bool open)> callback) {
   std::lock_guard lock(g_map_view_mutex);
   g_map_view_callback = std::move(callback);
+}
+
+void PinyonShiftSetForceLetterboxCallback(std::function<void(bool force)> callback) {
+  std::lock_guard lock(g_force_letterbox_mutex);
+  g_force_letterbox_callback = std::move(callback);
 }
 
 bool PinyonShiftIsNarrowView() {

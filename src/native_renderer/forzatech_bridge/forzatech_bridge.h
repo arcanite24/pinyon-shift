@@ -45,6 +45,7 @@ void SetPauseMenuOpen(bool open);
 
 // Stage 1b native WMV9 / WMA Pro FMV lifecycle hooks.
 void ObserveMovieOpened(std::string_view guest_path, bool skip_requested);
+void NoteGuestMoviePoll();
 bool IsNativeFmvActive();
 bool ConsumeNativeFmvFinished();
 void CloseNativeFmv();
@@ -171,5 +172,17 @@ void NotifyDebugOverlayVisible(bool visible);
 // and cleared on ~CParticleManagerComponent (sub_82EABD18).
 void ObserveParticleSystemManager(uint32_t pmgr_guest_addr);
 void ClearParticleSystemManager(uint32_t pmgr_guest_addr);
+
+// Live TU4 main-view CDrawContext (self + 59712) observed from sub_82469B18 (pass_id == 9).
+void ObserveWorldDrawContext(uint32_t draw_ctx_guest_addr);
+
+// TU4 main/sim-thread post-step coherent pose snapshot (loc_8241DAD0, called
+// from PinyonShiftTraceFrameTelemetry before sub_824ADE68 waits for next step).
+// Captures camera view matrix, FOV, and all active vehicles' CG/basis/wheel hubs
+// together into a wait-free 4-slot seqlock ring before the next sim step starts.
+void PublishCoherentSimPoseSnapshot();
+
+// Requests a named Paired Parity Bundle dump when pinyon_shift_parity_bundle_dir is set.
+void RequestParityBundle(std::string_view name);
 
 }  // namespace pinyon_shift::native_renderer::forzatech_bridge

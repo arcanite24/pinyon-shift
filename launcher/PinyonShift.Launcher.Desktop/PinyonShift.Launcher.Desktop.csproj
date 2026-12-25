@@ -12,7 +12,7 @@
     <AssemblyVersion>0.1.1.0</AssemblyVersion>
     <FileVersion>0.1.1.0</FileVersion>
     <Product>Pinyon Shift Launcher</Product>
-    <Description>Builds Pinyon Shift locally from a verified user-supplied game disc image.</Description>
+    <Description>Imports your Forza Horizon (USA) disc image and Title Update 4 and launches Pinyon Shift with Native ForzaTech.</Description>
     <Authors>Pinyon Shift contributors</Authors>
     <Copyright>Copyright © 2026 Pinyon Shift contributors</Copyright>
     <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
@@ -35,6 +35,8 @@
          share with its QR code (each launcher draws the QR bitmap itself), and
          the mod manager's data (FB-9.1). -->
     <Compile Include="..\Shared\LauncherUpdate.cs" Link="Shared\LauncherUpdate.cs" />
+    <Compile Include="..\Shared\LaunchArgs.cs" Link="Shared\LaunchArgs.cs" />
+    <Compile Include="..\Shared\GameInstaller.cs" Link="Shared\GameInstaller.cs" />
     <Compile Include="..\Shared\AndroidShare.cs" Link="Shared\AndroidShare.cs" />
     <Compile Include="..\Shared\AndroidShareContent.cs" Link="Shared\AndroidShareContent.cs" />
     <Compile Include="..\Shared\QrCode.cs" Link="Shared\QrCode.cs" />

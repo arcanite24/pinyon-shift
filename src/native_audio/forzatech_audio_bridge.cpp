@@ -37,6 +37,9 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #endif
 #endif
 
@@ -102,6 +105,7 @@ struct AudioApi {
   decltype(&shift_audio_trigger_collision) trigger_collision = nullptr;
   decltype(&shift_audio_trigger_landing) trigger_landing = nullptr;
   decltype(&shift_audio_sync_dynamics_snapshots) sync_dynamics_snapshots = nullptr;
+  decltype(&shift_audio_sync_auth_mix) sync_auth_mix = nullptr;
   decltype(&shift_audio_set_dialog_ducking) set_dialog_ducking = nullptr;
   decltype(&shift_audio_set_ambience_state) set_ambience_state = nullptr;
   decltype(&shift_audio_push_showcase) push_showcase = nullptr;
@@ -127,10 +131,32 @@ struct AudioApi {
     candidates.emplace_back(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL);
 #endif
 #else
+#if defined(__APPLE__)
+    {
+      char exe_buf[4096]{};
+      uint32_t exe_sz = sizeof(exe_buf);
+      if (_NSGetExecutablePath(exe_buf, &exe_sz) == 0) {
+        std::error_code ec;
+        const auto exe_dir = std::filesystem::weakly_canonical(exe_buf, ec).parent_path();
+        if (!exe_dir.empty()) candidates.push_back(exe_dir / "libshift_forzatech_audio.dylib");
+      }
+    }
+#endif
     if (const char* env = std::getenv("PINYON_SHIFT_FORZATECH_AUDIO_DLL"); env && *env) {
       candidates.emplace_back(env);
     }
+#if defined(__ANDROID__)
     candidates.emplace_back("libshift_forzatech_audio.so");
+#else
+#if defined(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL)
+    candidates.emplace_back(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL);
+#endif
+#if defined(__APPLE__)
+    candidates.emplace_back("libshift_forzatech_audio.dylib");
+#else
+    candidates.emplace_back("libshift_forzatech_audio.so");
+#endif
+#endif
 #endif
     for (const auto& path : candidates) {
       std::error_code ec;
@@ -144,6 +170,11 @@ struct AudioApi {
           REXLOG_INFO("ForzaTech native audio loaded: {}", path.string());
           break;
         }
+#if !defined(_WIN32)
+        if (const char* err = dlerror()) {
+          REXLOG_WARN("ForzaTech native audio dlopen({}) failed: {}", path.string(), err);
+        }
+#endif
       }
     }
     if (!handle) return false;
@@ -193,6 +224,7 @@ struct AudioApi {
         reinterpret_cast<decltype(trigger_landing)>(sym("shift_audio_trigger_landing"));
     sync_dynamics_snapshots = reinterpret_cast<decltype(sync_dynamics_snapshots)>(
         sym("shift_audio_sync_dynamics_snapshots"));
+    sync_auth_mix = reinterpret_cast<decltype(sync_auth_mix)>(sym("shift_audio_sync_auth_mix"));
     set_dialog_ducking =
         reinterpret_cast<decltype(set_dialog_ducking)>(sym("shift_audio_set_dialog_ducking"));
     set_ambience_state =
@@ -244,6 +276,7 @@ struct AudioApi {
     trigger_collision = nullptr;
     trigger_landing = nullptr;
     sync_dynamics_snapshots = nullptr;
+    sync_auth_mix = nullptr;
     set_dialog_ducking = nullptr;
     set_ambience_state = nullptr;
     push_showcase = nullptr;
@@ -292,15 +325,19 @@ class AudioBridgeState {
           api_.set_homespace_mode(ctx_, hmode);
           last_homespace_mode_ = hmode;
         }
-        const uint32_t snap =
-            in.is_paused ? SHIFT_AUDIO_SNAP_PAUSED
-                         : ((hmode > 0) ? SHIFT_AUDIO_SNAP_UI_INTERIOR : SHIFT_AUDIO_SNAP_LOADING);
-        if (api_.set_snapshot_mode && last_snap_ != snap) {
-          api_.set_snapshot_mode(ctx_, snap);
-          last_snap_ = snap;
-        }
-        if (api_.sync_dynamics_snapshots && in.has_dyn_snapshots) {
-          api_.sync_dynamics_snapshots(ctx_, in.dyn_snapshots);
+        if (in.has_auth_mix && api_.sync_auth_mix) {
+          PushAuthMixLocked(in);
+        } else {
+          const uint32_t snap =
+              in.is_paused ? SHIFT_AUDIO_SNAP_PAUSED
+                           : ((hmode > 0) ? SHIFT_AUDIO_SNAP_UI_INTERIOR : SHIFT_AUDIO_SNAP_LOADING);
+          if (api_.set_snapshot_mode && last_snap_ != snap) {
+            api_.set_snapshot_mode(ctx_, snap);
+            last_snap_ = snap;
+          }
+          if (api_.sync_dynamics_snapshots && in.has_dyn_snapshots) {
+            api_.sync_dynamics_snapshots(ctx_, in.dyn_snapshots);
+          }
         }
         if (owned_once_ || hmode > 0) {
           owned_once_ = true;
@@ -416,31 +453,12 @@ class AudioBridgeState {
         api_.set_rewinding(ctx_, in.is_rewinding ? 1u : 0u);
         last_rewinding_ = in.is_rewinding;
       }
-      if (api_.set_snapshot_mode) {
-        const uint32_t snap =
-            in.is_rewinding ? SHIFT_AUDIO_SNAP_REWIND
-                            : (in.is_paused ? SHIFT_AUDIO_SNAP_PAUSED
-                                            : (in.in_race ? SHIFT_AUDIO_SNAP_RACE
-                                                          : SHIFT_AUDIO_SNAP_FREEROAM));
-        if (snap != last_snap_) {
-          api_.set_snapshot_mode(ctx_, snap);
-          last_snap_ = snap;
-        }
-      }
-      if (api_.set_race_audio_state && in.in_race) {
-        const int32_t rmode = in.pre_event ? 1 : 3;
-        if (rmode != last_race_mode_) {
-          api_.set_race_audio_state(ctx_, rmode, 0, 0, -1.0);
-          last_race_mode_ = rmode;
-        }
-      } else {
-        last_race_mode_ = -1;
-      }
-      // When guest CAudioDynamics snapshots are available, AudioMixerSnapshots.xml owns
-      // VO/Radio/SatNav/PreEvent ducking exclusively — do not stack extra master_gain or
-      // dialog-ducking attenuation on top (which caused triple-ducking).
-      if (api_.sync_dynamics_snapshots && in.has_dyn_snapshots) {
-        api_.sync_dynamics_snapshots(ctx_, in.dyn_snapshots);
+      // Single Authority Rule: when live TU4 CAudioDynamics 10x22 category gains are present,
+      // shift_audio_sync_auth_mix owns all 22 category gains, snapshot groups, and car-bus DSP
+      // mode exclusively — never run competing set_snapshot_mode / set_race_audio_state /
+      // set_dialog_ducking overrides on top.
+      if (in.has_auth_mix && api_.sync_auth_mix) {
+        PushAuthMixLocked(in);
         if (api_.set_master_gain && std::fabs(last_applied_duck_ - 1.0f) > 0.01f) {
           api_.set_master_gain(ctx_, 1.0f);
           last_applied_duck_ = 1.0f;
@@ -449,18 +467,42 @@ class AudioBridgeState {
         if (api_.set_dialog_ducking) {
           api_.set_dialog_ducking(ctx_, 0u);
         }
-        if (REXCVAR_GET(pinyon_shift_audio_audit)) {
-          for (int g = 0; g < 9; ++g) {
-            if (in.dyn_snapshots[g] != last_audit_snaps_[g]) {
-              last_audit_snaps_[g] = in.dyn_snapshots[g];
-              diagnostics::RecordEvent("audio.dynamics_snapshot",
-                                       {{"group", std::to_string(g)},
-                                        {"snapshot_id", std::to_string(in.dyn_snapshots[g])}});
-            }
+        last_snap_ = UINT32_MAX;
+        last_race_mode_ = -1;
+      } else {
+        if (api_.set_snapshot_mode) {
+          const uint32_t snap =
+              in.is_rewinding ? SHIFT_AUDIO_SNAP_REWIND
+                              : (in.is_paused ? SHIFT_AUDIO_SNAP_PAUSED
+                                              : (in.in_race ? SHIFT_AUDIO_SNAP_RACE
+                                                            : SHIFT_AUDIO_SNAP_FREEROAM));
+          if (snap != last_snap_) {
+            api_.set_snapshot_mode(ctx_, snap);
+            last_snap_ = snap;
           }
         }
-      } else if (api_.set_dialog_ducking) {
-        api_.set_dialog_ducking(ctx_, in.vo_ducking ? 1u : 0u);
+        if (api_.set_race_audio_state && in.in_race) {
+          const int32_t rmode = in.pre_event ? 1 : 3;
+          if (rmode != last_race_mode_) {
+            api_.set_race_audio_state(ctx_, rmode, 0, 0, -1.0);
+            last_race_mode_ = rmode;
+          }
+        } else {
+          last_race_mode_ = -1;
+        }
+        if (api_.sync_dynamics_snapshots && in.has_dyn_snapshots) {
+          api_.sync_dynamics_snapshots(ctx_, in.dyn_snapshots);
+          if (api_.set_master_gain && std::fabs(last_applied_duck_ - 1.0f) > 0.01f) {
+            api_.set_master_gain(ctx_, 1.0f);
+            last_applied_duck_ = 1.0f;
+            duck_gain_ = 1.0f;
+          }
+          if (api_.set_dialog_ducking) {
+            api_.set_dialog_ducking(ctx_, 0u);
+          }
+        } else if (api_.set_dialog_ducking) {
+          api_.set_dialog_ducking(ctx_, in.vo_ducking ? 1u : 0u);
+        }
       }
       if (api_.set_ambience_state) {
         const float cam_t = in.is_cockpit ? 1.0f : 0.0f;
@@ -503,6 +545,11 @@ class AudioBridgeState {
     if (api_.set_rewinding && last_rewinding_) {
       api_.set_rewinding(ctx_, 0u);
       last_rewinding_ = false;
+    }
+    if (api_.sync_auth_mix) {
+      ShiftAudioAuthMixDesc off{};
+      off.valid = 0u;
+      api_.sync_auth_mix(ctx_, &off);
     }
     if (api_.set_snapshot_mode && last_snap_ != SHIFT_AUDIO_SNAP_LOADING) {
       api_.set_snapshot_mode(ctx_, SHIFT_AUDIO_SNAP_LOADING);
@@ -807,6 +854,32 @@ class AudioBridgeState {
     }
   }
 
+  void PushAuthMixLocked(const DrivingAudioInput& in) {
+    if (!ctx_ || !api_.sync_auth_mix) return;
+    ShiftAudioAuthMixDesc desc{};
+    desc.valid = 1u;
+    desc.category_count = SHIFT_AUDIO_CATEGORY_COUNT;
+    desc.group_count = SHIFT_AUDIO_GROUP_COUNT;
+    desc.car_dsp_mode = in.is_rewinding ? 1u : ((in.pre_event && in.in_race) ? 2u : (in.is_cockpit ? 3u : 0u));
+    for (uint32_t c = 0u; c < SHIFT_AUDIO_CATEGORY_COUNT; ++c) {
+      desc.category_gains[c] = in.auth_category_gains[c];
+    }
+    for (uint32_t g = 0u; g < SHIFT_AUDIO_GROUP_COUNT; ++g) {
+      desc.group_snapshot_ids[g] = in.dyn_snapshots[g];
+    }
+    api_.sync_auth_mix(ctx_, &desc);
+    if (REXCVAR_GET(pinyon_shift_audio_audit)) {
+      for (int g = 0; g < 10; ++g) {
+        if (in.dyn_snapshots[g] != last_audit_snaps_[g]) {
+          last_audit_snaps_[g] = in.dyn_snapshots[g];
+          diagnostics::RecordEvent("audio.dynamics_snapshot",
+                                   {{"group", std::to_string(g)},
+                                    {"snapshot_id", std::to_string(in.dyn_snapshots[g])}});
+        }
+      }
+    }
+  }
+
   void JoinThreads() {
     if (init_thread_.joinable()) init_thread_.join();
     if (swap_thread_.joinable()) swap_thread_.join();
@@ -883,7 +956,7 @@ class AudioBridgeState {
   uint32_t last_snap_ = UINT32_MAX;
   int32_t last_race_mode_ = -1;
   int32_t last_homespace_mode_ = -1;
-  int32_t last_audit_snaps_[9]{-1, -1, -1, -1, -1, -1, -1, -1, -1};
+  int32_t last_audit_snaps_[10]{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
   float duck_gain_ = 1.0f;
   float last_applied_duck_ = 1.0f;
   bool have_prev_vel_ = false;

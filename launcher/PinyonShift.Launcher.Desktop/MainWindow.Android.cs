@@ -324,7 +324,7 @@ public partial class MainWindow
         IReadOnlyList<(string[] Arguments, string Message, double Percent, bool SkipNextOnSuccess)> steps)
     {
         if (_installation is null) return false;
-        ShowMode(Mode.Building);
+        ShowMode(Mode.Installing);
         Headline.Text = headline;
         Subhead.Text = subhead;
         _log.Clear();

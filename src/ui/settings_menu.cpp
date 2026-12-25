@@ -131,16 +131,28 @@ std::string Lower(std::string text) {
 // present_effect values the presenter runs through a temporal upscaler
 // provider; it falls back to FSR 1 when the provider can't run.
 bool IsTemporalEffect(std::string_view effect) {
-  return SameValue(effect, "fsr2") || SameValue(effect, "fsr3") || SameValue(effect, "dlss") ||
-         SameValue(effect, "taa");
+  return SameValue(effect, "fsr2") || SameValue(effect, "fsr3") || SameValue(effect, "fsr4") ||
+         SameValue(effect, "dlss") || SameValue(effect, "xess") || SameValue(effect, "taa") ||
+         SameValue(effect, "sgsr2");
 }
 
 std::string TemporalUpscalerLabel(std::string_view id) {
-  return SameValue(id, "fsr2")   ? "FSR 2"
-         : SameValue(id, "fsr3") ? "FSR 3"
-         : SameValue(id, "dlss") ? "DLSS"
-         : SameValue(id, "taa")  ? "NATIVE TAA"
-                                 : Upper(std::string(id));
+  return SameValue(id, "fsr2")    ? "FSR 2"
+         : SameValue(id, "fsr3")  ? "FSR 3"
+         : SameValue(id, "fsr4")  ? "FSR 4"
+         : SameValue(id, "dlss")  ? "DLSS"
+         : SameValue(id, "xess")  ? "XESS"
+         : SameValue(id, "taa")   ? "NATIVE TAA"
+         : SameValue(id, "sgsr2") ? "QUALCOMM SGSR 2"
+                                  : Upper(std::string(id));
+}
+
+std::string FrameGeneratorLabel(std::string_view id) {
+  if (SameValue(id, "fsr3")) return "FSR 3";
+  if (SameValue(id, "dlss")) return "DLSS";
+  if (SameValue(id, "lsfg")) return "LOSSLESS SCALING (LSFG)";
+  if (SameValue(id, "mvfg")) return "MOTION-VECTOR FG (2X)";
+  return Upper(std::string(id));
 }
 
 // Screens of one opening of the menu. The root screen's rows own the pages
@@ -181,6 +193,17 @@ class SettingsPages : public std::enable_shared_from_this<SettingsPages> {
   // What the renderer draws and what reaches the window, for the display
   // and graphics pages' notes.
   std::string ResolutionLine() const;
+  std::string NativeSummaryLine() const;
+  bool IsNativeRendererSelected() const {
+    return !SameValue(Unquote(Saved("pinyon_shift_native_renderer")), "xenos");
+  }
+  bool FrameGeneratorAvailable(std::string_view id) const {
+    if (!services_.frame_generators) return false;
+    for (const rex::ui::UpscalerInfo& info : services_.frame_generators()) {
+      if (SameValue(info.id, id)) return info.available;
+    }
+    return false;
+  }
   // Whether the presenter lists this temporal upscaler as able to run.
   bool TemporalUpscalerAvailable(std::string_view id) const {
     if (!services_.upscalers) return false;
@@ -368,9 +391,12 @@ std::string SettingsPages::ResolutionLine() const {
   const char* upscaler = SameValue(effect, "fsr")    ? ", FSR 1 UPSCALES TO "
                          : SameValue(effect, "fsr2") ? ", FSR 2 UPSCALES TO "
                          : SameValue(effect, "fsr3") ? ", FSR 3 UPSCALES TO "
+                         : SameValue(effect, "fsr4") ? ", FSR 4 UPSCALES TO "
                          : SameValue(effect, "dlss") ? ", DLSS UPSCALES TO "
-                         : SameValue(effect, "taa")  ? ", NATIVE TAA UPSCALES TO "
-                                                     : ", STRETCHED TO ";
+                         : SameValue(effect, "xess") ? ", XESS UPSCALES TO "
+                         : SameValue(effect, "taa")   ? ", NATIVE TAA UPSCALES TO "
+                         : SameValue(effect, "sgsr2") ? ", SGSR 2 UPSCALES TO "
+                                                      : ", STRETCHED TO ";
   // A temporal upscaler the build lacks or whose runtime didn't load runs
   // as FSR 1 (#762): say so instead of naming the one that was chosen.
   std::string unavailable;
@@ -384,6 +410,54 @@ std::string SettingsPages::ResolutionLine() const {
   return line + ", DOWNSCALED TO " + size(output_width, output_height);
 }
 
+std::string SettingsPages::NativeSummaryLine() const {
+  pinyon_shift::native_renderer::forzatech_bridge::NativeRenderUiSnapshot snap{};
+  pinyon_shift::native_renderer::forzatech_bridge::GetNativeRenderUiSnapshot(snap);
+  const auto cur =
+      services_.current_display ? services_.current_display()
+                                : rex::ui::Window::DisplayMonitorInfo{};
+  const uint32_t ow = snap.output_w ? snap.output_w : cur.desktop_width;
+  const uint32_t oh = snap.output_h ? snap.output_h : cur.desktop_height;
+  const uint32_t rw = snap.render_w ? snap.render_w : ow;
+  const uint32_t rh = snap.render_h ? snap.render_h : oh;
+  const int pct = (oh > 0u) ? int(std::lround(100.0 * double(rh) / double(oh))) : 100;
+  const double saved_hz = Number(Unquote(Saved("host_display_refresh_rate"))).value_or(0.0);
+  const int hz = int(std::lround(saved_hz > 0.0 ? saved_hz : cur.desktop_refresh_hz));
+  std::string mode = Upper(Unquote(Saved("display_mode")));
+  if (mode.empty()) mode = "BORDERLESS";
+  const std::string saved_eff = Unquote(Saved("present_effect"));
+  std::string eff = "NATIVE";
+  if (IsTemporalEffect(saved_eff)) {
+    eff = TemporalUpscalerAvailable(saved_eff) ? TemporalUpscalerLabel(saved_eff) : "FSR 1";
+  } else if (SameValue(saved_eff, "fsr")) {
+    eff = "FSR 1";
+  } else if (SameValue(saved_eff, "cas")) {
+    eff = "CAS";
+  }
+  const std::string fg = Unquote(Saved("present_frame_generation"));
+  if (!fg.empty() && !SameValue(fg, "off") && FrameGeneratorAvailable(fg)) {
+    eff += " + " + (SameValue(fg, "lsfg") ? std::string("LSFG") : FrameGeneratorLabel(fg));
+  }
+  char buf[256];
+  if (snap.vram_budget_bytes > 0u) {
+    const double used_gb = double(snap.vram_used_bytes) / (1024.0 * 1024.0 * 1024.0);
+    const double total_gb = double(snap.vram_budget_bytes) / (1024.0 * 1024.0 * 1024.0);
+    std::snprintf(buf, sizeof(buf),
+                  "%uX%u@%dHZ | REN %uX%u (%d%%) | %s | VRAM %.1f/%.1fGB",
+                  ow, oh, hz > 0 ? hz : 60, rw, rh, pct, eff.c_str(),
+                  used_gb, total_gb);
+  } else {
+#if defined(__ANDROID__)
+    std::snprintf(buf, sizeof(buf), "%uX%u@%dHZ | REN %uX%u (%d%%) | %s",
+                  ow, oh, hz > 0 ? hz : 60, rw, rh, pct, eff.c_str());
+#else
+    std::snprintf(buf, sizeof(buf), "%uX%u@%dHZ (%s) | REN %uX%u (%d%%) | %s",
+                  ow, oh, hz > 0 ? hz : 60, mode.c_str(), rw, rh, pct, eff.c_str());
+#endif
+  }
+  return std::string(buf);
+}
+
 void SettingsPages::Save() {
   if (!config_.Save()) {
     REXLOG_ERROR("Settings: could not write {}", rex::path_to_utf8(config_.path()));
@@ -392,13 +466,26 @@ void SettingsPages::Save() {
 
 std::unique_ptr<MenuScreen> SettingsPages::Display() {
   std::vector<MenuRow> rows;
+  const bool native_active = IsNativeRendererSelected();
   // An Android activity is always full screen on its one display.
 #if !defined(__ANDROID__)
-  rows.push_back(Setting("DISPLAY MODE",
-                         {{"BORDERLESS", {{"display_mode", "\"borderless\""}, {"fullscreen", "true"}}},
-                          {"EXCLUSIVE FULLSCREEN",
-                           {{"display_mode", "\"fullscreen\""}, {"fullscreen", "true"}}},
-                          {"WINDOWED", {{"display_mode", "\"windowed\""}, {"fullscreen", "false"}}}}));
+  {
+    const size_t mode_idx = rows.size();
+    MenuRow mode_row = Setting(
+        "DISPLAY MODE",
+        {{"BORDERLESS", {{"display_mode", "\"borderless\""}, {"fullscreen", "true"}}},
+         {"EXCLUSIVE FULLSCREEN",
+          {{"display_mode", "\"fullscreen\""}, {"fullscreen", "true"}}},
+         {"WINDOWED", {{"display_mode", "\"windowed\""}, {"fullscreen", "false"}}}});
+    auto base_adjust = std::move(mode_row.adjust);
+    mode_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), mode_idx](int dir) {
+      base(dir);
+      auto next = self->Display();
+      next->SetFocus(mode_idx);
+      self->host_ui_.ReplaceTop(std::move(next));
+    };
+    rows.push_back(std::move(mode_row));
+  }
   {
     std::vector<Choice> monitors = {{"DEFAULT", {{"monitor", "0"}}}};
     const auto displays = services_.enumerate_displays
@@ -438,32 +525,35 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
     }
     rows.push_back(Setting("REFRESH RATE", std::move(rates)));
   }
-  std::vector<Choice> sizes = {{"DEFAULT", {{"window_width", "0"}, {"window_height", "0"}}}};
-  for (const auto& [width, height] : {std::pair{1280, 720}, std::pair{1600, 900},
-                                      std::pair{1920, 1080}, std::pair{2560, 1440},
-                                      std::pair{3440, 1440}, std::pair{3840, 2160}}) {
-    sizes.push_back({std::to_string(width) + "X" + std::to_string(height),
-                     {{"window_width", std::to_string(width)},
-                      {"window_height", std::to_string(height)}}});
+  if (SameValue(Unquote(Saved("display_mode")), "windowed")) {
+    std::vector<Choice> sizes = {{"DEFAULT", {{"window_width", "0"}, {"window_height", "0"}}}};
+    for (const auto& [width, height] : {std::pair{1280, 720}, std::pair{1600, 900},
+                                        std::pair{1920, 1080}, std::pair{2560, 1440},
+                                        std::pair{3440, 1440}, std::pair{3840, 2160}}) {
+      sizes.push_back({std::to_string(width) + "X" + std::to_string(height),
+                       {{"window_width", std::to_string(width)},
+                        {"window_height", std::to_string(height)}}});
+    }
+    rows.push_back(Setting("WINDOW SIZE", std::move(sizes)));
   }
-  rows.push_back(Setting("WINDOW SIZE", std::move(sizes)));
 #endif
-  // Letterbox keeps the guest's aspect with bars, crop fills the window by
-  // cutting into the title's overscan margin, stretch fills it by scaling.
-  rows.push_back(Setting("ASPECT RATIO",
-                         {{"LETTERBOX", {{"present_letterbox", "true"},
-                                         {"present_allow_overscan_cutoff", "false"}}},
-                          {"CROP", {{"present_letterbox", "true"},
-                                    {"present_allow_overscan_cutoff", "true"}}},
-                          {"STRETCH", {{"present_letterbox", "false"},
-                                       {"present_allow_overscan_cutoff", "false"}}}}));
-  // Hor+ (NP-4.4): the title renders the window's wider aspect into its 16:9
-  // image, stretched to fill the window; the HUD stretches with it.
-  rows.push_back(Setting("ULTRAWIDE",
-                         {{"OFF", {{"pinyon_shift_hor_plus", "false"}}},
-                          {"WIDER VIEW", {{"pinyon_shift_hor_plus", "true"},
-                                          {"present_letterbox", "false"},
-                                          {"present_allow_overscan_cutoff", "false"}}}}));
+  // Legacy Xenos aspect/ultrawide stretch controls: Native ForzaTech computes
+  // true square-pixel aspect automatically (and exposes ASPECT RATIO in
+  // F6 > GRAPHICS), so hide these to avoid conflicting aspect settings.
+  if (!native_active) {
+    rows.push_back(Setting("ASPECT RATIO",
+                           {{"LETTERBOX", {{"present_letterbox", "true"},
+                                           {"present_allow_overscan_cutoff", "false"}}},
+                            {"CROP", {{"present_letterbox", "true"},
+                                      {"present_allow_overscan_cutoff", "true"}}},
+                            {"STRETCH", {{"present_letterbox", "false"},
+                                         {"present_allow_overscan_cutoff", "false"}}}}));
+    rows.push_back(Setting("ULTRAWIDE",
+                           {{"OFF", {{"pinyon_shift_hor_plus", "false"}}},
+                            {"WIDER VIEW", {{"pinyon_shift_hor_plus", "true"},
+                                            {"present_letterbox", "false"},
+                                            {"present_allow_overscan_cutoff", "false"}}}}));
+  }
   // Every camera's vertical field of view, applied at once (NP-4.4).
   {
     std::vector<Choice> fov;
@@ -527,12 +617,9 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
     }
     rows.push_back(Setting("VSYNC MODE", std::move(vsync_choices)));
   }
-  // How the rendered image is scaled to the window: FSR 1 and CAS keep 2x
-  // on a 4K display and 3x on 1440p sharp where bilinear blurs. The page's
-  // note gives both sizes. Temporal upscalers (UP-8.1) are offered when
-  // their runtime loaded, or while one is set; they use the game's depth,
-  // motion and a jittered scene, and RESOLUTION SCALE is their render size.
-  {
+  // Legacy Xenos scaling & sharpening controls: when Native ForzaTech owns 3D,
+  // F6 > GRAPHICS owns the unified UPSCALER + QUALITY + SHARPENING + FRAME GEN block.
+  if (!native_active) {
     std::vector<Choice> scaling = {{"BILINEAR", {{"present_effect", "\"bilinear\""}}},
                                    {"CAS", {{"present_effect", "\"cas\""}}},
                                    {"FSR 1", {{"present_effect", "\"fsr\""}}}};
@@ -561,14 +648,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
                          {{"present_effect", "\"" + Lower(saved_effect) + "\""}}});
     }
     rows.push_back(Setting("OUTPUT SCALING", std::move(scaling)));
+    rows.push_back(Setting("SHARPENING", {{"OFF", {{"present_fsr_sharpness_reduction", "2.0"}}},
+                                          {"LOW", {{"present_fsr_sharpness_reduction", "1.0"}}},
+                                          {"MEDIUM", {{"present_fsr_sharpness_reduction", "0.5"}}},
+                                          {"HIGH", {{"present_fsr_sharpness_reduction", "0.2"}}},
+                                          {"MAX", {{"present_fsr_sharpness_reduction", "0.0"}}}}));
   }
-  // FSR 1's RCAS and the temporal upscalers' own sharpening, in stops of
-  // reduction (the temporal sharpness is 1 - reduction / 2).
-  rows.push_back(Setting("SHARPENING", {{"OFF", {{"present_fsr_sharpness_reduction", "2.0"}}},
-                                        {"LOW", {{"present_fsr_sharpness_reduction", "1.0"}}},
-                                        {"MEDIUM", {{"present_fsr_sharpness_reduction", "0.5"}}},
-                                        {"HIGH", {{"present_fsr_sharpness_reduction", "0.2"}}},
-                                        {"MAX", {{"present_fsr_sharpness_reduction", "0.0"}}}}));
   // HDR output (#417, #442): the image on an HDR (scRGB) swapchain with its
   // white at the paper white, so an HDR desktop does not wash it out, and the
   // scene's highlights (not the HUD or menus) expanded towards the display's
@@ -634,22 +719,21 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
     }
     rows.push_back(Setting("FRAME RATE", std::move(rates)));
   }
-  // UP-8.2: a generated frame after each real one. The game then renders at
-  // most half the refresh (UP-4.2), so a 60 Hz display shows 30 real frames
-  // and 30 generated ones. Offered only where it has run (Windows, Linux and
-  // the Steam Deck); elsewhere present_frame_generation still takes it.
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+  // Under Native ForzaTech, FRAME GENERATION lives next to UPSCALER in
+  // F6 > GRAPHICS so scaling and frame gen stay in one place with zero duplicates.
+#if defined(_WIN32) || defined(__linux__) || defined(__ANDROID__)
   const bool frame_generation_tested = true;
 #else
   const bool frame_generation_tested = false;
 #endif
-  if (services_.frame_generators && frame_generation_tested) {
+  if (!native_active && services_.frame_generators && frame_generation_tested) {
     std::vector<Choice> generators = {{"OFF", {{"present_frame_generation", "\"off\""}}}};
     const std::string saved = Unquote(Saved("present_frame_generation"));
     for (const rex::ui::UpscalerInfo& info : services_.frame_generators()) {
       if (info.available || SameValue(saved, info.id)) {
-        generators.push_back({SameValue(info.id, "fsr3") ? std::string("FSR 3") : Upper(info.id),
-                              {{"present_frame_generation", "\"" + info.id + "\""}}});
+        std::string label = FrameGeneratorLabel(info.id);
+        if (!info.available) label += " (UNAVAILABLE)";
+        generators.push_back({std::move(label), {{"present_frame_generation", "\"" + info.id + "\""}}});
       }
     }
     if (generators.size() > 1) {
@@ -657,7 +741,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
     }
   }
   rows.push_back(Page("HUD", &SettingsPages::Hud));
-  auto note = [this, restart = RestartNote(rows)] {
+  auto note = [this, native_active, restart = RestartNote(rows)] {
     const std::string pending = restart ? restart() : std::string();
     if (!pending.empty()) {
       return pending;
@@ -673,16 +757,21 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
         !rex::ui::vulkan::GetHdrOutputState().offered) {
       return std::string("HDR NEEDS HDR TURNED ON FOR THIS DISPLAY");
     }
-    if (!SameValue(Unquote(Saved("present_frame_generation")), "off")) {
-      // Below about 50 real frames a second the generated ones show their
-      // errors and the input lag grows (AMD's and NVIDIA's guidance).
-      const auto refresh = Number(Unquote(Saved("video_mode_refresh_rate")));
-      if (refresh && *refresh > 0 && *refresh < 100) {
-        return "FRAME GENERATION: THE GAME RENDERS " + std::to_string(int(*refresh / 2 + 0.5)) +
+    const std::string fg = Unquote(Saved("present_frame_generation"));
+    if (!fg.empty() && !SameValue(fg, "off") && FrameGeneratorAvailable(fg)) {
+      if (SameValue(Unquote(Saved("present_vsync_mode")), "mailbox")) {
+        return std::string("FRAME GENERATION USES FIFO INSTEAD OF MAILBOX");
+      }
+      const auto cur = services_.current_display ? services_.current_display()
+                                                 : rex::ui::Window::DisplayMonitorInfo{};
+      const double saved_hz = Number(Unquote(Saved("host_display_refresh_rate"))).value_or(0.0);
+      const double hz = saved_hz > 0.0 ? saved_hz : cur.desktop_refresh_hz;
+      if (hz > 0.0 && hz < 100.0) {
+        return "FRAME GENERATION: THE GAME RENDERS " + std::to_string(int(hz / 2.0 + 0.5)) +
                " FPS, BEST ON 100 HZ AND FASTER";
       }
     }
-    return ResolutionLine();
+    return native_active ? NativeSummaryLine() : ResolutionLine();
   };
   return std::make_unique<MenuScreen>("DISPLAY", std::move(rows), std::move(note));
 }
@@ -803,102 +892,14 @@ std::unique_ptr<MenuScreen> SettingsPages::HdrCalibration() {
 
 std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
   std::vector<MenuRow> rows;
-  // PB-5: whole setups at once; any other combination reads CUSTOM. All
-  // render on Vulkan with the split GPU commands thread.
+  const bool native_active = !SameValue(Unquote(Saved("pinyon_shift_native_renderer")), "xenos");
+
 #if defined(__ANDROID__)
-  // AP-7.5: a handheld renders at 1x (AP-2.5) and trades frame rate for
-  // battery and heat. QUALITY 30 is the Xbox 360's own rate (the guest
-  // vblank at 60 Hz) with the game's 4x MSAA and shadows; SMOOTH 60 doubles
-  // it with 2X MSAA and no shadows: on the Odin 2 Portal (Turnip Gen8 V37)
-  // that holds 60 fps in free roam (p95 16.9 ms, about 15.4 ms of GPU a
-  // frame since the EDRAM passes were specialized), where 4x with shadows
-  // takes about 26 ms. Both draw FH1's tiles in one pass and
-  // redraw the reflection cubemap at a quarter of the game's rate (no
-  // visible change), scale to the panel bilinearly and keep the game's own
-  // anisotropic filtering: FSR 1 at the panel's 2400x1504 cost 1.4 ms a
-  // frame and forced 4x anisotropy 0.4 ms, measured by alternating each in
-  // one run.
-  // ULTRA LOW 30 (#515), for entry-level phones: QUALITY 30's rate without
-  // MSAA or shadows, and textures at most 256 texels across (TEXTURE SIZE).
-  rows.push_back(Setting("GRAPHICS PRESET",
-                         {{"ULTRA LOW 30",
-                           {{"gpu_backend", "\"vulkan\""},
-                            {"gpu_record_thread", "true"},
-                            {"draw_resolution_scale_x", "1"},
-                            {"draw_resolution_scale_y", "1"},
-                            {"present_effect", "\"bilinear\""},
-                            {"anisotropic_override", "-1"},
-                            {"fh1_msaa_single_sample", "true"},
-                            {"fh1_msaa_2x", "false"},
-                            {"fh1_untile_predicated_tiling", "true"},
-                            {"pinyon_shift_fh1_env_map_rate", "0.25"},
-                            {"pinyon_shift_fh1_shadows", "false"},
-                            {"vulkan_texture_max_size", "256"},
-                            {"host_present_fps_limit", "0"},
-                            {"pinyon_shift_fh1_render_fps_limit", "30"}}},
-                          {"QUALITY 30",
-                           {{"gpu_backend", "\"vulkan\""},
-                            {"gpu_record_thread", "true"},
-                            {"draw_resolution_scale_x", "1"},
-                            {"draw_resolution_scale_y", "1"},
-                            {"present_effect", "\"bilinear\""},
-                            {"anisotropic_override", "-1"},
-                            {"fh1_msaa_single_sample", "false"},
-                            {"fh1_msaa_2x", "false"},
-                            {"fh1_untile_predicated_tiling", "true"},
-                            {"pinyon_shift_fh1_env_map_rate", "0.25"},
-                            {"pinyon_shift_fh1_shadows", "true"},
-                            {"vulkan_texture_max_size", "0"},
-                            {"host_present_fps_limit", "0"},
-                            {"pinyon_shift_fh1_render_fps_limit", "30"}}},
-                          {"SMOOTH 60",
-                           {{"gpu_backend", "\"vulkan\""},
-                            {"gpu_record_thread", "true"},
-                            {"draw_resolution_scale_x", "1"},
-                            {"draw_resolution_scale_y", "1"},
-                            {"present_effect", "\"bilinear\""},
-                            {"anisotropic_override", "-1"},
-                            {"fh1_msaa_single_sample", "false"},
-                            {"fh1_msaa_2x", "true"},
-                            {"fh1_untile_predicated_tiling", "true"},
-                            {"pinyon_shift_fh1_env_map_rate", "0.25"},
-                            {"pinyon_shift_fh1_shadows", "false"},
-                            {"vulkan_texture_max_size", "0"},
-                            {"host_present_fps_limit", "0"},
-                            {"pinyon_shift_fh1_render_fps_limit", "60"}}}}));
-  // The game's 4x MSAA is most of a handheld GPU's frame: off, edges are
-  // harder and the frame much cheaper.
-  // Labelled apart from the FXAA row (POST-PROCESS AA) below.
-  // 2X stores the game's 4x surfaces with two samples each (Vulkan): on the
-  // Odin 2 Portal 16.2 ms of GPU a frame against 18.7 at 4X and 15.2 OFF.
-  rows.push_back(Setting("MSAA", {{"4X", {{"fh1_msaa_single_sample", "false"},
-                                          {"fh1_msaa_2x", "false"}}},
-                                  {"2X", {{"fh1_msaa_single_sample", "false"},
-                                          {"fh1_msaa_2x", "true"}}},
-                                  {"OFF", {{"fh1_msaa_single_sample", "true"}}}}));
-  // COARSE shades the scene and the shadow mask once per 2x2 pixels
-  // (VK_KHR_fragment_shading_rate; alpha-to-coverage draws stay per pixel,
-  // alpha-tested foliage steps its edges by the block): surfaces a little
-  // softer, geometry edges unchanged. On the Odin 2 Portal about 1.1 ms of
-  // GPU a frame at 1x with shadows and 2 ms at 4X, foliage 0.25 ms more.
-  // Applies on the next frame.
-  rows.push_back(Setting(
-      "SCENE SHADING",
-      {{"FULL", {{"fh1_coarse_shading", "\"\""}, {"fh1_coarse_shading_alpha_test", "false"}}},
-       {"COARSE",
-        {{"fh1_coarse_shading", "\"1024/32/4x/d1+0/32/4x/c3=2x2,0/16/1x/d1+720/16/1x/c0=2x2\""},
-         {"fh1_coarse_shading_alpha_test", "true"}}}}));
-  // FAST samples the game's gamma textures through sRGB views instead of
-  // converting them with the console's curve in every shader: terrain and
-  // foliage a little darker, about 0.4 ms of GPU a frame on the Odin 2
-  // Portal with shadows. Applies at the next start.
-  rows.push_back(Setting("TEXTURE GAMMA", {{"ACCURATE", {{"texture_gamma_host_srgb", "false"}}},
-                                           {"FAST", {{"texture_gamma_host_srgb", "true"}}}}));
-  // The Vulkan driver loaded at the next start: AUTO is the one recommended
-  // for the GPU (Mesa Turnip Gen8 V37, bundled, on Adreno 7xx), SYSTEM the
-  // device's own, and every package under state/drivers (bundled or
-  // imported) by its folder name.
-  {
+  auto append_android_driver_rows = [&]() {
+    // The Vulkan driver loaded at the next start: AUTO is the one recommended
+    // for the GPU (turnip-shift-v1, bundled, on Adreno 7xx/8xx), SYSTEM the
+    // device's own, and every package under state/drivers (bundled or
+    // imported) by its folder name.
     std::vector<Choice> drivers = {{"AUTO", {{"android_gpu_driver", "\"auto\""}}},
                                    {"SYSTEM", {{"android_gpu_driver", "\"\""}}}};
     if (const char* root = std::getenv("REX_ANDROID_DRIVERS_DIR")) {
@@ -915,109 +916,13 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       }
     }
     rows.push_back(Setting("GPU DRIVER", std::move(drivers)));
-    // An adrenotools package (.zip with meta.json and the driver .so) from
-    // the system's file picker, unpacked into state/drivers; it then shows
-    // in GPU DRIVER the next time this page opens.
     MenuRow import;
     import.label = "IMPORT DRIVER (.ZIP)";
     import.activate = [] { rex::ui::vulkan::CallAndroidActivityMethod("importGpuDriver"); };
     rows.push_back(std::move(import));
-  }
-#else
-  // LOW-SPEC 60 and BALANCED 40 (LS-1.1, LS-1.6) choose the cheapest
-  // workload on purpose for weaker machines: the console's own resolution,
-  // no MSAA (a quarter of the target memory and much of a small GPU's frame),
-  // bilinear output, the game's own filtering and no FXAA. The game's rate
-  // sets every CPU cost, so 60 is half the work a second of 120 and 40 a
-  // third; 40 paces evenly on 120 Hz displays and the Steam Deck's 40 Hz mode.
-  // Every preset clears the presentation limit, so the frames the game
-  // renders are the frames shown.
-  // ULTRA LOW 30 (#515) is for machines below that: also no shadows (about
-  // 6 ms a frame on the Odin 2 Portal), the reflection cubemap at a quarter
-  // rate, the scene's three tiles in one pass (about 3 ms on the Odin),
-  // textures at most 256 texels across (TEXTURE SIZE, for small video
-  // memory), and 30 fps, the console's own rate and half the CPU work of 60.
-  // The other presets set those four back to the desktop defaults, so
-  // leaving ULTRA LOW does not keep them.
-  // The scene's tiles in one pass cost the RTX 4080 about 1.1 ms a frame at
-  // a 240 limit, where the GPU decoder sets the frame (so PERFORMANCE 120
-  // keeps them tiled), but took 2.5-3 ms of CPU a frame off the Steam
-  // Deck's GPU recorder and submission threads at 60 (#1071), so the other
-  // presets keep it on on Linux.
-#if defined(__linux__)
-  static constexpr const char* kSinglePassScene = "true";
-#else
-  static constexpr const char* kSinglePassScene = "false";
-#endif
-  // Pixel shader translation for weak GPUs: texture signedness as
-  // specialization constants, implicit LOD for computed-LOD 2D fetches, and
-  // the 0 * x = 0 rule only where a product is NaN. On blindvac's UHD 620
-  // (LOW-SPEC 60, fh1-race-sync, one A/B/B/A set) GPU time on the same menu
-  // screens fell 26-32 % (72-75 to 53-55 ms, 60-63 to 42 ms) and the race's
-  // heavy frames from 86 to 64 ms, with no visible change; on the RTX 4080
-  // fast math and implicit LOD were within noise (PERFORMANCE_BACKLOG PB-1.8).
-  // So the cheap presets turn them on (Windows, where they were measured)
-  // and the others set the SDK's defaults back.
-#if defined(__APPLE__)
-  static constexpr const char* kShaderMathDefault = "true";
-#else
-  static constexpr const char* kShaderMathDefault = "false";
-#endif
-#if defined(_WIN32)
-  static constexpr const char* kCheapShaderMath = "true";
-  static constexpr const char* kCheapImplicitLod = "true";
-#else
-  static constexpr const char* kCheapShaderMath = kShaderMathDefault;
-  static constexpr const char* kCheapImplicitLod = "false";
-#endif
-  const auto preset = [](const char* scale, const char* effect, const char* msaa_off,
-                         const char* fps,
-                         std::vector<std::pair<std::string, std::string>> extra = {}) {
-    std::vector<std::pair<std::string, std::string>> values = {
-        {"gpu_backend", "\"vulkan\""},
-        {"gpu_record_thread", "true"},
-        {"draw_resolution_scale_x", scale},
-        {"draw_resolution_scale_y", scale},
-        {"present_effect", effect},
-        {"fh1_msaa_single_sample", msaa_off},
-        {"fh1_msaa_2x", "false"},
-        {"host_present_fps_limit", "0"},
-        {"pinyon_shift_fh1_render_fps_limit", fps},
-        {"pinyon_shift_fh1_shadows", "true"},
-        {"pinyon_shift_fh1_env_map_rate", "1"},
-        {"fh1_untile_predicated_tiling", kSinglePassScene},
-        {"vulkan_texture_max_size", "0"},
-        {"pinyon_shift_lod_distance_scale", "1"},
-        {"spirv_specialize_texture_signs", kShaderMathDefault},
-        {"spirv_fast_pixel_math", kShaderMathDefault},
-        {"spirv_implicit_lod_2d", "false"}};
-    for (auto& [name, value] : extra) {
-      const auto it = std::find_if(values.begin(), values.end(),
-                                   [&](const auto& setting) { return setting.first == name; });
-      if (it != values.end()) {
-        it->second = value;
-      } else {
-        values.emplace_back(name, value);
-      }
-    }
-    return values;
   };
-  // The cheap presets pick coarser model LODs at half the distance (with
-  // native scene culling): on the Deck race 4-15 % fewer draws and up to
-  // 0.45 ms less recorder time, with no visible change in captures.
-  const std::vector<std::pair<std::string, std::string>> cheapest = {
-      {"anisotropic_override", "-1"},
-      {"swap_post_effect", "\"none\""},
-      {"pinyon_shift_lod_distance_scale", "2"},
-      {"spirv_specialize_texture_signs", kCheapShaderMath},
-      {"spirv_fast_pixel_math", kCheapShaderMath},
-      {"spirv_implicit_lod_2d", kCheapImplicitLod}};
-  auto ultra_low = cheapest;
-  ultra_low.insert(ultra_low.end(), {{"pinyon_shift_fh1_shadows", "false"},
-                                     {"pinyon_shift_fh1_env_map_rate", "0.25"},
-                                     {"fh1_untile_predicated_tiling", "true"},
-                                     {"vulkan_texture_max_size", "256"}});
-  const bool native_active = !SameValue(Unquote(Saved("pinyon_shift_native_renderer")), "xenos");
+#endif
+
   {
     MenuRow renderer_row = Setting(
         "3D RENDERER",
@@ -1034,20 +939,41 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
   }
 
   if (native_active) {
+    // Hardware-tier one-click recommended defaults (for both Android & desktop).
+    if (services_.recommended_preset) {
+      const auto preset = services_.recommended_preset();
+      const size_t rec_idx = rows.size();
+      MenuRow rec_row;
+      rec_row.label = "RECOMMENDED DEFAULTS";
+      rec_row.value = [label = std::string(preset.tier_label)] { return label; };
+      rec_row.activate = [self = shared_from_this(), preset, rec_idx] {
+        pinyon_shift::platform::ApplyHardwarePresetNow(preset, self->config_);
+        auto next = self->Graphics();
+        next->SetFocus(rec_idx);
+        self->host_ui_.ReplaceTop(std::move(next));
+      };
+      rows.push_back(std::move(rec_row));
+    }
+
     const std::string saved_eff = Unquote(Saved("present_effect"));
-    const bool temporal_aa_active = SameValue(saved_eff, "dlss") || SameValue(saved_eff, "fsr2") ||
-                                    SameValue(saved_eff, "fsr3") || SameValue(saved_eff, "taa");
+    const bool temporal_aa_active =
+        IsTemporalEffect(saved_eff) && TemporalUpscalerAvailable(saved_eff);
     const std::string managed_label =
-        "MANAGED (" + Upper(saved_eff.empty() ? "UPSCALER" : saved_eff) + ")";
+        "MANAGED (" + TemporalUpscalerLabel(saved_eff.empty() ? "UPSCALER" : saved_eff) + ")";
 
     // 1. Target Output Resolution (replaces legacy 1X..4X Xenos Resolution Scale!)
     {
       std::vector<Choice> targets = {
-          {"DESKTOP / NATIVE",
-           {{"pinyon_shift_native_target_width", "0"},
-            {"pinyon_shift_native_target_height", "0"}}}};
+          {
+#if defined(__ANDROID__)
+              "PANEL / NATIVE",
+#else
+              "DESKTOP / NATIVE",
+#endif
+              {{"pinyon_shift_native_target_width", "0"},
+               {"pinyon_shift_native_target_height", "0"}}}};
       std::vector<std::pair<uint32_t, uint32_t>> res_list = {
-          {1280, 720}, {1920, 1080}, {2560, 1440}, {2560, 1600},
+          {1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {2560, 1600},
           {3440, 1440}, {3840, 2160}, {5120, 1440}};
       if (services_.current_display) {
         const auto cur = services_.current_display();
@@ -1131,6 +1057,61 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       }
       rows.push_back(Setting("RENDER SCALE", std::move(pcts)));
     }
+    if (SameValue(saved_eff, "dlss") && TemporalUpscalerAvailable("dlss")) {
+      rows.push_back(Setting("DLSS PRESET",
+                             {{"AUTO (DLSS 4.5)", {{"present_dlss_preset", "\"auto\""}}},
+                              {"K (GEN-1 FAST)", {{"present_dlss_preset", "\"k\""}}},
+                              {"M (GEN-2 PERF)", {{"present_dlss_preset", "\"m\""}}},
+                              {"L (GEN-2 ULTRA)", {{"present_dlss_preset", "\"l\""}}},
+                              {"J", {{"present_dlss_preset", "\"j\""}}},
+                              {"DRIVER DEFAULT", {{"present_dlss_preset", "\"default\""}}}}));
+    }
+    if (!saved_eff.empty() && !SameValue(saved_eff, "bilinear")) {
+      rows.push_back(Setting("SHARPENING",
+                             {{"OFF", {{"present_fsr_sharpness_reduction", "2.0"}}},
+                              {"LOW", {{"present_fsr_sharpness_reduction", "1.0"}}},
+                              {"MEDIUM", {{"present_fsr_sharpness_reduction", "0.5"}}},
+                              {"HIGH", {{"present_fsr_sharpness_reduction", "0.2"}}},
+                              {"MAX", {{"present_fsr_sharpness_reduction", "0.0"}}}}));
+    }
+
+    // 2b. Frame Generation (single home under Native across desktop & Android:
+    // only providers confirmed available on this system).
+#if defined(_WIN32) || defined(__linux__) || defined(__ANDROID__)
+    if (services_.frame_generators) {
+      std::vector<Choice> generators = {{"OFF", {{"present_frame_generation", "\"off\""}}}};
+      const std::string saved_fg = Unquote(Saved("present_frame_generation"));
+      for (const rex::ui::UpscalerInfo& info : services_.frame_generators()) {
+        if (info.available || SameValue(saved_fg, info.id)) {
+          std::string label = FrameGeneratorLabel(info.id);
+          if (!info.available) label += " (UNAVAILABLE)";
+          generators.push_back(
+              {std::move(label), {{"present_frame_generation", "\"" + info.id + "\""}}});
+        }
+      }
+      if (generators.size() > 1) {
+        const size_t fg_idx = rows.size();
+        MenuRow fg_row = Setting("FRAME GENERATION", std::move(generators));
+        auto base_adjust = std::move(fg_row.adjust);
+        fg_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), fg_idx](int dir) {
+          base(dir);
+          auto next = self->Graphics();
+          next->SetFocus(fg_idx);
+          self->host_ui_.ReplaceTop(std::move(next));
+        };
+        rows.push_back(std::move(fg_row));
+      }
+      if (SameValue(saved_fg, "lsfg") && FrameGeneratorAvailable("lsfg")) {
+        rows.push_back(Setting("LSFG MODE",
+                               {{"QUALITY", {{"present_lsfg_performance", "false"}}},
+                                {"PERFORMANCE", {{"present_lsfg_performance", "true"}}}}));
+        rows.push_back(Setting("LSFG FLOW SCALE",
+                               {{"50% (FAST)", {{"present_lsfg_flow_scale", "0.5"}}},
+                                {"75% (BALANCED)", {{"present_lsfg_flow_scale", "0.75"}}},
+                                {"100% (NATIVE)", {{"present_lsfg_flow_scale", "1.0"}}}}));
+      }
+    }
+#endif
 
     // 3. Quality Preset (Retail Pure / Low / Medium / High / Ultra / Custom)
     {
@@ -1152,18 +1133,30 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       rows.push_back(std::move(q_row));
     }
 
-    // 4. Smart AA Coupling (MSAA + Post-Process AA managed when temporal upscaler owns AA)
+    // 4. Smart AA Coupling (MSAA + Post-Process AA together, both managed when
+    // a temporal upscaler owns anti-aliasing).
     if (temporal_aa_active) {
       MenuRow msaa_locked;
       msaa_locked.label = "MSAA";
       msaa_locked.value = [managed_label] { return managed_label; };
       msaa_locked.enabled = [] { return false; };
       rows.push_back(std::move(msaa_locked));
+
+      MenuRow ppaa_locked;
+      ppaa_locked.label = "POST-PROCESS AA";
+      ppaa_locked.value = [managed_label] { return managed_label; };
+      ppaa_locked.enabled = [] { return false; };
+      rows.push_back(std::move(ppaa_locked));
     } else {
       rows.push_back(Setting("MSAA",
                              {{"1X", {{"pinyon_shift_native_renderer_msaa", "1"}}},
                               {"2X", {{"pinyon_shift_native_renderer_msaa", "2"}}},
                               {"4X", {{"pinyon_shift_native_renderer_msaa", "4"}}}}));
+      rows.push_back(Setting("POST-PROCESS AA",
+                             {{"OFF", {{"swap_post_effect", "\"none\""}}},
+                              {"FXAA", {{"swap_post_effect", "\"fxaa\""}}},
+                              {"FXAA EXTREME", {{"swap_post_effect", "\"fxaa_extreme\""}}},
+                              {"SMAA 1X", {{"swap_post_effect", "\"smaa\""}}}}));
     }
 
     rows.push_back(Setting("ANISOTROPIC FILTERING",
@@ -1181,10 +1174,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                             {"3", {{"pinyon_shift_native_renderer_shadow_cascades", "3"}}}}));
     rows.push_back(Toggle("BLOOM", "pinyon_shift_native_bloom"));
     rows.push_back(Toggle("DEPTH OF FIELD", "pinyon_shift_native_dof"));
+#if !defined(__ANDROID__)
     rows.push_back(Setting("RAY TRACING",
                            {{"OFF", {{"pinyon_shift_native_renderer_rt", "0"}}},
                             {"HYBRID", {{"pinyon_shift_native_renderer_rt", "1"}}},
                             {"PATH TRACE", {{"pinyon_shift_native_renderer_rt", "2"}}}}));
+#endif
 
     // Granular Native graphics knobs (auto-switch preset to CUSTOM when adjusted).
     auto add_custom_setting = [&](const char* label, std::vector<Choice> choices) {
@@ -1255,20 +1250,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                           {"ON", {{"pinyon_shift_native_hex_tiling", "true"}}}});
     }
 
-    if (temporal_aa_active) {
-      MenuRow ppaa_locked;
-      ppaa_locked.label = "POST-PROCESS AA";
-      ppaa_locked.value = [managed_label] { return managed_label; };
-      ppaa_locked.enabled = [] { return false; };
-      rows.push_back(std::move(ppaa_locked));
-    } else {
-      rows.push_back(Setting("POST-PROCESS AA",
-                             {{"OFF", {{"swap_post_effect", "\"none\""}}},
-                              {"FXAA", {{"swap_post_effect", "\"fxaa\""}}},
-                              {"FXAA EXTREME", {{"swap_post_effect", "\"fxaa_extreme\""}}},
-                              {"SMAA 1X", {{"swap_post_effect", "\"smaa\""}}}}));
-    }
-    // Colour LUT rows (shared)
+    // Colour LUT (LUT STRENGTH shown only when a LUT is active)
     {
       std::vector<Choice> luts = {{"OFF", {{"scene_lut_path", "\"\""}}}};
       std::vector<std::filesystem::path> files;
@@ -1288,13 +1270,24 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
         luts.push_back({Upper(rex::path_to_utf8(file.stem())),
                         {{"scene_lut_path", config::Quote(path)}}});
       }
-      rows.push_back(Setting("COLOUR LUT", std::move(luts)));
-      std::vector<Choice> strengths;
-      for (int strength : {25, 50, 75, 100}) {
-        strengths.push_back(
-            {std::to_string(strength) + "%", {{"scene_lut_strength", std::to_string(strength)}}});
+      const size_t lut_idx = rows.size();
+      MenuRow lut_row = Setting("COLOUR LUT", std::move(luts));
+      auto base_adjust = std::move(lut_row.adjust);
+      lut_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), lut_idx](int dir) {
+        base(dir);
+        auto next = self->Graphics();
+        next->SetFocus(lut_idx);
+        self->host_ui_.ReplaceTop(std::move(next));
+      };
+      rows.push_back(std::move(lut_row));
+      if (!Unquote(Saved("scene_lut_path")).empty()) {
+        std::vector<Choice> strengths;
+        for (int strength : {25, 50, 75, 100}) {
+          strengths.push_back(
+              {std::to_string(strength) + "%", {{"scene_lut_strength", std::to_string(strength)}}});
+        }
+        rows.push_back(Setting("LUT STRENGTH", std::move(strengths)));
       }
-      rows.push_back(Setting("LUT STRENGTH", std::move(strengths)));
     }
 
     const size_t compare_idx = rows.size();
@@ -1321,40 +1314,147 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                               {"50%", {{"pinyon_shift_native_renderer_compare_split", "0.5"}}},
                               {"75%", {{"pinyon_shift_native_renderer_compare_split", "0.75"}}}}));
     }
+#if defined(__ANDROID__)
+    append_android_driver_rows();
+#endif
     auto note = [this, restart = RestartNote(rows)] {
       const std::string pending = restart ? restart() : std::string();
       if (!pending.empty()) return pending;
-      pinyon_shift::native_renderer::forzatech_bridge::NativeRenderUiSnapshot snap{};
-      pinyon_shift::native_renderer::forzatech_bridge::GetNativeRenderUiSnapshot(snap);
-      const auto cur =
-          services_.current_display ? services_.current_display()
-                                    : rex::ui::Window::DisplayMonitorInfo{};
-      const uint32_t ow = snap.output_w ? snap.output_w : cur.desktop_width;
-      const uint32_t oh = snap.output_h ? snap.output_h : cur.desktop_height;
-      const uint32_t rw = snap.render_w ? snap.render_w : ow;
-      const uint32_t rh = snap.render_h ? snap.render_h : oh;
-      const int pct = (oh > 0u) ? int(std::lround(100.0 * double(rh) / double(oh))) : 100;
-      const int hz = int(std::lround(cur.desktop_refresh_hz));
-      std::string mode = Upper(Unquote(Saved("display_mode")));
-      if (mode.empty()) mode = "BORDERLESS";
-      std::string eff = Upper(Unquote(Saved("present_effect")));
-      if (eff.empty() || eff == "BILINEAR") eff = "NATIVE";
-      char buf[256];
-      if (snap.vram_budget_bytes > 0u) {
-        const double used_gb = double(snap.vram_used_bytes) / (1024.0 * 1024.0 * 1024.0);
-        const double total_gb = double(snap.vram_budget_bytes) / (1024.0 * 1024.0 * 1024.0);
-        std::snprintf(buf, sizeof(buf),
-                      "OUT %uX%u @ %dHZ (%s) | REN %uX%u (%d%%) | %s | VRAM %.1f / %.1f GB",
-                      ow, oh, hz > 0 ? hz : 60, mode.c_str(), rw, rh, pct, eff.c_str(),
-                      used_gb, total_gb);
-      } else {
-        std::snprintf(buf, sizeof(buf), "OUT %uX%u @ %dHZ (%s) | REN %uX%u (%d%%) | %s",
-                      ow, oh, hz > 0 ? hz : 60, mode.c_str(), rw, rh, pct, eff.c_str());
-      }
-      return std::string(buf);
+#if defined(__ANDROID__)
+      const std::string& driver = rex::ui::vulkan::LoadedAndroidGpuDriver();
+      return NativeSummaryLine() + " | DRV " +
+             (driver.empty() ? std::string("SYSTEM") : Upper(driver));
+#else
+      return NativeSummaryLine();
+#endif
     };
     return std::make_unique<MenuScreen>("GRAPHICS", std::move(rows), std::move(note));
   }
+
+  // Legacy Xenos renderer settings (shown only when 3D RENDERER = XENOS).
+#if defined(__ANDROID__)
+  rows.push_back(Setting("GRAPHICS PRESET",
+                         {{"ULTRA LOW 30",
+                           {{"gpu_backend", "\"vulkan\""},
+                            {"gpu_record_thread", "true"},
+                            {"draw_resolution_scale_x", "1"},
+                            {"draw_resolution_scale_y", "1"},
+                            {"present_effect", "\"bilinear\""},
+                            {"anisotropic_override", "-1"},
+                            {"fh1_msaa_single_sample", "true"},
+                            {"fh1_msaa_2x", "false"},
+                            {"fh1_untile_predicated_tiling", "true"},
+                            {"pinyon_shift_fh1_env_map_rate", "0.25"},
+                            {"pinyon_shift_fh1_shadows", "false"},
+                            {"vulkan_texture_max_size", "256"},
+                            {"host_present_fps_limit", "0"},
+                            {"pinyon_shift_fh1_render_fps_limit", "30"}}},
+                          {"QUALITY 30",
+                           {{"gpu_backend", "\"vulkan\""},
+                            {"gpu_record_thread", "true"},
+                            {"draw_resolution_scale_x", "1"},
+                            {"draw_resolution_scale_y", "1"},
+                            {"present_effect", "\"bilinear\""},
+                            {"anisotropic_override", "-1"},
+                            {"fh1_msaa_single_sample", "false"},
+                            {"fh1_msaa_2x", "false"},
+                            {"fh1_untile_predicated_tiling", "true"},
+                            {"pinyon_shift_fh1_env_map_rate", "0.25"},
+                            {"pinyon_shift_fh1_shadows", "true"},
+                            {"vulkan_texture_max_size", "0"},
+                            {"host_present_fps_limit", "0"},
+                            {"pinyon_shift_fh1_render_fps_limit", "30"}}},
+                          {"SMOOTH 60",
+                           {{"gpu_backend", "\"vulkan\""},
+                            {"gpu_record_thread", "true"},
+                            {"draw_resolution_scale_x", "1"},
+                            {"draw_resolution_scale_y", "1"},
+                            {"present_effect", "\"bilinear\""},
+                            {"anisotropic_override", "-1"},
+                            {"fh1_msaa_single_sample", "false"},
+                            {"fh1_msaa_2x", "true"},
+                            {"fh1_untile_predicated_tiling", "true"},
+                            {"pinyon_shift_fh1_env_map_rate", "0.25"},
+                            {"pinyon_shift_fh1_shadows", "false"},
+                            {"vulkan_texture_max_size", "0"},
+                            {"host_present_fps_limit", "0"},
+                            {"pinyon_shift_fh1_render_fps_limit", "60"}}}}));
+  rows.push_back(Setting("MSAA", {{"4X", {{"fh1_msaa_single_sample", "false"},
+                                          {"fh1_msaa_2x", "false"}}},
+                                  {"2X", {{"fh1_msaa_single_sample", "false"},
+                                          {"fh1_msaa_2x", "true"}}},
+                                  {"OFF", {{"fh1_msaa_single_sample", "true"}}}}));
+  rows.push_back(Setting(
+      "SCENE SHADING",
+      {{"FULL", {{"fh1_coarse_shading", "\"\""}, {"fh1_coarse_shading_alpha_test", "false"}}},
+       {"COARSE",
+        {{"fh1_coarse_shading", "\"1024/32/4x/d1+0/32/4x/c3=2x2,0/16/1x/d1+720/16/1x/c0=2x2\""},
+         {"fh1_coarse_shading_alpha_test", "true"}}}}));
+  rows.push_back(Setting("TEXTURE GAMMA", {{"ACCURATE", {{"texture_gamma_host_srgb", "false"}}},
+                                           {"FAST", {{"texture_gamma_host_srgb", "true"}}}}));
+  append_android_driver_rows();
+#else
+#if defined(__linux__)
+  static constexpr const char* kSinglePassScene = "true";
+#else
+  static constexpr const char* kSinglePassScene = "false";
+#endif
+#if defined(__APPLE__)
+  static constexpr const char* kShaderMathDefault = "true";
+#else
+  static constexpr const char* kShaderMathDefault = "false";
+#endif
+#if defined(_WIN32)
+  static constexpr const char* kCheapShaderMath = "true";
+  static constexpr const char* kCheapImplicitLod = "true";
+#else
+  static constexpr const char* kCheapShaderMath = kShaderMathDefault;
+  static constexpr const char* kCheapImplicitLod = "false";
+#endif
+  const auto preset = [](const char* scale, const char* effect, const char* msaa_off,
+                         const char* fps,
+                         std::vector<std::pair<std::string, std::string>> extra = {}) {
+    std::vector<std::pair<std::string, std::string>> values = {
+        {"gpu_backend", "\"vulkan\""},
+        {"gpu_record_thread", "true"},
+        {"draw_resolution_scale_x", scale},
+        {"draw_resolution_scale_y", scale},
+        {"present_effect", effect},
+        {"fh1_msaa_single_sample", msaa_off},
+        {"fh1_msaa_2x", "false"},
+        {"host_present_fps_limit", "0"},
+        {"pinyon_shift_fh1_render_fps_limit", fps},
+        {"pinyon_shift_fh1_shadows", "true"},
+        {"pinyon_shift_fh1_env_map_rate", "1"},
+        {"fh1_untile_predicated_tiling", kSinglePassScene},
+        {"vulkan_texture_max_size", "0"},
+        {"pinyon_shift_lod_distance_scale", "1"},
+        {"spirv_specialize_texture_signs", kShaderMathDefault},
+        {"spirv_fast_pixel_math", kShaderMathDefault},
+        {"spirv_implicit_lod_2d", "false"}};
+    for (auto& [name, value] : extra) {
+      const auto it = std::find_if(values.begin(), values.end(),
+                                   [&](const auto& setting) { return setting.first == name; });
+      if (it != values.end()) {
+        it->second = value;
+      } else {
+        values.emplace_back(name, value);
+      }
+    }
+    return values;
+  };
+  const std::vector<std::pair<std::string, std::string>> cheapest = {
+      {"anisotropic_override", "-1"},
+      {"swap_post_effect", "\"none\""},
+      {"pinyon_shift_lod_distance_scale", "2"},
+      {"spirv_specialize_texture_signs", kCheapShaderMath},
+      {"spirv_fast_pixel_math", kCheapShaderMath},
+      {"spirv_implicit_lod_2d", kCheapImplicitLod}};
+  auto ultra_low = cheapest;
+  ultra_low.insert(ultra_low.end(), {{"pinyon_shift_fh1_shadows", "false"},
+                                     {"pinyon_shift_fh1_env_map_rate", "0.25"},
+                                     {"fh1_untile_predicated_tiling", "true"},
+                                     {"vulkan_texture_max_size", "256"}});
 
   rows.push_back(Setting(
       "GRAPHICS PRESET",
@@ -1582,6 +1682,9 @@ std::unique_ptr<MenuScreen> SettingsPages::Gameplay() {
   // The boot splash movies end through the title's own end-of-stream path
   // (#617); read once at boot, so it applies at the next start.
   rows.push_back(Toggle("SKIP INTRO MOVIES", "pinyon_shift_skip_opening_movies"));
+  // Skips the boot copyright/legal disclaimer screen (P_STA_Disclaimer.xds);
+  // on by default, applies at the next start.
+  rows.push_back(Toggle("SKIP COPYRIGHT SCREEN", "pinyon_shift_skip_copyright_screen"));
   // Passes Press Start and SINGLE PLAYER at boot when a profile exists
   // (#617); read at boot, so it applies at the next start.
   rows.push_back(Toggle("START IN SINGLE PLAYER", "pinyon_shift_auto_start_single_player"));
@@ -3180,9 +3283,22 @@ std::unique_ptr<MenuScreen> SettingsPages::Root() {
   }
   // Last, so the rows above keep their places for scripted routes.
   rows.push_back(Page("GAMEPLAY", &SettingsPages::Gameplay));
+  if (services_.return_to_launcher) {
+    MenuRow row;
+    row.label = "RETURN TO LAUNCHER";
+    row.activate = [self = shared_from_this()] {
+      self->host_ui_.Close();
+      self->services_.return_to_launcher();
+    };
+    rows.push_back(std::move(row));
+  }
   if (services_.quit) {
     MenuRow row;
+#if defined(__ANDROID__)
+    row.label = "EXIT APP";
+#else
     row.label = "QUIT GAME";
+#endif
     row.activate = [self = shared_from_this()] {
       self->host_ui_.Close();
       self->services_.quit();

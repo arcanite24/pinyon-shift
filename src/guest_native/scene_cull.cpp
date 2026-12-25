@@ -57,6 +57,7 @@
 
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
+#include "guest_native/render_profile.h"
 #include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "pinyon_shift_diagnostics.h"
 
@@ -919,6 +920,7 @@ void Apply(const Mem& m, const Plan& plan) {
 }
 
 bool CullNative(PPCContext& ctx, uint8_t* base) {
+  GetRenderProfileCounters().cull_calls.fetch_add(1u, std::memory_order_relaxed);
   if (SkipWorld() & 4) {
     ctx.r3.u64 = 0;
     return true;
@@ -1121,7 +1123,7 @@ uint32_t ResolveModel(PPCContext& ctx, uint8_t* base, uint32_t reference) {
 }
 
 void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int32_t pass,
-                   uint32_t passes, uint8_t sphere_flag) {
+                   uint32_t passes, uint8_t sphere_flag, bool mark_only = false) {
   PPCContext& ctx = fx.ctx;
   uint8_t* base = fx.base;
   const Mem& m = fx.m;
@@ -1129,6 +1131,10 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
   if (!model) return;
   const uint32_t shift = uint32_t(pass) & 63;
   if (shift >= 32 || !((m.U32(model + 68) >> shift) & 1)) return;
+  // Under Stage 4 Native 3D bypass, Xenos renders zero shadow/cubemap/reflection passes;
+  // skip dead pass 24 (sun/local shadows), cubemap (0..5), and reflection (10..14) marks while
+  // keeping pass 9 (main view) refcounting intact for streaming/crowd visibility.
+  if (mark_only && pass != 9) return;
   const uint32_t bounds = m.U32(model + 4);
   // The box, and the box in the z-flipped space the frustum and sphere tests
   // use; read only where the original reads it (bounds may be null).
@@ -1161,12 +1167,14 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
           for (uint32_t j = 0; j < count; ++j) {
             if (j >= 32 || !(mask & (1u << j))) continue;
             if (SkipAmortizedCascade(j)) continue;
-            const uint32_t list = m.U32(renderer + 13844);
-            fx.Push(list + 1920 + j * 80, reference, 0, 1);
-            const uint32_t cascade = renderer + 10288 + j * 496;
-            if (m.U8(cascade + 436) == 0 && !ranged) {
-              fx.Range(lo, hi, cascade, list + 2560 + j * 8);
-              ranged = true;
+            if (!mark_only) {
+              const uint32_t list = m.U32(renderer + 13844);
+              fx.Push(list + 1920 + j * 80, reference, 0, 1);
+              const uint32_t cascade = renderer + 10288 + j * 496;
+              if (m.U8(cascade + 436) == 0 && !ranged) {
+                fx.Range(lo, hi, cascade, list + 2560 + j * 8);
+                ranged = true;
+              }
             }
             fx.Mark(model, j + 24, 1);
           }
@@ -1181,8 +1189,10 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
     for (uint32_t j = 0; j < count; ++j) {
       const uint32_t light = renderer + 12636 + j * 400;
       if (!PlanesTest(m, lo, hi, light - 204, 6)) continue;
-      fx.Push(m.U32(renderer + 13844) + 2240 + j * 80, reference, 0, 1);
-      if (m.U8(light) == 0) fx.Range(lo, hi, light - 396, ranges + j * 8);
+      if (!mark_only) {
+        fx.Push(m.U32(renderer + 13844) + 2240 + j * 80, reference, 0, 1);
+        if (m.U8(light) == 0) fx.Range(lo, hi, light - 396, ranges + j * 8);
+      }
       fx.Mark(model, j + 28, 1);
       if (j < m.U32(renderer + 13840) - 1 && Contained(m, lo, hi, light - 268, m.F32(light - 4))) {
         return;
@@ -1199,6 +1209,8 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
   const V3 at = {m.F32(pass_desc + 160), m.F32(pass_desc + 164), m.F32(pass_desc + 168)};
   if (ModelInRange(m, model, at, pass)) {
     {
+      const bool sample_v48 = (pass == 9) && ((GetRenderProfileCounters().model_p9_calls.load(std::memory_order_relaxed) & 15u) == 0u);
+      const auto v48_t0 = sample_v48 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
       GuestCall call(ctx, base);
       const uint32_t point = call.Slot();
       m.StF32(point, at.x);
@@ -1209,12 +1221,17 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
       ctx.r4.u64 = point;
       call.Indirect(m.U32(m.U32(model) + 48));
       flag = ctx.r3.u8;
+      if (sample_v48) {
+        GetRenderProfileCounters().model_v48_ns.fetch_add(
+            uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - v48_t0).count()) * 16u,
+            std::memory_order_relaxed);
+      }
     }
     load_box();
     if (flag && (!sphere_flag || !m.U8(model + 113) ||
                  BoxSphereTest(m, pass_sphere, fa, fb, nullptr))) {
       const int32_t probe_count = m.S32(renderer + 224);
-      if (pass == 9 && probe_count >= 1) {
+      if (pass == 9 && !mark_only && probe_count >= 1) {
         GuestCall call(ctx, base);
         m.St32(call.Slot(), 0);
         ctx.r3.u64 = pass_desc;
@@ -1236,11 +1253,12 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
   }
   if (!visible) {
     fx.Mark(model, pass, 0);
-    if (pass == 9) fx.Probe(model, 0);
+    if (pass == 9 && !mark_only) fx.Probe(model, 0);
     return;
   }
   fx.Mark(model, pass, 1);
-  if (pass == 9) fx.Probe(model, value);
+  if (pass == 9 && !mark_only) fx.Probe(model, value);
+  if (mark_only) return;
   const uint32_t buckets = VirtualCall(ctx, base, model, 20);
   for (uint32_t b = 0; b < 5; ++b) {
     if (!(buckets & (1u << b))) continue;
@@ -1249,10 +1267,26 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
 }
 
 bool ModelCullNative(PPCContext& ctx, uint8_t* base) {
-  if (SkipWorld() & 2) return true;
-  if (!REXCVAR_GET(pinyon_shift_native_scene_cull) && !SelectiveCullActive()) return false;
+  auto& prof = GetRenderProfileCounters();
+  prof.model_calls.fetch_add(1u, std::memory_order_relaxed);
+  if (REXCVAR_GET(pinyon_shift_debug_skip_world) & 2) return true;
+  const bool mark_only =
+      pinyon_shift::native_renderer::forzatech_bridge::ShouldBypassGuest3dDisplayLists();
+  // Fast-return before ResolveModel() on bypassed non-main passes (0..8, 10..14, 24).
+  if (mark_only && ctx.r5.s32 != 9) return true;
+  if (!mark_only && !REXCVAR_GET(pinyon_shift_native_scene_cull) && !SelectiveCullActive()) {
+    return false;
+  }
+  const uint64_t p9_idx = prof.model_p9_calls.fetch_add(1u, std::memory_order_relaxed);
+  const bool sample = ((p9_idx & 15u) == 0u);
+  const auto t0 = sample ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   ModelEffects fx{ctx, base, Mem{base}, nullptr};
-  ModelPassCull(fx, ctx.r3.u32, ctx.r4.u32, ctx.r5.s32, ctx.r6.u32, ctx.r7.u8);
+  ModelPassCull(fx, ctx.r3.u32, ctx.r4.u32, ctx.r5.s32, ctx.r6.u32, ctx.r7.u8, mark_only);
+  if (sample) {
+    prof.model_tot_ns.fetch_add(
+        uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()) * 16u,
+        std::memory_order_relaxed);
+  }
   return true;
 }
 
@@ -1578,11 +1612,13 @@ PINYON_GUEST_NATIVE(824414E8, 824715F0, ::pinyon_shift::guest_native::model_push
 PINYON_GUEST_NATIVE(8243EE18, 8246EF20, ::pinyon_shift::guest_native::mark_recorder)
 PINYON_GUEST_NATIVE(82B52C18, 82EEC158, ::pinyon_shift::guest_native::probe_recorder)
 
-// Upstream render-thread scene-walk entry (0x82440CF8): elides traversing all
-// world sectors and procedural lists into no-op scene.pass_cull / model_pass_cull
-// stubs whenever the native ForzaTech renderer owns 3D display lists.
+// Upstream render-thread scene-walk entry (TU4 0x82470E00, called directly via
+// __imp__sub_82470E00): keep Phase 1 procedural .pgeo visibility refcounting
+// (sub_8246F4B8 + renderer+13860 -> ModelCullNative in mark-only mode, zero
+// Xenos draw buckets) alive during Native 3D bypass while Phase 2 sector cull
+// (sub_824701B8 -> CullNative) returns 0 immediately via SkipWorld() & 4.
 bool PinyonShiftSceneWalkEarlyReturn() {
-  return pinyon_shift::native_renderer::forzatech_bridge::ShouldBypassGuest3dDisplayLists();
+  return (REXCVAR_GET(pinyon_shift_debug_skip_world) & 6) == 6;
 }
 
 #if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4
@@ -1608,5 +1644,109 @@ extern "C" REX_FUNC(sub_82EABD18) {
     pinyon_shift::native_renderer::forzatech_bridge::ClearParticleSystemManager(ctx.r3.u32 + 16u);
   }
   __imp__sub_82EABD18(ctx, base);
+}
+
+// TU4 main-thread procedural scene update (0x8246E078): during Native 3D bypass,
+// render-thread draw buckets (sub_8246BE48) do not drain, so trigger TU4's own
+// lazy route-tag filter (sub_82E41818) for newly activated switchable .pgeo tiles
+// (pgeo+52 != 0, pgeo+112 == 0, hdr+88 != 0) immediately after sub_8246E078 runs.
+extern "C" REX_FUNC(__imp__sub_8246E078);
+extern "C" REX_FUNC(__imp__sub_82E41818);
+extern "C" REX_FUNC(sub_8246E078) {
+  using ::pinyon_shift::guest_native::GuestCall;
+  using ::pinyon_shift::guest_native::Mem;
+  const uint32_t scene_ctx = ctx.r3.u32;
+  const auto e078_t0 = std::chrono::steady_clock::now();
+  __imp__sub_8246E078(ctx, base);
+  ::pinyon_shift::guest_native::GetRenderProfileCounters().e078_ns.fetch_add(
+      uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - e078_t0).count()),
+      std::memory_order_relaxed);
+  if (!pinyon_shift::native_renderer::forzatech_bridge::ShouldBypassGuest3dDisplayLists() ||
+      scene_ctx < 0x10000u) {
+    return;
+  }
+  const Mem m{base};
+  const uint32_t g_pvs = m.U32(0x83539DB0u);
+  if (g_pvs < 0x10000u || m.U32(scene_ctx + 44044u) != g_pvs) return;
+  const uint32_t beg = m.U32(scene_ctx + 2876u);
+  const uint32_t end = m.U32(scene_ctx + 2880u);
+  const uint32_t dhead = m.U32(scene_ctx + 2916u);
+  const uint32_t dnode0 = dhead >= 0x10000u ? m.U32(dhead) : 0u;
+  // Skip full 4096-entry + 512-node scan when scene container headers are unchanged;
+  // re-scan every 16th frame to catch any in-place pgeo+112 / ent+10 activation.
+  static uint32_t s_last_ctx = 0u, s_last_beg = 0u, s_last_end = 0u, s_last_dhead = 0u,
+                  s_last_dnode0 = 0u, s_skip_frames = 0u;
+  const bool header_same = (scene_ctx == s_last_ctx && beg == s_last_beg && end == s_last_end &&
+                            dhead == s_last_dhead && dnode0 == s_last_dnode0);
+  if (header_same && s_skip_frames < 15u) {
+    ++s_skip_frames;
+    return;
+  }
+  s_last_ctx = scene_ctx;
+  s_last_beg = beg;
+  s_last_end = end;
+  s_last_dhead = dhead;
+  s_last_dnode0 = dnode0;
+  s_skip_frames = 0u;
+  const uint64_t saved_r3 = ctx.r3.u64;
+  auto run_lazy_route_filter = [&](uint32_t pgeo) {
+    if (pgeo < 0x10000u) return;
+    if (m.U8(pgeo + 52u) == 0u || m.U8(pgeo + 112u) != 0u) return;
+    const uint32_t hdr = m.U32(pgeo + 4u);
+    if (hdr < 0x10000u || m.U32(hdr + 88u) == 0u) return;
+    const uint32_t cb_arg = m.U32(pgeo + 120u);
+    if (cb_arg < 0x10000u || m.U32(cb_arg + 8u) != pgeo) return;
+    m.St8(pgeo + 112u, 1u);
+    GuestCall call(ctx, base);
+    ctx.r3.u64 = scene_ctx + 3008u;
+    ctx.r4.u64 = scene_ctx;
+    ctx.r5.u64 = cb_arg;
+    __imp__sub_82E41818(ctx, base);
+  };
+  if (beg >= 0x10000u && end > beg && (end - beg) <= 4096u * 20u) {
+    const uint32_t count = (end - beg) / 20u;
+    for (uint32_t i = 0u; i < count; ++i) {
+      const uint32_t ent = beg + i * 20u;
+      if (m.U8(ent + 10u) == 0u) continue;
+      run_lazy_route_filter(m.U32(ent + 16u));
+    }
+  }
+  if (dhead >= 0x10000u) {
+    uint32_t dnode = dnode0;
+    for (uint32_t dguard = 0u; dnode >= 0x10000u && dnode != dhead && dguard < 512u; ++dguard) {
+      const uint32_t ao_h = m.U32(dnode + 8u);
+      if (ao_h >= 0x10000u && m.U8(ao_h + 92u) == 0u) {
+        const uint32_t hwrap = m.U32(ao_h + 88u);
+        if (hwrap >= 0x10000u) run_lazy_route_filter(m.U32(hwrap + 8u));
+      }
+      dnode = m.U32(dnode);
+    }
+  }
+  ctx.r3.u64 = saved_r3;
+}
+
+// TU4 render-pass submit entry (0x82469B18): snapshot live main-view CDrawContext
+// (self + 59712) immediately on pass_id == 9 && sub_pass == 0 (after sub_82443D50
+// populates it and before later cubemap/shadow/mirror passes reuse self + 59712)
+// so Native 3D consumes exact TU4 lighting, fog, sun-scatter, and emissive thresholds.
+extern "C" REX_FUNC(__imp__sub_82469B18);
+extern "C" REX_FUNC(sub_82469B18) {
+  const uint32_t self = ctx.r3.u32;
+  const uint32_t pass_id = ctx.r5.u32;
+  const uint32_t sub_pass = ctx.r6.u32;
+  const auto t0 = std::chrono::steady_clock::now();
+  __imp__sub_82469B18(ctx, base);
+  const uint64_t dt_ns = uint64_t(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+  auto& prof = ::pinyon_shift::guest_native::GetRenderProfileCounters();
+  prof.pass9b18_calls.fetch_add(1u, std::memory_order_relaxed);
+  if (pass_id == 9u) {
+    prof.pass9b18_p9_ns.fetch_add(dt_ns, std::memory_order_relaxed);
+  } else {
+    prof.pass9b18_other_ns.fetch_add(dt_ns, std::memory_order_relaxed);
+  }
+  if (pass_id == 9u && sub_pass == 0u && self >= 0x10000u) {
+    pinyon_shift::native_renderer::forzatech_bridge::ObserveWorldDrawContext(self + 59712u);
+  }
 }
 #endif

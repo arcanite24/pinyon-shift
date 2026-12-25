@@ -157,13 +157,21 @@ pinyon_shift_stabilize_vehicle_presentation = false
 pinyon_shift_skip_opening_movies = false
 pinyon_shift_fh1_render_fps_limit = 60
 pinyon_shift_fh1_source_presentation = true
+pinyon_shift_native_renderer = "native"
+pinyon_shift_native_renderer_quality = 4
+pinyon_shift_native_renderer_bypass_stage = 4
+pinyon_shift_native_audio = true
+display_mode = "borderless"
+present_vsync_mode = "auto"
+pinyon_shift_native_target_width = 0
+pinyon_shift_native_target_height = 0
 xma_relaxed_padding_admission = false
 anisotropic_override = -1
 present_effect = "bilinear"
 swap_post_effect = "none"
-disable_bloom = true
-disable_motion_blur = true
-disable_depth_of_field = true
+disable_bloom = false
+disable_motion_blur = false
+disable_depth_of_field = false
 fh1_msaa_single_sample = true
 draw_resolution_scale_x = 1
 draw_resolution_scale_y = 1
@@ -189,7 +197,6 @@ SCHEMA_28_KEYS = {
 RETIRED_SETTINGS = (
     "pinyon_shift_fh1_guest_vblank_hz",
     "pinyon_shift_native_renderer_texture_bridge",
-    "pinyon_shift_native_renderer",
     "pinyon_shift_native_renderer_sky_horizon_suppression",
     "pinyon_shift_native_renderer_census",
     "pinyon_shift_fh1_native_v4",
@@ -390,6 +397,17 @@ def settings_result(text: str, config: Path, backup: str | None, operation: str)
             "fh1_render_fps_limit": to_int(get_value(text, "pinyon_shift_fh1_render_fps_limit",
                                                      "0")),
             "host_present_sleep_spin": flag("host_present_sleep_spin", "true"),
+            "native_renderer": (get_value(text, "pinyon_shift_native_renderer", '"native"') or "")
+                               .strip('"').lower(),
+            "native_quality": to_int(get_value(text, "pinyon_shift_native_renderer_quality", "4")),
+            "native_bypass_stage": to_int(get_value(text, "pinyon_shift_native_renderer_bypass_stage", "4")),
+            "native_audio": flag("pinyon_shift_native_audio", "true"),
+            "display_mode": (get_value(text, "display_mode", '"borderless"') or "")
+                            .strip('"').lower(),
+            "present_vsync_mode": (get_value(text, "present_vsync_mode", '"auto"') or "")
+                                  .strip('"').lower(),
+            "native_target_width": to_int(get_value(text, "pinyon_shift_native_target_width", "0")),
+            "native_target_height": to_int(get_value(text, "pinyon_shift_native_target_height", "0")),
         },
         "restart_required": operation.lower() != "get",
     }
@@ -463,6 +481,29 @@ def apply_settings(text: str, options: dict) -> str:
         render_fps = options.get("render_fps")
         text = set_value(text, "pinyon_shift_fh1_render_fps_limit",
                          str(60 if render_fps is None else render_fps))
+    if options.get("native_renderer") is not None:
+        text = set_value(text, "pinyon_shift_native_renderer", f'"{options["native_renderer"]}"')
+    if options.get("native_quality") is not None:
+        text = set_value(text, "pinyon_shift_native_renderer_quality", str(options["native_quality"]))
+    if options.get("native_audio") is not None:
+        text = set_value(text, "pinyon_shift_native_audio", options["native_audio"])
+    if options.get("display_mode") is not None:
+        mode = options["display_mode"]
+        text = set_value(text, "display_mode", f'"{mode}"')
+        text = set_value(text, "fullscreen", "false" if mode == "windowed" else "true")
+    if options.get("present_vsync_mode") is not None:
+        vmode = options["present_vsync_mode"]
+        text = set_value(text, "present_vsync_mode", f'"{vmode}"')
+        if vmode in ("off", "adaptive"):
+            text = set_value(text, "vsync", "false")
+        elif vmode in ("on", "mailbox"):
+            text = set_value(text, "vsync", "true")
+    if options.get("native_target_width") is not None:
+        text = set_value(text, "pinyon_shift_native_target_width", str(options["native_target_width"]))
+    if options.get("native_target_height") is not None:
+        text = set_value(text, "pinyon_shift_native_target_height", str(options["native_target_height"]))
+    if options.get("vsync") is not None:
+        text = set_value(text, "vsync", options["vsync"])
     if options.get("game_preset"):
         for key, value in GAME_PRESETS[options["game_preset"]].items():
             text = set_value(text, key, value)
@@ -505,7 +546,9 @@ def run(args: argparse.Namespace) -> dict:
             options = {name: getattr(args, name) for name in (
                 "anisotropy", "post_effect", "resolution_scale", "output_scaling",
                 "treasure_map", "preset", "game_preset", "presentation_fps", "render_fps",
-                "disable_bloom", "disable_motion_blur", "disable_depth_of_field")}
+                "disable_bloom", "disable_motion_blur", "disable_depth_of_field",
+                "native_renderer", "native_quality", "native_audio", "display_mode",
+                "present_vsync_mode", "native_target_width", "native_target_height", "vsync")}
         backup = backup_config(config)
         text = apply_settings(text, options)
         write_config(config, text)
@@ -532,11 +575,19 @@ def add_parser(commands) -> None:
     apply.add_argument("--preset", choices=("custom", "shipping_1x", "experimental_2x",
                                             "experimental_3x"))
     apply.add_argument("--game-preset", choices=tuple(GAME_PRESETS))
-    apply.add_argument("--presentation-fps", type=int, choices=(0, 30, 60, 120, 240))
+    apply.add_argument("--presentation-fps", type=int, choices=(0, 30, 60, 120, 144, 240))
     apply.add_argument("--render-fps", type=int, choices=range(0, 241), metavar="0-240")
     apply.add_argument("--disable-bloom", choices=booleans)
     apply.add_argument("--disable-motion-blur", choices=booleans)
     apply.add_argument("--disable-depth-of-field", choices=booleans)
+    apply.add_argument("--native-renderer", choices=("native", "xenos"))
+    apply.add_argument("--native-quality", type=int, choices=(0, 1, 2, 3, 4, 5))
+    apply.add_argument("--native-audio", choices=booleans)
+    apply.add_argument("--display-mode", choices=("borderless", "fullscreen", "windowed"))
+    apply.add_argument("--present-vsync-mode", choices=("auto", "off", "on", "mailbox", "adaptive"))
+    apply.add_argument("--native-target-width", type=int)
+    apply.add_argument("--native-target-height", type=int)
+    apply.add_argument("--vsync", choices=booleans)
     for action in sub.choices.values():
         action.add_argument("--state-root", type=Path)
         action.add_argument("--json", action="store_true")

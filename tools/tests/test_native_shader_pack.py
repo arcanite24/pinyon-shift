@@ -369,7 +369,7 @@ class NativeShaderPackTests(unittest.TestCase):
 
     def test_public_format_is_runtime_capable_and_keeps_local_payload_boundary(self):
         document = (
-            ROOT / "docs/native-renderer/SHADER_PACK_FORMAT.md"
+            ROOT / "docs/archive/xenos-era/SHADER_PACK_FORMAT.md"
         ).read_text(encoding="utf-8")
         self.assertIn("runtime renderer input", document)
         self.assertIn("texture and sampler binding metadata", document)
@@ -429,7 +429,6 @@ class NativeShaderPackTests(unittest.TestCase):
         )
         self.assertNotIn("native_shader_pack =", report)
         package = (ROOT / "tools/package-launcher.ps1").read_text(encoding="utf-8")
-        self.assertIn("'tools/native-shader-pack.py'", package)
         self.assertIn("'.dxil', '.pnsp'", package)
         self.assertIn("'.dxil', '.pnsp'", report)
 

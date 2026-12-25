@@ -221,6 +221,16 @@ how = """Midasm hook before each yield at `0x823F4F60`; the overflow reproduced 
 confidence = """confirmed"""
 source = """config/rexglue/analysis/main-xex.toml midasm_hook 0x823F4F60; src/pinyon_shift_runtime_hooks.cpp PinyonShiftThrottleRenderJobs; docs/archive/ANDROID_PORT_BACKLOG.md"""
 
+[[finding]]
+group = """Frame pacing"""
+v4 = """sub_826164D0, sub_82424B38, sub_82CC9430, sub_82CC9440, sub_82CCCB50, sub_8247F818, sub_824A3EF0"""
+name = """render frame queue and pipeline mode"""
+what = """In TU4 the renderer owns a 3-deep frame queue at `r31 + 2520` (`r24`), configured to capacity `3` by `sub_82CC9440(r24, 3)` (`+132`). The simulation thread appends jobs to the staging list at `+52` (`sub_82424B80`) and commits completed frames to the ready FIFO at `+28` (`+32` count) via `sub_82CCCB50`, mirroring the ready count into `+128` and incrementing the commit counter at `+120` (`sub_82CC9430`) even on empty commits. The render thread pops frames into `+56` (active cursor at `+60`), drains them through `sub_8247F818` and `sub_824A3EF0`, and stores the last rendered frame sequence at `r31 + 2380`. `sub_82424B38(r24)` returns `1` when `+60` is non-zero or `+128` otherwise. Pipeline mode at `r31 + 3248` (`2` for multithreaded simulation and render, passed to engine config property `376`) gates the idle wait in `sub_826164D0` on `sub_82424B38(r24) > 0`; because `+120` advances on empty commits, `r22 > last_rendered` remains true and the ready-frame count at `+128` is the effective wait condition. Critical section `r31 + 2488` is held only on the render thread, so TU4 does not serialize simulation and rendering itself. On the host, the `#381` step-gate timeout previously reset lead to `1` before releasing a step (becoming `2` immediately when the step started), latching a permanent +1 ping-pong hold until `VdSwap` and serializing the two threads (`sleep = 3.02-3.59 ms` in unlocked 4K runs). Resetting timeout lead to `0` and realigning on empty-queue (`sub_82424B38 == 0`) holds restored full overlap."""
+how = """Generated TU4 C++ inspection across `sub_826164D0`, `sub_82CCCB50`, `sub_82424B80`, `sub_82424B38`, `sub_82CC9430`, `sub_82CC9440`, `sub_8247F818`, `sub_824A3EF0` and `sub_824ABBD8`; `RenderThreadProfile` counters (`r22`, `b38`, `wake`, `q`, `gate`) across unlocked 4K Drive and Race captures; `simulation.step_gate` logs in session `20261222T234810Z-p23388`."""
+confidence = """confirmed"""
+issue = """#381"""
+source = """src/guest_native/title_waits.cpp; src/guest_native/render_profile.h; src/pinyon_shift_runtime_hooks.cpp PinyonShiftGateSimulationStep, PinyonShiftNoteTitleSwap, OnRenderQueueEmpty"""
+
 # -------------------------------------------------------- Present and fences
 
 [[finding]]

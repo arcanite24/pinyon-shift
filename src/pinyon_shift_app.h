@@ -58,7 +58,9 @@ class PinyonShiftApp final : public rex::ReXApp {
   bool ShouldStartModuleThread() override;
   void OnGuestThreadExit(rex::system::XThread* thread) override;
   bool OnWindowCloseRequested() override;
-  // QUIT GAME and the quit key: closes the window as its close button does.
+  // RETURN TO LAUNCHER: flushes saves/shutdown and returns to the launcher.
+  void ReturnToLauncherFromMenu();
+  // QUIT GAME / EXIT APP and the quit key: closes cleanly.
   void QuitFromMenu();
   void OnShutdown() override;
   // Achievements use the host UI: F7 toggles its list, unlocks show its

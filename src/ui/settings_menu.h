@@ -10,6 +10,7 @@
 #include <rex/ui/window.h>
 
 #include "config/host_config.h"
+#include "platform/hardware_profile.h"
 #include "save_backups.h"
 #include "save_sync.h"
 #include "ui/hostui/host_ui.h"
@@ -50,12 +51,19 @@ struct SettingsServices {
   std::function<std::vector<rex::ui::Window::DisplayMonitorInfo>()> enumerate_displays;
   std::function<rex::ui::Window::DisplayMonitorInfo()> current_display;
   std::function<uint32_t()> supported_present_modes;
+  // Hardware-aware recommended Native ForzaTech graphics defaults for the
+  // active GPU (powers one-click RECOMMENDED DEFAULTS in F6 > GRAPHICS).
+  std::function<platform::HardwarePreset()> recommended_preset;
   // SAVE PHOTO: the frame behind the menu as a PNG, as F8 saves it; no row
   // without it. With the trainer, TRAINER (F10) opens it while cheats are
   // on. Both reach a controller-only or touch-only player (AP-4.4).
   std::function<void()> save_photo;
-  // QUIT GAME: closes the window the way its close button does, so photos,
-  // save backups and mods finish first; no row without it.
+  // RETURN TO LAUNCHER: flushes saves/photos/shutdown and opens the launcher
+  // (Android SetupActivity in the same app task, or desktop launcher when
+  // present); no row without it.
+  std::function<void()> return_to_launcher;
+  // QUIT GAME / EXIT APP: closes cleanly so photos, save backups and mods
+  // finish first; no row without it.
   std::function<void()> quit;
   bool trainer = false;
 };

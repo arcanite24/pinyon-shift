@@ -25,7 +25,8 @@ To prevent multi-system regressions and whack-a-mole patching in Native ForzaTec
 ## Target Platform & Native Renderer Contract
 
 - **TU4 (`v4`) is the single required Forza Horizon 1 target** (USA base disc + retail TU4 package `tu00000001_00000000`). Do not add new `base`-only `0.0.0.10` hooks, dual-image `#if` branches, or base-only workarounds.
-- **Native ForzaTech (`shift_forzatech_render.dll` + `shift_forzatech_audio.dll` from `shift-engine`)** is the primary 3D renderer and audio engine; Xenos remains active strictly for frontend/menus/loading screens, World Map, Photo Mode, Stage 3 hybrid UI4 overlays (Pause, Rewind, Pre-Event grids, Garage/Showroom), lockstep `compare=1..5` / F12 dual-capture oracle verification, and explicit `--pinyon_shift_native_renderer=xenos` bisecting.
+- **Native ForzaTech (`shift_forzatech_render.dll` + `shift_forzatech_audio.dll` from `shift-engine`)** is the promoted primary 3D renderer and audio engine; Xenos remains active strictly for frontend/menus/loading screens, World Map, Photo Mode, Stage 3 hybrid UI4 overlays (Pause, Rewind, Pre-Event grids, Garage/Showroom), lockstep `compare=1..5` / F12 dual-capture oracle verification, and explicit `--pinyon_shift_native_renderer=xenos` bisecting.
+- **Full Modification Freedom in `shift-engine`:** The standalone `carview` native port in `shift-engine` was a past experiment; live `horizon1-recomp` is now the promoted product. Feel free to modify, refactor, simplify, or replace **anything** in `shift-engine` directly to eliminate competing standalone simulation and achieve true guest-authoritative parity.
 - After rebuilding `shift-engine`'s `shift_forzatech_render.dll` or `shift_forzatech_audio.dll`, always copy the fresh DLL(s) into the active `out/build/<preset>/` directory before testing `pinyon_shift.exe`.
 
 ## Commit messages
@@ -80,11 +81,11 @@ Build the site with `python site/build.py` (or `.local/site-venv/Scripts/python 
 
 ## Launching with the AppData save & `.local/` Hygiene
 
-When a live save-backed gameplay run is needed, launch the locally built preview through `tools/launch-preview.ps1` and pass the installed preview state directory as `-StateRoot`:
+When a live save-backed gameplay run is needed, launch the locally built preview through `tools/launch-preview.ps1` and pass the installed preview state directory as `-StateRoot` (`C:\Users\neri\code\horizon1-recomp\.local\preview` is also the default when `-StateRoot` is omitted):
 
 ```powershell
 .\tools\launch-preview.ps1 `
-  -StateRoot 'E:\fh1-recomp\source\0.1.0\.local\preview' `
+  -StateRoot 'C:\Users\neri\code\horizon1-recomp\.local\preview' `
   -GameArguments @(
     '--pinyon_shift_native_renderer=native',
     '--pinyon_shift_native_renderer_quality=4',
@@ -92,7 +93,7 @@ When a live save-backed gameplay run is needed, launch the locally built preview
   )
 ```
 
-Before launching, verify that `$stateRoot\user` contains a `ForzaProfile\ForzaProfile` file and that no `pinyon_shift` process is already running. **Never move, delete, reset, or overwrite the live preview save (`E:\fh1-recomp\source\0.1.0\.local\preview` or `%LOCALAPPDATA%\PinyonShift\...`).**
+Before launching, verify that `$stateRoot\user` contains a `ForzaProfile\ForzaProfile` file and that no `pinyon_shift` process is already running. **Never move, delete, reset, or overwrite the live preview save (`C:\Users\neri\code\horizon1-recomp\.local\preview`), the HDD backup (`E:\fh1-recomp\source\0.1.0\.local\preview`), or `%LOCALAPPDATA%\PinyonShift\...`.**
 
 **`.local/` Hygiene:** Never leave sprawling multi-GB scratch/parity runs in `.local/`. Reuse a single scratch directory (e.g. `.local/parity-work/`) for iterative tests and prune superseded `.state` and capture runs once a new verified baseline is recorded. Never recursively delete NTFS junctions (`.local\game`, `.local\toolchain`).
 

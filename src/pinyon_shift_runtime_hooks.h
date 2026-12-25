@@ -31,6 +31,10 @@ void PinyonShiftSetViewportAspectScale(float scale);
 // gameplay view (false) and the title's 16:9 screens (true): menus, the
 // Autoshow, loading and the pause map.
 void PinyonShiftSetMapViewCallback(std::function<void(bool open)> callback);
+// Invoked synchronously on the calling thread whenever frames transition
+// between widened gameplay and 16:9 narrow screens (loading, menus, map),
+// avoiding async UI-thread lag on present_letterbox.
+void PinyonShiftSetForceLetterboxCallback(std::function<void(bool force)> callback);
 bool PinyonShiftIsNarrowView();
 
 void PinyonShiftSetPauseSettingsHandler(std::function<void()> handler);

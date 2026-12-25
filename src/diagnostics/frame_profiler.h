@@ -84,6 +84,8 @@ struct ProfilerFrameSnapshot {
   float xenos_record_busy_ms = 0.0f;
   float xenos_submit_busy_ms = 0.0f;
   float gpu_fence_wait_ms = 0.0f;
+  float native_record_stall_ms = 0.0f;
+  float gpu_wait_only_ms = 0.0f;
   float title_fence_wait_ms = 0.0f;
   float crit_region_ms = 0.0f;
   float file_io_ms = 0.0f;
@@ -109,6 +111,7 @@ struct ProfilerUiSnapshot {
   uint32_t history_count = 0;
   float frame_ms_history[120]{};
   uint64_t total_hitches = 0;
+  uint64_t boot_loading_hitches = 0;
   uint32_t hitch_log_count = 0;
   ProfilerHitchEntry hitch_log[8]{};
   std::string last_dump_path;

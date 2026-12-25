@@ -2,72 +2,90 @@
 title: Install on Windows
 section: Start
 order: 2
-description: Download the launcher, verify your disc image and build Pinyon Shift on Windows.
+description: Download the binary release, import your Forza Horizon (USA) ISO and Title Update 4, and play on Windows.
 ---
 
 # Install on Windows
 
-The launcher verifies your disc image, installs the build tools, builds the game and starts it. Nothing needs installing by hand.
+Pinyon Shift ships as a ready-to-run binary release. No compilers, CMake, LLVM, or Visual Studio Build Tools are required.
 
 ## Steps
 
 1. Download `PinyonShift-Launcher.zip` from the [latest release](https://github.com/arcanite24/pinyon-shift/releases/latest).
-2. Extract it to a folder and run `PinyonShiftLauncher.exe`. Keep the two files in the archive together.
-3. Drop the ISO you dumped from your own disc onto the launcher, or pick it with **Choose ISO**.
-4. Confirm ownership, then choose **Verify and build**.
-5. Leave the launcher open. The first build takes 20 to 60 minutes. If Windows must restart, setup continues after you sign in.
-6. Choose **Play**. Press <kbd>F6</kbd> in game for settings.
+2. Extract the entire archive to a writable folder (keep `PinyonShiftLauncher.exe`, `bin/`, `config/`, `recomplauncher.json`, and `portable.txt` together).
+3. Run `PinyonShiftLauncher.exe`.
+4. Drop your **Forza Horizon (USA)** ISO (or extracted disc folder) and **Title Update 4** (`tu00000001_00000000`) onto the launcher, or pick a single folder containing both.
+5. Confirm ownership and click **Import & Verify**. The launcher checks SHA-256 hashes and extracts into `data/game/base/` and `data/title-update-v4/` in seconds.
+6. Click **Play**. Press <kbd>F6</kbd> in game for live settings.
 
-![The launcher, ready to play: Vulkan at 1x (1280 × 720), with Play and Settings buttons](img/launcher-ready.png)
+![The launcher, ready to play](img/launcher-ready.png)
 
-Your disc image and game files stay on your machine. The launcher downloads only build tools and the pinned ShiftGlue source, or ShiftGlue and the host code that doesn't depend on your game prebuilt when the release carries them.
+Title Update 4 (`v4`) is required. Verification runs locally and your game files never leave your machine.
+
+## Easy Setup with Quiver Launcher or RecompLauncher
+
+Each release includes `recomplauncher.json` at the archive root for automatic **Easy Setup / Easy Install** support in **Quiver Launcher** and **RecompLauncher**:
+
+1. Add `arcanite24/pinyon-shift` in Quiver Launcher or RecompLauncher.
+2. When prompted, select a single folder holding both your **Forza Horizon (USA)** ISO (or extracted disc) and **Title Update 4** (`tu00000001_00000000`).
+3. The launcher runs `PinyonShiftLauncher.exe --recomplauncher-prepare "<folder>"` once, waits for `data/game/base/default.xex` and `data/title-update-v4/media.zip`, and launches with `--play`.
+4. Display Mode, VSync, Target Resolution, Native Quality Preset, Renderer, Upscaler, FPS Limit, and Native Audio are editable directly in the launcher UI.
 
 ## Verify the download
 
-The launcher isn't code-signed yet, so SmartScreen may call it an unrecognized app. Download it only from this repository's releases, and compare the ZIP's SHA-256 with that asset's `digest` in the [GitHub release API](https://api.github.com/repos/arcanite24/pinyon-shift/releases/latest) (use `/releases/tags/<tag>` for older releases):
+The launcher is not code-signed yet, so SmartScreen may warn on first run. Download only from this repository's releases and compare SHA-256 against the attached `.sha256` file:
 
 ```powershell
 Get-FileHash .\PinyonShift-Launcher.zip -Algorithm SHA256
 ```
 
-A matching hash identifies the official download. If Defender names a threat or quarantines a file, follow [the detection reporting steps](troubleshooting.md#defender-reports-a-trojan-or-quarantines-a-file) before running it.
-
-The setup screen asks whether you accept [Microsoft's licence](https://go.microsoft.com/fwlink/?LinkId=2179911) for its C++ libraries and Windows SDK. Ticked, setup downloads just those (about 770 MB, no administrator prompt). Unticked, setup uses or installs Visual Studio 2022 C++ Build Tools (17.1 or newer; VS 2019 alone isn't enough), and administrator permission is requested only for that install.
-
 ## Updating
 
-Choose **Update to <version>** in the launcher's footer when it appears. The launcher downloads the release from GitHub, checks its SHA-256, replaces itself and restarts. Saves, settings, the gamertag and game files stay where they are: the update only replaces the launcher and its bundled source, and the profile lives in the state folder it doesn't touch. The game itself is rebuilt, not patched: choose your disc image again (the launcher asks; it doesn't remember the earlier choice) and the new version is built, which takes a while. Downloading the new `PinyonShift-Launcher.zip` and running it still works too. On Android, rebuild the APK on the PC and share it again: the app offers the newer build.
+Choose **Update to <version>** in the footer when it appears. The launcher downloads the new binary release from GitHub, verifies its SHA-256, replaces the launcher and `bin/` runtime, and restarts. Saves, settings, extracted game files, TU4, mods, and caches inside `data/` stay untouched. Downloading a newer `PinyonShift-Launcher.zip` and extracting over the launcher works too.
 
 ## Use an extracted folder
 
-**Choose extracted folder** accepts a folder holding `default.xex`, the two facade executables and `media`. Every file must match the cataloged size and SHA-256 of the supported disc. Missing, modified or extra files are rejected before building. The source folder is never changed.
+You can point the launcher (or `--recomplauncher-prepare`) at an extracted disc folder holding `default.xex`, the two facade executables, and `media/` alongside `tu00000001_00000000`. Files are verified against the supported disc and TU4 catalogs before play, and the source folder is never modified.
 
-## Install location
+## Portable layout
 
-By default everything lives under `%LOCALAPPDATA%\PinyonShift`. To build on another drive, choose **Change** next to **Installs to** on the setup screen. This picks where new installs go; it doesn't move an existing install or save. The ISO's drive doesn't matter. Setup needs about 30 GB free on the install drive (the build, the extracted game and the tools). The system drive needs about 3 GB for compiler temporary files, plus about 8 GB if the Microsoft C++ Build Tools are not installed yet. If the install folder is on the system drive, the two add up to 33 to 41 GB there. A "not enough free disk space" error lists each drive's free space and what it is needed for; if the install folder is on the Windows drive, choose **Change** and pick a roomier drive.
-
-## Portable install
-
-Put an empty file named `portable.txt` next to `PinyonShiftLauncher.exe`, or start it with `--portable` for one run. Source, tools, the build, logs, saves, settings, photos and shader caches then go in a `data` folder beside the launcher. Nothing is written to `%LOCALAPPDATA%` or the registry, and no absolute path is stored, so the folder can move to another drive or PC.
+Releases include `portable.txt` beside `PinyonShiftLauncher.exe` so every file stays self-contained in one folder:
 
 ```text
-PinyonShift\
+PinyonShift/
   PinyonShiftLauncher.exe
+  recomplauncher.json
   portable.txt
-  data\source\<version>\                  source, tools, build, setup logs
-  data\source\<version>\.local\preview\   saves, settings, game logs, crash reports
+  bin/                  compiled executable, DLLs, upscalers, archive extractor
+  config/               verification catalogs and release metadata
+  data/
+    game/base/          verified Forza Horizon (USA) disc
+    title-update-v4/    verified Title Update 4 (required)
+    user/               saves, ForzaProfile, screenshots, backups
+    config/             pinyon_shift.toml
+    mods/               installed mods
+    cache/              shader caches
 ```
 
-- Extract it to a folder you can write to, such as `D:\Games\PinyonShift`, not Program Files.
-- Keep the path short: the `data` folder's path must be 70 characters or fewer.
-- After moving the folder, the next rebuild recompiles from scratch. Playing the existing build needs no rebuild.
+Extract to a writable folder such as `D:\Games\PinyonShift` (not Program Files). Nothing is written to `%LOCALAPPDATA%\PinyonShift` or the registry.
 
 ## Launcher settings
 
-![The launcher's Settings panel: Vulkan, internal resolution, output scaling and the Treasure Map toggle](img/launcher-settings.png)
+![The launcher's Settings panel](img/launcher-settings.png)
 
-**Settings** sets the internal resolution and the output scaling (bilinear, CAS, FSR 1, FSR 2, FSR 3, and on Windows NVIDIA DLSS for RTX GPUs; setup downloads or builds their runtimes, so there is nothing to install by hand), and shows the resulting resolutions. It also has the Treasure Map toggle. **This PC** lists the GPU, its memory, the CPU cores and the display's refresh rate, and recommends an in-game preset. Everything else is in the [in-game settings](playing.md).
+**Settings** configures the default **Native ForzaTech** Vulkan 1.3 renderer and writes to `data/config/pinyon_shift.toml`:
+
+- **Display Mode:** Borderless (default), Fullscreen, or Windowed
+- **VSync:** On (default) or Off
+- **Target Resolution:** Desktop Native (default), 1920x1080, 2560x1440, or 3840x2160
+- **Native Quality Preset:** Retail Pure (default), Low, Medium, High, or Ultra
+- **Renderer:** Native ForzaTech (default) or Xenos Legacy
+- **Upscaler:** Bilinear, CAS, FSR 1, FSR 2, FSR 3, or DLSS
+- **FPS Limit:** Unlocked (default), 60, 120, or 144 FPS
+- **Native Audio:** On (default) or Off
+
+Everything else is available in the [in-game settings](playing.md).
 
 ## Uninstall
 
-Close the launcher and the game, then delete the launcher folder and `%LOCALAPPDATA%\PinyonShift`. A portable install is only its own folder. Nothing is registered as a service or startup entry. Remove Visual Studio Build Tools from **Installed apps** only if nothing else uses them.
+Close the launcher and game, then delete the Pinyon Shift folder. Nothing is registered as a service or startup entry.

@@ -49,6 +49,7 @@
 #include <rex/ui/windowed_app_context.h>
 
 #include "guest_native/guest_native.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "pinyon_shift_diagnostics.h"
 
 REXCVAR_DEFINE_BOOL(fh1_render_test_log_file_opens, false, "Pinyon Shift",
@@ -244,6 +245,7 @@ struct TestState {
   std::mutex mutex;
   std::condition_variable condition;
   size_t next_capture = 0;
+  size_t last_parity_bundle_capture = SIZE_MAX;
   bool capture_pending = false;
   bool capture_complete = false;
   bool stopping = false;
@@ -1330,6 +1332,19 @@ bool ObserveOutput(
     g_test.condition.notify_all();
     RequestClose();
     return false;
+  }
+  if (g_test.next_capture < g_test.captures.size() &&
+      g_test.last_parity_bundle_capture != g_test.next_capture) {
+    const auto& next_cap = g_test.captures[g_test.next_capture];
+    const uint64_t lead = g_test.clock_hz ? 2u : 1u;
+    const bool near_cap = g_test.clock_hz ? (frame + lead >= next_cap.frame)
+                                          : (sequence + lead >= next_cap.frame + 1u);
+    if (near_cap) {
+      g_test.last_parity_bundle_capture = g_test.next_capture;
+      if (next_cap.name.rfind("burst_", 0) != 0) {
+        native_renderer::forzatech_bridge::RequestParityBundle(next_cap.name);
+      }
+    }
   }
   if (g_test.next_capture < g_test.captures.size() &&
       (g_test.clock_hz

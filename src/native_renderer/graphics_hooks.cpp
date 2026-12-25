@@ -236,14 +236,16 @@ void PinyonShiftObserveGraphicsFrame() {
                                  title_last_packet_ns);
   }
   ApplyRenderSettings();
-  PinyonShiftNoteTitleSwap();
   PROFILE_SOURCE_FRAME();
   title_emitter_frame = uint64_t(rex::perf::GetTotalCounter(
       rex::perf::CounterId::kSourceFrameCount));
   title_emitter_calls = title_emitter_time_ns = title_packet_count = 0;
   title_first_packet_ns = title_last_packet_ns = 0;
   rex::perf::TraceCriticalPath("source_frame", int64_t(title_emitter_frame));
+  // Capture the bridge snapshot before NoteTitleSwap() raises the guest step
+  // event so ObserveVdSwap() does not race against a freshly woken sim step.
   pinyon_shift::native_renderer::forzatech_bridge::ObserveVdSwap(title_emitter_frame);
+  PinyonShiftNoteTitleSwap();
 }
 
 void PinyonShiftObserveTitleDrawEmitterBegin() {

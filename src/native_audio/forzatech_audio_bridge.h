@@ -91,7 +91,9 @@ struct DrivingAudioInput {
   float drivetrain_damage = 0.0f;
   float active_aero_deploy = 0.0f;
   bool has_dyn_snapshots = false;
-  int32_t dyn_snapshots[9]{-1, -1, -1, -1, -1, -1, -1, -1, -1};
+  int32_t dyn_snapshots[10]{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+  bool has_auth_mix = false;
+  float auth_category_gains[22]{};
   float dt_sec = 1.0f / 60.0f;
   WheelInput wheels[4]{};
   std::vector<OtherCarInput> other_cars;
