@@ -10,7 +10,13 @@ import android.provider.Settings;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
+import android.graphics.Color;
 import android.view.Display;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Toast;
 
@@ -31,6 +37,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLControllerManager;
 
 /**
  * SDL's activity with the game's paths and arguments (AP-1.4, AP-3.3).
@@ -114,6 +121,16 @@ public class PinyonShiftActivity extends SDLActivity {
         }
         recordDisplayEnvironment();
         super.onCreate(savedInstanceState);
+        // Override SDLActivity.onCreate()'s setWindowStyle(false) so Android
+        // never lays opaque status/navigation bar scrims over the 16:9 game.
+        SDLActivity.setWindowStyle(true);
+        applyImmersiveFullscreen();
+        getWindow().getDecorView().post(new Runnable() {
+            @Override
+            public void run() {
+                applyImmersiveFullscreen();
+            }
+        });
         // A race played on a controller touches nothing, and a screen that
         // times out sends the game to the background, where it pauses (a
         // scripted route stalls the same way). Only while this window shows.
@@ -124,6 +141,52 @@ public class PinyonShiftActivity extends SDLActivity {
         if (getIntent().getBooleanExtra("show_when_locked", false)) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        SDLActivity.setWindowStyle(true);
+        applyImmersiveFullscreen();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyImmersiveFullscreen();
+            if (mSurface != null) {
+                mSurface.requestFocus();
+            }
+        }
+    }
+
+    private void applyImmersiveFullscreen() {
+        if (getWindow() == null) return;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            getWindow().setAttributes(lp);
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
     }
 
@@ -147,6 +210,17 @@ public class PinyonShiftActivity extends SDLActivity {
     // The C++ runtime first, then the ReXGlue runtime, which holds SDL and
     // registers its Java natives when loaded, then the game (libmain.so),
     // whose SDL_main SDL calls.
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if ((event.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0
+                && event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+            if (SDLControllerManager.handleJoystickMotionEvent(event)) {
+                return true;
+            }
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
     @Override
     protected String[] getLibraries() {
         return new String[] {"c++_shared", "rexruntime", "main"};
@@ -272,11 +346,16 @@ public class PinyonShiftActivity extends SDLActivity {
         return null;
     }
 
-    // Adreno 7xx and 8xx: Mesa Turnip Gen8 V37 (measured on the Adreno 740
-    // and 830 against the system driver, and on the 740 against newer Turnip
-    // builds). Others keep the system's.
+    // Adreno 7xx and 8xx: bundled Mesa 27 Turnip Shift v1 (SDK 35, Vulkan 1.4,
+    // VK_KHR_fragment_shading_rate, fast-locking PROFILED autotuner; measured
+    // faster than Turnip Gen8 V37 on Odin 2 Portal Adreno 740 with zero present
+    // stalls). On AYN Thor (Qualcomm 0676.53 firmware), bundled Turnip can
+    // wedge the GPU until reboot, so keep the system Vulkan driver there.
     private static String recommendedDriver(String adreno) {
-        return adreno.startsWith("7") || adreno.startsWith("8") ? "turnip-gen8-v37" : null;
+        if (Build.MODEL != null && Build.MODEL.toLowerCase(Locale.ROOT).contains("thor")) {
+            return null;
+        }
+        return adreno.startsWith("7") || adreno.startsWith("8") ? "turnip-shift-v1" : null;
     }
 
     // Copies each driver folder under the package's assets/drivers into
@@ -316,6 +395,45 @@ public class PinyonShiftActivity extends SDLActivity {
         for (int read; (read = in.read(buffer)) > 0; ) {
             out.write(buffer, 0, read);
         }
+    }
+
+    // SETTINGS > RETURN TO LAUNCHER: opens the unified SetupActivity launcher in
+    // the same app task and ends the :game process cleanly so the next Play
+    // starts with a fresh Vulkan/ReXGlue runtime and picks up any updated files.
+    public void returnToLauncher() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Intent launcher = new Intent(PinyonShiftActivity.this, SetupActivity.class);
+                launcher.setAction(SetupActivity.SETUP_ACTION);
+                launcher.putExtra("setup", true);
+                launcher.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(launcher);
+                finish();
+                getWindow().getDecorView().postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        android.os.Process.killProcess(android.os.Process.myPid());
+                    }
+                }, 250);
+            }
+        });
+    }
+
+    // SETTINGS > EXIT APP: closes the game cleanly and removes the task from Recents.
+    public void exitApp() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                finishAndRemoveTask();
+                getWindow().getDecorView().postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        android.os.Process.killProcess(android.os.Process.myPid());
+                    }
+                }, 250);
+            }
+        });
     }
 
     // SETTINGS > GRAPHICS > IMPORT DRIVER (.ZIP): the system document picker,

@@ -1,61 +1,61 @@
 using System.IO;
-using System.Net.Http;
 using System.Windows;
+using PinyonShift.Launcher.Setup;
 using PinyonShift.Launcher.Updates;
 
 namespace PinyonShift.Launcher;
 
-// FB-10.7: update from inside the launcher. A newer release on GitHub shows
-// "Update to <version>" in the footer; the launcher downloads it beside
-// itself, checks GitHub's SHA-256, swaps its files and starts again. The new
-// launcher unpacks its source into the same folder, so saves, settings and
-// game files stay; the build is then made again from the disc image.
+// Self-update for binary releases: downloads the newer release from GitHub,
+// verifies its SHA-256 digest, swaps the launcher & runtime files beside the
+// running executable while leaving data/ (game files, TU4, saves, settings,
+// mods) and portable.txt untouched, then restarts.
 public partial class MainWindow
 {
     private AvailableUpdate? _update;
     private bool _updateChecked;
 
-    private string ReleaseJson => Path.Combine(_repositoryRoot!, "config", "release.json");
+    private string? ReleaseJson => _configDir is null ? null : Path.Combine(_configDir, "release.json");
 
-    // Released launchers only; a checkout updates with git.
-    private bool CanUpdate => _repositoryRoot is not null
-        && File.Exists(Path.Combine(_repositoryRoot, ".pinyon-source-sha256"));
+    // Released binary builds only; a source checkout updates with git.
+    private bool CanUpdate =>
+        ReleaseJson is { } json
+        && File.Exists(json)
+        && GameInstaller.FindCheckoutRoot(AppContext.BaseDirectory) is null;
 
     private async void ReportUpdateAndCleanUp()
     {
         var arguments = Environment.GetCommandLineArgs();
         var updated = Array.IndexOf(arguments, LauncherUpdate.UpdatedArgument);
         if (updated > 0 && updated + 1 < arguments.Length)
-            AppendLog($"Updated from Pinyon Shift {arguments[updated + 1]}. Your saves and settings were kept.");
+            AppendLog($"Updated from Pinyon Shift {arguments[updated + 1]}. Your game files, saves and settings were kept.");
         try { await LauncherUpdate.CleanUpAsync(LauncherUpdate.InstalledLauncher()); }
-        catch (Exception ex) { AppendLog($"Could not remove the previous launcher's files: {ex.Message}"); }
+        catch (Exception ex) { AppendLog($"Could not remove the previous release's files: {ex.Message}"); }
     }
 
     private async Task CheckForUpdateAsync()
     {
-        if (_updateChecked || !CanUpdate || !LauncherUpdate.CheckEnabled) return;
+        if (_updateChecked || !CanUpdate || !LauncherUpdate.CheckEnabled || ReleaseJson is not { } json) return;
         _updateChecked = true;
         try
         {
             using var client = LauncherUpdate.CreateClient(CurrentReleaseVersion());
-            _update = await LauncherUpdate.CheckAsync(client, ReleaseJson, CancellationToken.None);
+            _update = await LauncherUpdate.CheckAsync(client, json, CancellationToken.None);
         }
         catch (Exception ex)
         {
-            // Offline or rate limited: the launcher works as before.
             AppendLog($"Could not check for updates: {ex.Message}");
             return;
         }
         if (_update is null) return;
         UpdateButtonText.Text = $"Update to {_update.Version}";
         System.Windows.Automation.AutomationProperties.SetName(UpdateButton, UpdateButtonText.Text);
-        UpdateButton.ToolTip = $"Pinyon Shift {_update.Version} is available. Your saves and settings are kept.";
+        UpdateButton.ToolTip = $"Pinyon Shift {_update.Version} is available. Your game files, saves and settings are kept.";
         UpdateButton.Visibility = Visibility.Visible;
         AppendLog($"Pinyon Shift {_update.Version} is available: {_update.ReleaseUrl}");
     }
 
     private string CurrentReleaseVersion() =>
-        _repositoryRoot is not null && LauncherUpdate.ReadRelease(ReleaseJson) is { } release ? release.Version : "0.0.0";
+        ReleaseJson is { } json && LauncherUpdate.ReadRelease(json) is { } release ? release.Version : "0.0.0";
 
     private async void UpdateButton_Click(object sender, RoutedEventArgs e)
     {
@@ -69,8 +69,8 @@ public partial class MainWindow
         var size = update.Size > 0 ? $" ({update.Size / (1024.0 * 1024.0):0} MB)" : "";
         var answer = MessageBox.Show(this,
             $"Download Pinyon Shift {update.Version}{size} from GitHub and restart the launcher?\n\n" +
-            "Your saves, settings and game files stay where they are. Afterwards, choose your disc image " +
-            "to build the new version.\n\nChoose No to read what's new first.",
+            "Your extracted game files, Title Update 4, saves and settings stay untouched.\n\n" +
+            "Choose No to read what's new first.",
             "Update Pinyon Shift", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
         if (answer == MessageBoxResult.No && !string.IsNullOrEmpty(update.ReleaseUrl))
             OpenReleasePage(update.ReleaseUrl);
@@ -82,7 +82,7 @@ public partial class MainWindow
         {
             MessageBox.Show(this,
                 $"The launcher's folder cannot be changed ({installed}). Move the launcher to a folder you own, " +
-                "such as Documents, or download the new release from GitHub.", "Update",
+                "such as Documents or D:\\Games, or download the new release from GitHub.", "Update",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             OpenReleasePage(update.ReleaseUrl);
             return;
@@ -93,7 +93,7 @@ public partial class MainWindow
         UpdatePrimaryButton();
         ShowPanel(View.Log);
         HeadlineText.Text = $"Updating to {update.Version}";
-        SetSubhead("Downloading from GitHub. Your saves and settings stay in place.");
+        SetSubhead("Downloading from GitHub. Your game files, saves and settings stay in place.");
         AppendLog($"Downloading {update.AssetName} {update.Version} from {update.AssetUrl}");
         var staging = LauncherUpdate.StagingRoot(installed);
         try
@@ -105,13 +105,12 @@ public partial class MainWindow
                 SetProgress((int)(fraction * 100), $"Downloading Pinyon Shift {update.Version}."));
             var download = await LauncherUpdate.DownloadAsync(client, update, staging, progress, _cancellation.Token);
             AppendLog($"SHA-256 matches the release: {update.Sha256}");
-            SetProgress(100, "Unpacking the new launcher.");
+            SetProgress(100, "Installing the new release.");
             var unpacked = await LauncherUpdate.UnpackAsync(download, staging, _cancellation.Token);
             LauncherUpdate.Swap(LauncherUpdate.Plan(unpacked, installed));
-            AppendLog($"Installed Pinyon Shift {update.Version}. Restarting the launcher.");
+            AppendLog($"Installed Pinyon Shift {update.Version}. Restarting.");
             _sessionLog?.Flush();
-            LauncherUpdate.Restart(installed, Environment.GetCommandLineArgs()[1..], CurrentReleaseVersion(),
-                ResumeSetupArgument);
+            LauncherUpdate.Restart(installed, Environment.GetCommandLineArgs()[1..], CurrentReleaseVersion());
             Application.Current.Shutdown();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -121,21 +120,13 @@ public partial class MainWindow
             AppendLog($"Update failed: {ex.Message}");
             _busy = false;
             UpdateButton.IsEnabled = true;
-            if (_gameExecutable is not null) SetComplete();
-            else
-            {
-                ResetRoute();
-                SetReadyState();
-                DetectExistingBuild();
-            }
+            RefreshInstallState();
             UpdatePrimaryButton();
-            MessageBox.Show(this, $"The update did not finish; this launcher is unchanged.\n\n{ex.Message}",
+            MessageBox.Show(this, $"The update did not finish; this installation is unchanged.\n\n{ex.Message}",
                 "Update failed", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
-
-    // Release pages from the feed open only over HTTPS.
     private static void OpenReleasePage(string url)
     {
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps) OpenUrl(url);

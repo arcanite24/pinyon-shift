@@ -30,8 +30,8 @@ public partial class MainWindow
             StatusText.Text = $"Updated from Pinyon Shift {arguments[updated + 1]}. Your saves and settings were kept.";
         try { await LauncherUpdate.CleanUpAsync(LauncherUpdate.InstalledLauncher()); }
         catch (Exception error) { AppendLog($"Could not remove the previous launcher's files: {error.Message}"); }
-        // Released launchers only; a checkout updates with git.
-        if (!File.Exists(Path.Combine(_installation!.Root, ".pinyon-source-sha256")) || !LauncherUpdate.CheckEnabled)
+        // Released binary launchers only; a checkout updates with git.
+        if (_installation!.IsCheckout || !LauncherUpdate.CheckEnabled)
             return;
         try
         {
@@ -52,9 +52,9 @@ public partial class MainWindow
     private async void Update_Click(object? sender, RoutedEventArgs e)
     {
         if (_update is not { } update) return;
-        if (_mode is Mode.Building or Mode.Playing or Mode.Loading)
+        if (_mode is Mode.Installing or Mode.Playing or Mode.Loading)
         {
-            StatusText.Text = "Close the game and wait for the build to finish, then update.";
+            StatusText.Text = "Close the game and wait for setup to finish, then update.";
             return;
         }
         if (!_updateConfirming)
@@ -62,7 +62,7 @@ public partial class MainWindow
             _updateConfirming = true;
             var size = update.Size > 0 ? $" ({update.Size / (1024.0 * 1024.0):0} MB)" : "";
             StatusText.Text = $"Pinyon Shift {update.Version}{size} downloads from GitHub and the launcher restarts. "
-                + "Your saves, settings and game files stay; the new version is then built from your disc image.";
+                + "Your saves, settings, mods and extracted game files stay intact.";
             UpdateButton.Content = "Download and restart";
             return;
         }

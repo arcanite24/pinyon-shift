@@ -35,28 +35,41 @@
 
         <ScrollViewer Grid.Row="1" x:Name="BodyScroll" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="64,32,64,40" MaxWidth="880" HorizontalAlignment="Left" Spacing="0">
-                <TextBlock x:Name="Headline" Text="Build your copy" FontSize="46" FontWeight="Bold"
+                <TextBlock x:Name="Headline" Text="Set up Forza Horizon" FontSize="46" FontWeight="Bold"
                            TextWrapping="Wrap"/>
                 <TextBlock x:Name="Subhead" Margin="0,10,0,0" FontSize="16" TextWrapping="Wrap"
                            Foreground="{StaticResource MutedBrush}"
-                           Text="Verified, extracted and compiled on this computer. Nothing is uploaded."/>
+                           Text="Import your USA disc image and Title Update 4 once, then play. No compilers needed."/>
 
-                <!-- Choosing the disc image or an extracted game folder. -->
+                <!-- 1-click binary release setup: ISO + TU4 (or a single folder containing both). -->
                 <Border x:Name="SetupPanel" Margin="0,28,0,0" Padding="26,22" CornerRadius="14"
                         Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}"
                         BorderThickness="1">
                     <StackPanel Spacing="14">
                         <StackPanel>
-                            <TextBlock x:Name="DiscText" Text="Drop your Forza Horizon disc image (.iso) or extracted folder here"
+                            <TextBlock x:Name="DiscText" Text="1. Drop your Forza Horizon (USA) ISO, extracted disc folder, or a folder holding both ISO + TU4"
                                        FontSize="15" TextWrapping="Wrap"/>
-                            <TextBlock Text="The USA retail disc (MS-2505), dumped from your own copy." Margin="0,4,0,0"
+                            <TextBlock Text="Required: USA retail disc (MS-2505), dumped from your own copy." Margin="0,4,0,0"
                                        FontSize="13" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
                         </StackPanel>
                         <WrapPanel>
-                            <Button x:Name="BrowseButton" Classes="quiet" Content="Choose disc image"
+                            <Button x:Name="BrowseButton" Classes="quiet" Content="Choose ISO"
                                     Click="Browse_Click" Margin="0,0,10,0"/>
-                            <Button x:Name="BrowseFolderButton" Classes="quiet" Content="Choose extracted folder"
+                            <Button x:Name="BrowseFolderButton" Classes="quiet" Content="Choose folder (disc or ISO+TU4)"
                                     Click="BrowseFolder_Click"/>
+                        </WrapPanel>
+                        <Border Height="1" Background="{StaticResource LineBrush}"/>
+                        <StackPanel>
+                            <TextBlock x:Name="Tu4Text" Text="2. Title Update 4 (tu00000001_00000000) — required"
+                                       FontSize="15" TextWrapping="Wrap"/>
+                            <TextBlock Text="Auto-detected if it sits in the same folder as your ISO or extracted disc." Margin="0,4,0,0"
+                                       FontSize="13" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <WrapPanel>
+                            <Button x:Name="BrowseTu4Button" Classes="quiet" Content="Choose TU4 file or ZIP"
+                                    Click="BrowseTu4_Click" Margin="0,0,10,0"/>
+                            <Button x:Name="BrowseTu4FolderButton" Classes="quiet" Content="Choose TU4 folder"
+                                    Click="BrowseTu4Folder_Click"/>
                         </WrapPanel>
                         <CheckBox x:Name="OwnershipCheck" AutomationProperties.Name="I own this copy" IsCheckedChanged="Ownership_Changed">
                             <TextBlock Text="I own this copy and dumped it from my own disc." TextWrapping="Wrap"/>
@@ -71,29 +84,11 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Apple's developer tools, before anything else on a Mac. -->
-                <Border x:Name="AppleToolsPanel" IsVisible="False" Margin="0,28,0,0" Padding="26,22"
-                        CornerRadius="14" Background="{StaticResource SurfaceBrush}"
-                        BorderBrush="{StaticResource AmberBrush}" BorderThickness="1">
-                    <StackPanel Spacing="12">
-                        <TextBlock Text="Apple's Command Line Tools are needed" FontSize="16" FontWeight="SemiBold"/>
-                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"
-                                   Text="They provide the compiler that builds the game on your Mac. Install them, then come back here."/>
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Button Classes="quiet" Content="Install the tools" Click="InstallAppleTools_Click"/>
-                            <Button Classes="quiet" Content="Check again" Click="CheckAppleTools_Click"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Border>
-
                 <WrapPanel Margin="0,28,0,0">
-                    <Button x:Name="PrimaryButton" Classes="primary" Content="Verify and build"
+                    <Button x:Name="PrimaryButton" Classes="primary" Content="Install and play"
                             Click="Primary_Click" IsEnabled="False" Margin="0,0,14,10"/>
                     <Button x:Name="SteamButton" Classes="quiet" Content="Add to Steam" IsVisible="False"
                             Click="Steam_Click" VerticalAlignment="Stretch"
-                            VerticalContentAlignment="Center" Margin="0,0,14,10"/>
-                    <Button x:Name="RebuildButton" Classes="quiet" Content="Rebuild" IsVisible="False"
-                            Click="Rebuild_Click" VerticalAlignment="Stretch"
                             VerticalContentAlignment="Center" Margin="0,0,14,10"/>
                 </WrapPanel>
 
@@ -101,9 +96,9 @@
                      Settings, DLC, Radio and Android buttons. -->
                 <WrapPanel x:Name="NavPanel" IsVisible="False" Margin="0,4,0,0">
                     <Button x:Name="SettingsButton" Classes="quiet nav" Content="Settings" Click="SettingsButton_Click"
-                            ToolTip.Tip="Choose the resolution, output scaling and the Treasure Map."/>
-                    <Button x:Name="DlcButton" Classes="quiet nav" Content="DLC and v4" Click="DlcButton_Click"
-                            ToolTip.Tip="Import and manage your owned downloadable content and title update v4."/>
+                            ToolTip.Tip="Configure Native ForzaTech quality, resolution, display mode, VSync, upscaler, and audio."/>
+                    <Button x:Name="DlcButton" Classes="quiet nav" Content="DLC &amp; TU4" Click="DlcButton_Click"
+                            ToolTip.Tip="Import and manage your owned downloadable content and Title Update 4."/>
                     <Button x:Name="ModsButton" Classes="quiet nav" Content="Mods" Click="ModsButton_Click"
                             ToolTip.Tip="Install, switch on and order mods."/>
                     <Button x:Name="RadioButton" Classes="quiet nav" Content="Radio" Click="RadioButton_Click"
@@ -135,59 +130,107 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Settings read before the game starts (pinyon.py config, hardware). -->
+                <!-- Settings read directly from data/config/pinyon_shift.toml (Native ForzaTech defaults). -->
                 <Border x:Name="SettingsPanel" IsVisible="False" Margin="0,20,0,0" Padding="26,22"
                         CornerRadius="14" Background="{StaticResource SurfaceBrush}">
                     <StackPanel Spacing="14">
-                        <Grid ColumnDefinitions="*,18,*,18,*" RowDefinitions="Auto,Auto">
-                            <TextBlock Text="Graphics API" FontSize="13" Foreground="{StaticResource MutedBrush}"/>
-                            <TextBlock Grid.Row="1" Text="Vulkan" Margin="0,8,0,0" FontSize="16" VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="2" Text="Internal resolution" FontSize="13"
-                                       Foreground="{StaticResource MutedBrush}"/>
-                            <ComboBox Grid.Row="1" Grid.Column="2" x:Name="ResolutionCombo" Margin="0,8,0,0"
+                        <Grid ColumnDefinitions="*,18,*,18,*" RowDefinitions="Auto,Auto,14,Auto,Auto">
+                            <TextBlock Text="Renderer" FontSize="13" Foreground="{StaticResource MutedBrush}"/>
+                            <ComboBox Grid.Row="1" x:Name="RendererCombo" Margin="0,8,0,0"
                                       HorizontalAlignment="Stretch" SelectedIndex="0"
                                       SelectionChanged="GraphicsChoice_Changed">
-                                <ComboBoxItem Tag="1">1×</ComboBoxItem>
-                                <ComboBoxItem Tag="2">2×</ComboBoxItem>
-                                <ComboBoxItem Tag="3">3×</ComboBoxItem>
-                                <ComboBoxItem Tag="4">4×</ComboBoxItem>
+                                <ComboBoxItem Tag="native">Native ForzaTech (Recommended)</ComboBoxItem>
+                                <ComboBoxItem Tag="xenos">Xenos (Compatibility)</ComboBoxItem>
                             </ComboBox>
-                            <TextBlock Grid.Column="4" Text="Output scaling" FontSize="13"
+                            <TextBlock Grid.Column="2" Text="Quality preset" FontSize="13"
                                        Foreground="{StaticResource MutedBrush}"/>
-                            <ComboBox Grid.Row="1" Grid.Column="4" x:Name="OutputScalingCombo" Margin="0,8,0,0"
+                            <ComboBox Grid.Row="1" Grid.Column="2" x:Name="QualityCombo" Margin="0,8,0,0"
                                       HorizontalAlignment="Stretch" SelectedIndex="0"
                                       SelectionChanged="GraphicsChoice_Changed">
-                                <ComboBoxItem Tag="bilinear">Bilinear</ComboBoxItem>
-                                <ComboBoxItem Tag="cas">CAS sharpening</ComboBoxItem>
-                                <ComboBoxItem Tag="fsr">FSR 1</ComboBoxItem>
-                                <ComboBoxItem Tag="fsr2">FSR 2 (temporal)</ComboBoxItem>
-                                <ComboBoxItem Tag="fsr3">FSR 3 (temporal)</ComboBoxItem>
-                                <ComboBoxItem Tag="dlss">NVIDIA DLSS (Windows only)</ComboBoxItem>
+                                <ComboBoxItem Tag="4">Retail Pure (Default)</ComboBoxItem>
+                                <ComboBoxItem Tag="3">Ultra</ComboBoxItem>
+                                <ComboBoxItem Tag="2">High</ComboBoxItem>
+                                <ComboBoxItem Tag="1">Medium</ComboBoxItem>
+                                <ComboBoxItem Tag="0">Low</ComboBoxItem>
                             </ComboBox>
+                            <TextBlock Grid.Column="4" Text="Target resolution" FontSize="13"
+                                       Foreground="{StaticResource MutedBrush}"/>
+                            <ComboBox Grid.Row="1" Grid.Column="4" x:Name="TargetResCombo" Margin="0,8,0,0"
+                                      HorizontalAlignment="Stretch" SelectedIndex="0"
+                                      SelectionChanged="GraphicsChoice_Changed">
+                                <ComboBoxItem Tag="desktop">Desktop</ComboBoxItem>
+                                <ComboBoxItem Tag="1920x1080">1080p (1920 × 1080)</ComboBoxItem>
+                                <ComboBoxItem Tag="2560x1440">1440p (2560 × 1440)</ComboBoxItem>
+                                <ComboBoxItem Tag="3840x2160">4K (3840 × 2160)</ComboBoxItem>
+                            </ComboBox>
+                            <TextBlock Grid.Row="3" Text="Display mode" FontSize="13"
+                                       Foreground="{StaticResource MutedBrush}"/>
+                            <ComboBox Grid.Row="4" x:Name="DisplayModeCombo" Margin="0,8,0,0"
+                                      HorizontalAlignment="Stretch" SelectedIndex="0"
+                                      SelectionChanged="GraphicsChoice_Changed">
+                                <ComboBoxItem Tag="borderless">Borderless</ComboBoxItem>
+                                <ComboBoxItem Tag="fullscreen">Fullscreen</ComboBoxItem>
+                                <ComboBoxItem Tag="windowed">Windowed</ComboBoxItem>
+                            </ComboBox>
+                            <TextBlock Grid.Row="3" Grid.Column="2" Text="VSync / Present mode" FontSize="13"
+                                       Foreground="{StaticResource MutedBrush}"/>
+                            <ComboBox Grid.Row="4" Grid.Column="2" x:Name="VsyncModeCombo" Margin="0,8,0,0"
+                                      HorizontalAlignment="Stretch" SelectedIndex="0"
+                                      SelectionChanged="GraphicsChoice_Changed">
+                                <ComboBoxItem Tag="off">Off (Unlocked)</ComboBoxItem>
+                                <ComboBoxItem Tag="on">On (FIFO)</ComboBoxItem>
+                                <ComboBoxItem Tag="mailbox">Mailbox (Fast)</ComboBoxItem>
+                                <ComboBoxItem Tag="adaptive">Adaptive</ComboBoxItem>
+                            </ComboBox>
+                            <TextBlock Grid.Row="3" Grid.Column="4" Text="Upscaler &amp; FPS limit" FontSize="13"
+                                       Foreground="{StaticResource MutedBrush}"/>
+                            <Grid Grid.Row="4" Grid.Column="4" ColumnDefinitions="*,8,92" Margin="0,8,0,0">
+                                <ComboBox x:Name="OutputScalingCombo" HorizontalAlignment="Stretch" SelectedIndex="0"
+                                          SelectionChanged="GraphicsChoice_Changed">
+                                    <ComboBoxItem Tag="bilinear">Bilinear</ComboBoxItem>
+                                    <ComboBoxItem Tag="cas">CAS</ComboBoxItem>
+                                    <ComboBoxItem Tag="fsr">FSR 1</ComboBoxItem>
+                                    <ComboBoxItem Tag="fsr2">FSR 2</ComboBoxItem>
+                                    <ComboBoxItem Tag="fsr3">FSR 3</ComboBoxItem>
+                                    <ComboBoxItem Tag="dlss">DLSS (Windows)</ComboBoxItem>
+                                </ComboBox>
+                                <ComboBox Grid.Column="2" x:Name="FpsLimitCombo" HorizontalAlignment="Stretch" SelectedIndex="0"
+                                          SelectionChanged="GraphicsChoice_Changed">
+                                    <ComboBoxItem Tag="0">Max</ComboBoxItem>
+                                    <ComboBoxItem Tag="60">60</ComboBoxItem>
+                                    <ComboBoxItem Tag="120">120</ComboBoxItem>
+                                    <ComboBoxItem Tag="144">144</ComboBoxItem>
+                                </ComboBox>
+                            </Grid>
                         </Grid>
                         <TextBlock x:Name="ResolutionLineText" FontSize="13.5" TextWrapping="Wrap"/>
-                        <DockPanel Margin="0,6,0,0">
-                            <Button DockPanel.Dock="Right" x:Name="UseRecommendedButton" Classes="quiet"
-                                    Content="Use recommended" VerticalAlignment="Center" Margin="16,0,0,0"
-                                    IsEnabled="False" Click="UseRecommended_Click"/>
-                            <StackPanel>
-                                <TextBlock Text="This computer" FontSize="13" Foreground="{StaticResource MutedBrush}"/>
-                                <TextBlock x:Name="HardwareText" Margin="0,6,0,0" FontSize="13.5" TextWrapping="Wrap"
-                                           Text="Checking the graphics card…"/>
-                                <TextBlock x:Name="RecommendationText" Margin="0,4,0,0" FontSize="12.5" TextWrapping="Wrap"
-                                           Foreground="{StaticResource MutedBrush}"/>
-                                <TextBlock x:Name="HardwareWarningText" Margin="0,6,0,0" FontSize="12.5" TextWrapping="Wrap"
-                                           Foreground="{StaticResource AmberBrush}" IsVisible="False"/>
-                                <Button x:Name="DriverPageButton" Classes="link" Margin="-8,2,0,0" IsVisible="False"
-                                        Content="Open the driver download page" Click="DriverPage_Click"/>
-                            </StackPanel>
-                        </DockPanel>
+                        <CheckBox x:Name="NativeAudioCheck" AutomationProperties.Name="Native audio" IsChecked="True">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Native ForzaTech audio"/><Run Foreground="{StaticResource MutedBrush}"
+                                     Text=" · Low-latency FMOD audio engine (recommended)."/>
+                            </TextBlock>
+                        </CheckBox>
                         <CheckBox x:Name="TreasureMapCheck" AutomationProperties.Name="Treasure Map" IsChecked="True">
                             <TextBlock TextWrapping="Wrap">
                                 <Run Text="Treasure Map"/><Run Foreground="{StaticResource MutedBrush}"
                                      Text=" · Every discount sign and barn find on the map. Once applied, it stays with that save."/>
                             </TextBlock>
                         </CheckBox>
+                        <DockPanel Margin="0,2,0,0">
+                            <Button DockPanel.Dock="Right" x:Name="UseRecommendedButton" Classes="quiet"
+                                    Content="Use recommended" VerticalAlignment="Center" Margin="16,0,0,0"
+                                    IsEnabled="False" Click="UseRecommended_Click"/>
+                            <StackPanel>
+                                <TextBlock x:Name="HardwareText" FontSize="12.5" TextWrapping="Wrap"
+                                           Foreground="{StaticResource MutedBrush}" Text="Vulkan 1.3 GPU recommended."/>
+                                <TextBlock x:Name="RecommendationText" Margin="0,2,0,0" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource FaintBrush}"/>
+                                <TextBlock x:Name="HardwareWarningText" Margin="0,4,0,0" FontSize="12.5" TextWrapping="Wrap"
+                                           Foreground="{StaticResource AmberBrush}" IsVisible="False"/>
+                                <Button x:Name="DriverPageButton" Classes="link" Margin="-8,2,0,0" IsVisible="False"
+                                        Content="Open the driver download page" Click="DriverPage_Click"/>
+                            </StackPanel>
+                        </DockPanel>
                         <TextBlock x:Name="GraphicsStatusText" TextWrapping="Wrap" FontSize="12.5"
                                    Foreground="{StaticResource MutedBrush}"
                                    Text="Everything else is in the game: press F6 while playing."/>
@@ -252,12 +295,10 @@
                                 </TextBlock>
                             </CheckBox>
                             <WrapPanel x:Name="TitleUpdateControls">
-                                <Button x:Name="TitleUpdateToggleButton" Classes="quiet" Content="Use v4" IsEnabled="False"
-                                        MinWidth="88" Click="TitleUpdateToggle_Click" Margin="0,0,10,8"/>
-                                <Button Classes="quiet" Content="Import update" Click="ImportTitleUpdate_Click"
-                                        Margin="0,0,10,8" ToolTip.Tip="Choose the title update package or a ZIP of it."/>
+                                <Button Classes="quiet" Content="Re-import update" Click="ImportTitleUpdate_Click"
+                                        Margin="0,0,10,8" ToolTip.Tip="Choose your Forza Horizon Title Update 4 package or ZIP."/>
                                 <Button Classes="quiet" Content="Import update folder" Click="ImportTitleUpdateFolder_Click"
-                                        Margin="0,0,10,8" ToolTip.Tip="Choose the folder that holds your title update."/>
+                                        Margin="0,0,10,8" ToolTip.Tip="Choose the folder that holds Title Update 4."/>
                             </WrapPanel>
                         </StackPanel>
 

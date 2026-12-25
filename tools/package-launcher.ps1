@@ -1,11 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$Configuration = 'Release',
-    # TP-1 to TP-3: the release's prebuilt assets (with their .json sidecars)
-    # and the URL they are attached at; tools/apply-prebuilt-pins.py pins
-    # them in the payload's toolchain config.
-    [string]$PrebuiltAssets = '',
-    [string]$ReleaseBaseUrl = ''
+    [string]$RuntimeDir = '',
+    [switch]$SkipLauncherBuild
 )
 
 Set-StrictMode -Version Latest
@@ -14,9 +11,15 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $artifacts = Join-Path $root '.artifacts/launcher'
 $publish = Join-Path $artifacts 'publish'
-$payloadRoot = Join-Path $artifacts 'payload'
-$payloadZip = Join-Path $publish 'pinyon-shift-source.zip'
+$binOut = Join-Path $publish 'bin'
 $releaseZip = Join-Path $root '.artifacts/PinyonShift-Launcher.zip'
+
+if (-not $RuntimeDir) {
+    $RuntimeDir = Join-Path $root 'out/build/win-amd64-release'
+}
+if (-not (Test-Path -LiteralPath $RuntimeDir -PathType Container)) {
+    throw "Compiled runtime directory not found: $RuntimeDir"
+}
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -56,123 +59,145 @@ function New-DeterministicZip {
     }
 }
 
-foreach ($path in @($publish, $payloadRoot)) {
-    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
-    [void](New-Item -ItemType Directory -Force -Path $path)
-}
+if (Test-Path -LiteralPath $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
+[void](New-Item -ItemType Directory -Force -Path $publish)
+[void](New-Item -ItemType Directory -Force -Path $binOut)
 
 $release = Get-Content (Join-Path $root 'config/release.json') -Raw | ConvertFrom-Json
-# Keep AssemblyVersion (the existing installation directory) stable so updates
-# retain user state, while Windows file/product metadata identifies this release.
+# Keep AssemblyVersion stable across updates while file/product metadata identifies this release.
 $fileVersion = ($release.version -split '-', 2)[0] + '.0'
-# The wheel screen reads devices through SDL3.dll, built from the SDK's SDL3 source.
-if (-not (Test-Path -LiteralPath (Join-Path $root 'launcher/PinyonShift.Launcher/Wheel/Native/SDL3.dll'))) {
-    & (Join-Path $root 'tools/wheel-setup/build-sdl.ps1')
-    if ($LASTEXITCODE -ne 0) { throw 'Building SDL3.dll for the wheel screen failed.' }
-}
-& dotnet publish (Join-Path $root 'launcher/PinyonShift.Launcher/PinyonShift.Launcher.csproj') `
-    -c $Configuration -r win-x64 --self-contained true -o $publish `
-    "-p:BaseOutputPath=$(Join-Path $artifacts 'build')/" `
-    "-p:Version=$($release.version)" "-p:FileVersion=$fileVersion"
-if ($LASTEXITCODE -ne 0) { throw 'Launcher publish failed.' }
 
-$include = @(
-    'CMakeLists.txt', 'CMakePresets.json', 'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md',
-    'cmake', 'config/gamecontrollerdb.txt', 'config/release.json', 'config/release-toolchain.json', 'config/supported-dumps.json',
-    'config/supported-extracted-ms-2505.json', 'tools/verify-extracted-game.ps1', 'docs/EXTRACTED_GAME_INPUT.md',
-    'config/supported-dlc.json', 'tools/manage-fh1-dlc.py', 'tools/manage-dlc.ps1', 'tools/prepare-fh1-rally.py', 'tools/patch-fh1-archive.py',
-    'config/rexglue', 'include', 'mods_src', 'src', 'tests/config', 'tests/native_renderer',
-    'tests/save', 'tests/ui', 'tests/dlc', 'tests/mod', 'tests/telemetry',
-    'tests/head_tracking',
-    'tests/camera_tuning_tests.cpp',
-    'tools/fh1_archive_extract.cpp', 'tools/fh1_texture_import.cpp', 'tools/thread_sampler.cpp', 'tools/vram_balloon.cpp',
-    'tools/extract-fh1-shader-corpus.py', 'tools/build-fh1-gpu-prewarm.py',
-    'tools/produce-fh1-artifacts.ps1', 'tools/prepare-fh1-shaders.ps1', 'tools/prepare-fh1-vulkan.ps1',
-    'config/render-tests',
-    'config/performance/symbol-order-base.txt', 'config/performance/symbol-order-v4.txt',
-    'tools/build-preview.ps1', 'tools/create-crash-report.ps1', 'tools/install-build-tools.ps1',
-    'tools/launch-preview.ps1', 'tools/prepare-rexglue.ps1', 'tools/prefetch-setup.ps1',
-    'tools/build-mod-patches.py', 'tools/build-mod-archives.py', 'tools/mod_options.py', 'tools/install-sample-mod.py',
-    'tools/pinyon.py', 'tools/pinyon_android.py', 'tools/apk_sign.py', 'tools/build-android.ps1',
-    # pinyon.py's other commands and the launchers' content panels: the XE mod,
-    # mod import (FB-9.2), asset export (#446), custom radio stations (#445) and the
-    # mod manager (FB-9.1).
-    'tools/pinyon_xe.py', 'tools/manage-xe.ps1', 'tools/pinyon_game_mod.py', 'tools/pinyon_assets.py', 'tools/fh1_audio_decode.cpp',
-    'tools/pinyon_radio.py', 'tools/manage-radio.ps1', 'tools/build-fh1-radio.py',
-    'tools/pinyon_mods.py', 'tools/manage-mods.ps1',
-    # Linux, the Steam Deck and macOS (docs/LINUX.md, docs/MACOS.md).
-    'tools/pinyon_setup.py', 'tools/pinyon_steam.py', 'tools/pinyon_deck.py', 'config/steam',
-    # The launcher backends of pinyon.py on every OS: DLC, title update, saves,
-    # crash bundles, settings, the hardware check, paths and shader preparation.
-    'tools/pinyon_common.py', 'tools/pinyon_dlc.py', 'tools/pinyon_title_update.py',
-    'tools/pinyon_saves.py', 'tools/import-xenia-save.ps1', 'tools/pinyon_crash.py',
-    'tools/pinyon_config.py', 'tools/pinyon_hardware.py', 'tools/pinyon_shaders.py',
-    'tools/fh1_aot_pipelines.py', 'config/fh1-aot-pipelines.json',
-    'config/android-toolchain.json', 'android',
-    'tools/fh1-profile.py', 'tools/fh1-strings.py', 'tools/inspect-fh1-ui.py',
-    'tools/native-shader-pack.py',
-    'tools/provision-toolchain.ps1', 'tools/release-common.ps1',
-    'tools/host-config.ps1', 'tools/set-graphics-experiment.ps1', 'tools/setup-preview.ps1',
-    'tools/copy-disc-executables.py',
-    'tools/verify-codegen-log.ps1', 'tools/verify-game.ps1',
-    # The optional v4 title update (docs/TITLE_UPDATE_V4_BACKLOG.md TU-2).
-    'config/supported-title-updates.json', 'tools/verify-fh1-title-update.py', 'tools/title-update-profile.py',
-    'tools/manage-title-update.ps1', 'tools/build-v4.ps1', 'tools/verify-codegen-log.py'
+if (-not $SkipLauncherBuild) {
+    if (-not (Test-Path -LiteralPath (Join-Path $root 'launcher/PinyonShift.Launcher/Wheel/Native/SDL3.dll'))) {
+        & (Join-Path $root 'tools/wheel-setup/build-sdl.ps1')
+        if ($LASTEXITCODE -ne 0) { throw 'Building SDL3.dll for the wheel screen failed.' }
+    }
+    & dotnet publish (Join-Path $root 'launcher/PinyonShift.Launcher/PinyonShift.Launcher.csproj') `
+        -c $Configuration -r win-x64 --self-contained true -o $publish `
+        "-p:BaseOutputPath=$(Join-Path $artifacts 'build')/" `
+        "-p:Version=$($release.version)" "-p:FileVersion=$fileVersion"
+    if ($LASTEXITCODE -ne 0) { throw 'Launcher publish failed.' }
+}
+
+# Required compiled runtime executables & DLLs (binary release payload).
+$requiredRuntimeFiles = @(
+    'pinyon_shift.exe',
+    'pinyon_shift_SpeechFacade_default.dll',
+    'pinyon_shift_XMediaFacade_default.dll',
+    'rexgpu-fh1.dll',
+    'rexruntime.dll',
+    'shift_forzatech_render.dll',
+    'shift_forzatech_audio.dll',
+    'pinyon_shift_fh1_archive_extract.exe',
+    'gamecontrollerdb.txt'
 )
-foreach ($relative in $include) {
-    $source = Join-Path $root $relative
-    if (-not (Test-Path -LiteralPath $source)) { throw "Required launcher payload source is missing: $relative" }
-    $destination = Join-Path $payloadRoot $relative
-    if (Test-Path -LiteralPath $source -PathType Container) {
-        [void](New-Item -ItemType Directory -Force -Path $destination)
-        $children = Get-ChildItem -LiteralPath $source -Force
-        if ($relative -eq 'config/rexglue') {
-            $children = $children | Where-Object { $_.Name -ne 'generated' }
-        }
-        $children | Copy-Item -Destination $destination -Recurse -Force
+foreach ($name in $requiredRuntimeFiles) {
+    $src = Join-Path $RuntimeDir $name
+    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+        throw "Required runtime file is missing: $src"
     }
-    else {
-        [void](New-Item -ItemType Directory -Force -Path (Split-Path $destination -Parent))
-        Copy-Item -LiteralPath $source -Destination $destination -Force
+    Copy-Item -LiteralPath $src -Destination (Join-Path $binOut $name) -Force
+}
+
+# Bundled MSVC C++ runtime DLLs when present alongside the build.
+$msvcRuntimeFiles = @(
+    'vcruntime140.dll',
+    'vcruntime140_1.dll',
+    'vcruntime140_threads.dll',
+    'msvcp140.dll',
+    'msvcp140_1.dll',
+    'msvcp140_2.dll',
+    'msvcp140_atomic_wait.dll',
+    'msvcp140_codecvt_ids.dll',
+    'concrt140.dll',
+    'vccorlib140.dll'
+)
+foreach ($name in $msvcRuntimeFiles) {
+    $src = Join-Path $RuntimeDir $name
+    if (Test-Path -LiteralPath $src -PathType Leaf) {
+        Copy-Item -LiteralPath $src -Destination (Join-Path $binOut $name) -Force
     }
 }
 
+# Bundled upscalers (FSR / FidelityFX + DLSS) with licenses.
+$upscalersDir = Join-Path $RuntimeDir 'upscalers'
+if (Test-Path -LiteralPath $upscalersDir -PathType Container) {
+    $upscalersDst = Join-Path $binOut 'upscalers'
+    Copy-Item -LiteralPath $upscalersDir -Destination $upscalersDst -Recurse -Force
+}
+
+# Bundled runtime verification catalogs & metadata under bin/config and root.
+$configOut = Join-Path $publish 'config'
+[void](New-Item -ItemType Directory -Force -Path $configOut)
+$configFiles = @(
+    'config/release.json',
+    'config/supported-dumps.json',
+    'config/supported-extracted-ms-2505.json',
+    'config/supported-title-updates.json',
+    'config/supported-dlc.json',
+    'config/fh1-aot-pipelines.json'
+)
+foreach ($relative in $configFiles) {
+    $src = Join-Path $root $relative
+    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+        throw "Required config file is missing: $relative"
+    }
+    Copy-Item -LiteralPath $src -Destination (Join-Path $publish $relative) -Force
+}
+
+# RecompLauncher & Quiver Launcher Easy Setup manifest at archive root.
+$recompManifest = Join-Path $root 'config/recomplauncher.json'
+if (-not (Test-Path -LiteralPath $recompManifest -PathType Leaf)) {
+    throw "Required manifest missing: config/recomplauncher.json"
+}
+Copy-Item -LiteralPath $recompManifest -Destination (Join-Path $publish 'recomplauncher.json') -Force
+
+# Portable default marker so all user data stays under {install}/data/.
+[IO.File]::WriteAllText((Join-Path $publish 'portable.txt'), '', [Text.UTF8Encoding]::new($false))
+
+# Record release provenance (no retail bytes, no source archive).
 $git = Get-Command git.exe -ErrorAction Stop
-$sourceCommit = @(& $git.Source -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
-if ($sourceCommit.Count -ne 1 -or $sourceCommit[0] -notmatch '^[0-9a-fA-F]{40}$') {
-    throw 'Unable to record the Pinyon Shift source commit for the launcher payload.'
+$commit = @(& $git.Source -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
+if ($commit.Count -ne 1 -or $commit[0] -notmatch '^[0-9a-fA-F]{40}$') {
+    throw 'Unable to record the Pinyon Shift commit for the binary release.'
 }
-$sourceCommit = $sourceCommit[0].ToLowerInvariant()
-$sourceDirty = @(& $git.Source -C $root status --porcelain).Count -ne 0
-$sourceProvenance = [ordered]@{
-    schema_version = 1
+$provenance = [ordered]@{
+    schema_version = 2
+    release_kind = 'binary'
     repository = 'https://github.com/arcanite24/pinyon-shift'
-    commit = $sourceCommit
-    dirty = $sourceDirty
+    version = $release.version
+    commit = $commit[0].ToLowerInvariant()
+    dirty = (@(& $git.Source -C $root status --porcelain).Count -ne 0)
 }
-$sourceProvenancePath = Join-Path $payloadRoot 'config/source-provenance.json'
-[IO.File]::WriteAllText($sourceProvenancePath,
-    ($sourceProvenance | ConvertTo-Json) + [Environment]::NewLine,
+[IO.File]::WriteAllText(
+    (Join-Path $publish 'config/release-provenance.json'),
+    ($provenance | ConvertTo-Json) + [Environment]::NewLine,
     [Text.UTF8Encoding]::new($false))
 
-if ($PrebuiltAssets) {
-    if (-not $ReleaseBaseUrl) { throw '-PrebuiltAssets needs -ReleaseBaseUrl.' }
-    & python (Join-Path $root 'tools/apply-prebuilt-pins.py') --config (Join-Path $payloadRoot 'config/release-toolchain.json') `
-        --assets $PrebuiltAssets --base-url $ReleaseBaseUrl
-    if ($LASTEXITCODE -ne 0) { throw 'Could not pin the prebuilt assets in the payload.' }
+# Strict forbidden-content guard (retail discs/XEX, debug symbols, link libs, Android artifacts, user data).
+$forbiddenExts = @('.iso', '.xex', '.pdb', '.obj', '.lib', '.so', '.apk', '.aab', '.idsig', '.keystore', '.jks', '.dex', '.dxil', '.pnsp')
+Get-ChildItem -LiteralPath $publish -Recurse -File | Where-Object {
+    $_.Extension.ToLowerInvariant() -in $forbiddenExts
+} | ForEach-Object { throw "Forbidden file entered binary release package: $($_.FullName)" }
+
+foreach ($badPath in @('data', '.local', 'pinyon-shift-source.zip')) {
+    if (Test-Path -LiteralPath (Join-Path $publish $badPath)) {
+        throw "Forbidden directory/archive entered binary release package: $badPath"
+    }
 }
 
-Get-ChildItem -LiteralPath $payloadRoot -Recurse -File | Where-Object {
-    $_.Extension -in @('.exe', '.dll', '.obj', '.lib', '.pdb', '.iso', '.xex', '.dxil', '.pnsp',
-        '.so', '.apk', '.aab', '.idsig', '.keystore', '.jks', '.dex')
-} | ForEach-Object { throw "Forbidden file entered launcher payload: $($_.FullName)" }
-
-New-DeterministicZip -SourceDirectory $payloadRoot -DestinationPath $payloadZip
 New-DeterministicZip -SourceDirectory $publish -DestinationPath $releaseZip
+
+$hash = (Get-FileHash -LiteralPath $releaseZip -Algorithm SHA256).Hash
+[IO.File]::WriteAllText(
+    "$releaseZip.sha256",
+    "$($hash.ToLowerInvariant())  PinyonShift-Launcher.zip`n",
+    [Text.UTF8Encoding]::new($false))
 
 [pscustomobject]@{
     launcher = Join-Path $publish 'PinyonShiftLauncher.exe'
-    source_payload = $payloadZip
+    runtime_dir = $binOut
+    manifest = Join-Path $publish 'recomplauncher.json'
     release = $releaseZip
-    release_sha256 = (Get-FileHash -LiteralPath $releaseZip -Algorithm SHA256).Hash
+    release_sha256 = $hash
 }

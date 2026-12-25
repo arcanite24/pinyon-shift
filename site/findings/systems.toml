@@ -11,7 +11,7 @@ name = """launch-option table"""
 what = """About 300 developer option names. `sub_824F8150`, slot 5 of the options object's vtable, is a per-token visitor: it offers one token to the matcher `sub_82C096E0` for each option (about 246 calls). A bare name toggles the option's byte flag and `name=true` or `name=1` sets it; `sub_82C09468` also takes part in matching `name=value` tokens. The names cover race setup (`launch`, `trackname`, `numlaps`, `numaicars`, `aiskill`, `timeofdayindex`, `numtrafficcars`), convenience (`skiptutorials`, `allowskipvoiceover`, `disablesplashintro`, `nohud`, `hidecockpitglass`, `NoHandOfGodReset`), restrictions (`eventrestrictions`, `showallcars`), photo mode, modes (`splitscreenlaunch`, `MultiscreenView`), debug menus (`forceEnableDebugMenus`, `debugmenudescriptions`) and performance (`highrescubemap`, `frontend30fps`, `mainthread30fps`, `framesperrender`, `maxaicars`, at `0x82010A2C`-`0x82010D84`)."""
 how = """String xrefs; the visitor and matchers read in the generated code."""
 confidence = """confirmed"""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/NATIVE_PORT_BACKLOG.md NP-8.1"""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"""
 
 [[finding]]
 group = """Launch options"""
@@ -22,7 +22,7 @@ what = """A static singleton at `0x832E29A0`, built by its getter on the first c
 how = """Constructor and getter read in the generated code; probe mod reading the bytes at frames 1, 300 and 1200."""
 confidence = """confirmed"""
 note = """The two addresses quoted before (`0x832E2680` in NP-8.1, `0x832E29A0` here) are both right: the first is the pointer word the getter fills, the second the object."""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/NATIVE_PORT_BACKLOG.md NP-8.1, NP-8.4"""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1, NP-8.4"""
 
 [[finding]]
 group = """Launch options"""
@@ -112,7 +112,7 @@ what = """Feeding the visitor tokens from the host at the first frame tick (`tim
 how = """Host tokens injected at the first frame tick; captures."""
 confidence = """confirmed"""
 negative = true
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.1"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"""
 
 [[finding]]
 group = """Launch options"""
@@ -122,7 +122,7 @@ what = """The retail title does not import the kernel command line and does not 
 how = """Probe mod reading the flags with and without `cl`; captures."""
 confidence = """confirmed"""
 negative = true
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/NATIVE_PORT_BACKLOG.md NP-8.1"""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"""
 
 [[finding]]
 group = """Launch options"""
@@ -132,7 +132,7 @@ what = """`sub_82C0A420`, the options base constructor, keeps the default path o
 how = """Kernel open log; probe run with the file present."""
 confidence = """confirmed"""
 negative = true
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/NATIVE_PORT_BACKLOG.md NP-8.1"""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"""
 
 [[finding]]
 group = """Launch options"""
@@ -142,7 +142,7 @@ what = """`sub_825CEAD0` reads the `timeofdayindex` option (+2412 of the options
 how = """Hook and experiment on the free-roam route."""
 confidence = """confirmed"""
 negative = true
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4"""
 
 [[finding]]
 group = """Launch options"""
@@ -163,7 +163,7 @@ name = """debug menus"""
 what = """Option flags (`forceEnableDebugMenus` and `debugmenudescriptions`, read at `824F81FC` and `824F81E8`), console and skip classes, and UI scenes for developer menus remain. The menus themselves may be compiled out: setting the flag from the host showed nothing."""
 how = """Strings; `UI.zip` listing; host token experiment (NP-8.1)."""
 confidence = """guess"""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/NATIVE_PORT_BACKLOG.md NP-8.1"""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"""
 
 [[finding]]
 group = """Debug and developer features"""
@@ -290,7 +290,7 @@ what = """The title opens network sockets (system link, by our earlier reading) 
 how = """Crash analysis on Android."""
 confidence = """confirmed"""
 note = """Confirmed for the socket opening and the null dereference; that the sockets serve system link is probable (see "multiplayer is LIVE sessions")."""
-source = """docs/ANDROID_PORT_BACKLOG.md No socket permission, no single player"""
+source = """docs/archive/ANDROID_PORT_BACKLOG.md No socket permission, no single player"""
 
 [[finding]]
 group = """Online services"""
@@ -378,8 +378,8 @@ name = """hidden drivable cars"""
 what = """23 cars are marked drivable but not selectable; 1215 is the placeholder `NUL_Car_00`. The old hidden_cars patch listed the other 22. IsDrivable includes traffic assets and does not establish showroom, garage or paint compatibility (#669). The tour bus has model-named LOD0/cockpit members of only 11,226/17,539 bytes; Explorer and Focus lack the expected names, and F-350 lacks the cockpit member. All 18 traffic entries are now excluded from the built-in sales patch. Only the intro Corrado and three showcase variants have full-size LOD0 and cockpit payloads (3.0–7.7 MB for LOD0, 1.8–2.4 MB for cockpit). The explicit sales list contains these four IDs; it never automatically exposes another drivable row. Existing purchases are preserved. A car's owned rating comes from its physics: the tour bus arrived as E 198."""
 how = """Read-only database and archive-directory audit of all 22 entries on the supported base disc, 2026-10-18; CarAttribs extraction. The four retained variants were bought natively as the expected garage rows, then reloaded and driven with only the shipping hidden_cars patch; the three showcase cockpits and other views rendered. The intro Corrado also rendered at Dak's Garage and opened its native car selector through the calibrated pinned-fixture route. Native Get In Car switched its garage ID 8 to the owned Mustang at ID 2 while preserving credits, confirmed by decrypted snapshots. The intro model rendered at the paint shop and Design Creator. The isolated batch first failed the graphics gate with Vulkan resolve/backend draw errors (EDRAM mode 6); after livery resolve integration, the same pinned entry route passed on Windows/RTX 4080 with its body and Design Creator menu visible. This does not isolate which correction removed the errors. Paint editing, saving and reload remain unqualified. The other three garage entries, all change-away/back and paint checks, and v4 remain pending; docs/HIDDEN_CARS.md records the intro purchase run's GPU packet error and separate successful reload. Earlier pinned-seed tests bought and drove the bus about 1 km and raced the T440, but did not qualify garage or paint support. The crash in #669 has no diagnostic attachment or title version. The pinned bus save opened event car select and entered Dak's Garage on this base Windows build, rendering a bus that clipped the garage camera; those entry paths did not reproduce the reported loading block. Native garage changes away from bus ID 7 to Lancer ID 3 and Audi ID 5 preserved credits. The attempted return-selection route chose different cars, so it did not qualify bus re-selection. Garage re-selection, paint and the reporter's GPU remain unqualified."""
 confidence = """confirmed"""
-note = """Tested on the base build. Not every one of the 22 was driven."""
-source = """mods_src/builtin/hidden_cars; docs/HIDDEN_CARS.md; config/render-tests/fh1-hidden-car-drive.fh1test"""
+note = """Tested on the base build. Not every one of the 22 was driven. On v4 (2026-11-20, M1 reference seeds), setting `IsSelectable` lists all 23 rows in the Autoshow by name and price, without thumbnails for the traffic rows, the placeholder and the intro Corrado; nothing hung. The showroom draws the four showcase/intro variants and the placeholder (a dark BMW-shaped car named "NULL CAR") as whole cars, but no traffic row: ten draw only small pyramid stubs, four draw their small LOD0 as stubs or scattered parts, the three without a usable LOD0 (Explorer, F-350, Focus ZX4) draw a BMW-shaped stand-in, and the PT Cruiser's LOD0 is a textured box. So the traffic LOD0 members are not showroom models."""
+source = """mods_src/builtin/hidden_cars; docs/HIDDEN_CARS.md; config/render-tests/fh1-hidden-car-drive.fh1test; docs/formats/AUTOSHOW_REFERENCE.md Cars outside the stock lists"""
 
 # -------------------------------------------------------------- Gameplay systems
 
@@ -396,10 +396,10 @@ source = """src/pinyon_shift_runtime_hooks.cpp QueueRallyRaceTrace; config/rexgl
 [[finding]]
 group = """Gameplay systems"""
 base = """0x832FF1D8, sub_8262B348, sub_8262B760, sub_82982870"""
-v4 = """0x833EDDA4, sub_826D3068"""
-name = """race statistics and finish"""
-what = """The global at `0x832FF1D8` is the race statistics manager; `sub_8262B348(statistics, car)` returns a car's timing record. The double at +72 is the race time, which freezes at the finish; +88 holds the final time (the two agree at a valid finish) and +168 the end reason (1 = success), written by `sub_8262B760`. The car's end flag at +14603 becomes 1 at the finish. `CWaitForEndCondition` (`sub_82982870`) watches the same player and flag. The race manager (game object +4) has a race-started byte at +14 and a time double at +32 that keeps running after the finish, so it is not the result."""
-how = """Observer read every few frames during Rally and festival races; the record froze at the finish while the HUD time matched, and stage completions were saved from these fields; a trace of the Rally event flow."""
+v4 = """0x833EDDA4, 0x833F4A80, sub_826D3068, sub_826D1C88, sub_82915C40, sub_82F17E40, sub_82F17DE0, sub_82F17DD0"""
+name = """race statistics, race config end condition, and finish"""
+what = """The global at `0x832FF1D8` (TU4 `0x833EDDA4`) is the race statistics manager; `sub_8262B348(statistics, car)` (TU4 `sub_826D3068`) returns a car's timing record by scanning the live standings pointer vector at `statistics + 864` (`begin`)..`+ 868` (`end`) on base — shifted `+8` bytes in TU4 to `statistics + 872`..`+ 876` (also returned by `sub_826D1C88` = `addi r3, r3, 872; blr`). Each `CRaceStatRecord` holds `CCar*` at +16, driver display-name intrusive wide-string handles at +40 and +44 (copied via `sub_82630200` from `CCar + 12472`/`+ 12476`; each 16-byte handle initialized by `sub_82CAC8D8`/`sub_82CAC2C8` stores vtable at +0, `wchar_t*` UTF-16BE buffer pointer at +4, capacity at +8, refcount at +12), current lap byte at +64, the race time double at +72 (which freezes at the finish), final time at +88 (the two agree at a valid finish), current/last lap time at +104, best lap time at +112, completed laps u32 at +124, 1-based race `place` byte at +136 (`sub_8262A818`), field `total_cars` byte at +137 (`sub_8262A820`), and end reason at +168 (1 = success, 2 = DNF), written by `sub_8262B760`. Each car's live race progress is returned by `sub_824A37C8` from `[car + 11776] -> + 20` (`f32`, `[0..1]`), with route tracker `lp = [car + 11740]` (`sub_824A3B78` / TU4 `sub_82510780`) providing `start_line`/`finish_line` floats at `+ 64`/`+ 68` (`sub_82E563B0` / TU4 `sub_82F17E40` tests `!= 0.0 || != 1.0` for point-to-point vs circuit), circuit lap progress at `lp + 80` on base / `lp + 88` on TU4 (`f64`, `sub_82E56358` / TU4 `sub_82F17DE0`), and point-to-point spline projection at `lp + 104` on base / `lp + 112` on TU4 (`f64`, `sub_82E571A8` / TU4 `sub_82F17DD0`, which can drop to `0.0` during off-spline/wall-scrape ticks). TU4's authoritative race config is `race_cfg = *(u32*)0x833F4A80 + 436` (`sub_82915C40`; base global `0x83305CC4`), holding `u8 end_condition` at `race_cfg + 616` (`1` = lap-based race) and `u32 total_laps` at `race_cfg + 620` (used as denominator when `!sub_82F17E40(lp)` and zeroed when `end_condition != 1`). The car's end flag at +14603 becomes 1 at the finish. `CWaitForEndCondition` (`sub_82982870`) watches the same player and flag. The race manager (game object +4) has a race-started byte at +14 and a time double at +32 that keeps running after the finish, so it is not the result. The race time starts from 0 at the start signal, and during a race it equals the manager time minus a constant: the pre-start time, 16.40 and 20.32 s in two runs. A driver's gas can open within one physics step of race time 0."""
+how = """Observer read every few frames during Rally and festival races; the record froze at the finish while the HUD time matched, and stage completions were saved from these fields; a trace of the Rally event flow. Body oracle traces of the M3 oracle lap tied race time 0 to the AI's first gas step (0.0035 and 0.0052 s apart) and the finish to a line crossing (docs/specs/CAR_PHYSICS.md#oracle-lap-for-the-m3-gate). TU4 +8 B shifts (`stats +872/+876`, `lp +88/+112`) and `race_cfg` (`0x833F4A80`, `sub_82915C40`, `+616/+620`) verified directly in TU4 generated PPC code and cross-checked against all 119 `gamedb.slt` events (2026-12-23)."""
 confidence = """confirmed"""
 source = """src/pinyon_shift_runtime_hooks.cpp QueueRallyRaceTrace; docs/DLC_BACKLOG.md Native stage timing and launcher recovery; src/pinyon_shift_runtime_hooks.cpp Rally comments"""
 
@@ -449,7 +449,17 @@ name = """rewind has unlimited uses"""
 what = """FH1's rewind is an assist with unlimited uses; its `RewindCoolDown` tunable only paces the first-career hint."""
 how = """Reading the tunables."""
 confidence = """probable"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.5"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.5; docs/specs/REWIND.md"""
+
+[[finding]]
+group = """Gameplay systems"""
+base = """vtable 0x8202E72C, 0x832FEEAC, sub_826117F8, sub_82611808, sub_82614E58, sub_8261EBE8, sub_826201D0, sub_82614F30, sub_82615090, sub_826153B8, sub_82618118, sub_8261A960, sub_826151B8, sub_82614F90, sub_82613158, sub_826DB710"""
+name = """rewind ring buffer and keyframe rules (`CMulliganComponent`)"""
+what = """`CMulliganComponent` singleton at `[0x832FEEAC]` (active menu byte at `+176` via `sub_826117F8`, active rewind byte at `+177` via `sub_82611808`) owns an 8-slot keyframe ring buffer (each slot paired with a 143,360-byte `CReplayStream` keyframe buffer allocated on setup, overwriting oldest FIFO once full). `GameTunableSettings.ini` supplies the intervals: 10 s after race start before the first periodic keyframe (`TimeAfterRaceStartForFirstKeyframe`), 2.5 s between captures (`TimeBetweenMulliganKeyframes`), and a 1.0 s minimum-step threshold (`TimeDiffToIgnoreTheFirstKeyframe`) that makes `sub_82614F30` step 2 keyframes back instead of 1 when the latest capture is less than 1.0 s old and more than 2 slots exist. `sub_82618118` skips capture when a local human car is flagged unrewindable (`vehicle + 14603` or `sub_824AA8A8`). Stepping back sets `CReplayManager` playback speed to -1.0x until reaching the target keyframe timestamp; resuming (`sub_826DB710` / `sub_8261A960`) restores the keyframe snapshot, resets vehicles, updates skills, and reschedules the next capture +2.5 s ahead."""
+how = """Generated code reading of `CMulliganComponent` methods and `GameTunableSettings.ini` tunable offsets (+416, +420, +424)."""
+confidence = """confirmed"""
+note = """`sub_82613158` drives the first-career `"PRESS Y TO REWIND"` hint cooldown (`RewindCoolDown` 30 s, `RewindMessageTimout` 5 s, `TimesToShowRewind` 10). Exact serialized byte layout inside the 143,360-byte keyframe blocks and whether `vehicle + 14603` tracks mid-crash vs airborne resets are open."""
+source = """docs/specs/REWIND.md"""
 
 
 # ---------------------------------------------------------------- AI opponents
@@ -497,9 +507,20 @@ source = """docs/FEATURE_BACKLOG.md FB-12.6; src/pinyon_shift_runtime_hooks.cpp 
 
 [[finding]]
 group = """AI opponents"""
+base = """sub_82B89F10, sub_829AC770, sub_82B811C8, sub_82B84340"""
+name = """rubber-band mode draw and effects"""
+what = """The mode switch of the rubber-band state. Gap past `StartTorqueCutDistance` (config `+0x1A8`) gives mode 8; otherwise, when the car's flag `+0x491` is set, a uniform draw from the controller's random source walks the running totals of the row's choices (the loader `sub_829AC770` sums `RelativeFrequency` in `Id` order without normalising; three choices per `Region`, region from a per-place float table at `0x83338734` when on, else 0 from `0x8329F20C`). The chosen mode goes to controller `+0x9C` and its `Amount` to `+0xA0`. Effects on the skill object (controller `+0x40`; braking `+0x80`, cornering `+0x84`, rolled values at controller `+0xE4`/`+0xE8`): 0 none, rolled values; 1 under-braking, braking = max(row braking minimum − Amount, 0.25); 2 under-cornering, the same for cornering; 3 over-braking, braking = 1 + Amount; 4 over-cornering, cornering = 1 + Amount and the skill byte `+0x88` cleared, which turns the driver's cornering grip term (`+0x280`, flag `+0x27C`, `sub_82B82FB0`) off; 5 throttle lag, 6 brake lag, 7 both (flags controller `+0xAA`, `+0xA9`, lag Amount at `+0xAC`); 8 torque cut, braking and cornering = the row minima. Modes 0 and 5-7 reapply `NominalCheatLevel` through `sub_82B811C8` (level L: driver `+0x88` = 1 + 0.025 L, `+0x94` = 1 + 0.05 L, `+0x2E8` = L), the others set level 0; every stock row has level 0. A missing row id gets three built-in choices: mode 2 (total 0.67, Amount 0.45), 1 (0.96, 0.35), 3 (1.0, 1.0). A new draw happens when the AI's place changes or the gap crosses `StartRubberbandingDistance`, `StartTorqueCutDistance`, 0 or −(skill config `+0x158`). Disc: only modes 0, 3 (Amount 6.5) and 4 (Amount 4.5) appear."""
+how = """Generated code; the mode names' string order matches the switch; checked on the m5-fr22-a, m5-fr22-b and m5-fr16-a oracle traces (mode 3 with braking 7.500, mode 4 with cornering 5.500, mode 8 with the skill-50 minima 0.686/0.630), 2026-11-20."""
+confidence = """confirmed"""
+note = """In the traces the raised scalar held 1-4 samples (0.5-2 s) and then fell back to the rolled values while the mode id stayed (32 + 17 raised samples, 4 + 17 with the rolled values); what restores it is open. The lag unit and what the cheat-level terms drive are open."""
+source = """docs/specs/RACE_AI.md#difficulty-and-rubber-banding"""
+
+[[finding]]
+group = """AI opponents"""
 base = """sub_82B84610"""
 name = """catch-up"""
-what = """While no mode is on and the player leads: on above `StartCatchUpDistance` + `CatchUpGapPerPosition` × places behind, off below `StopCatchUpDistance` + the same. While on, `CatchUpFactor` (skill object `+140`) pulls braking toward 1.0 and cornering toward 1.25 (`sub_82B82F18`, `sub_82B82FB0`); it adds no torque. 0 is neutral."""
+what = """While no mode is on and the player leads: on above `StartCatchUpDistance` + `CatchUpGapPerPosition` × places behind, off below `StopCatchUpDistance` + the same. While on, `CatchUpFactor` (skill object `+140`) pulls braking toward 1.0 and cornering toward 1.25 (`sub_82B82F18`, `sub_82B82FB0`): s + f (target - s) for 0 < f < 1, the target for f >= 1; it adds no torque. 0 is neutral. The reference car is the best-placed car passing the human filter (`sub_82B73600` over the eight cars at `0x83338740`, place at car `+0x530`; the AI itself skips), i.e. the player; places behind = own place - its place."""
+note = """Q53 follow-up (2026-11-21): on the FR24, FR01 and FR22 oracle traces catch-up was on only while the AI was behind the player in place (119/709, 159/593, 1,420/3,488 samples), never while ahead of the player however far behind the leading AI; torque never above 1.000; every AI more than 20 m behind the player held the skill row maxima. No torque boost while behind on stock data (`DistBehindForTorqueBoost` 0 on skill rows 1-80, `FarBehindTorqueBoost` 1.0 everywhere). The ai.trace braking and cornering are the rolled values, not the pulled ones."""
 how = """Generated code."""
 confidence = """confirmed"""
 source = """docs/FEATURE_BACKLOG.md FB-12.6; src/pinyon_shift_runtime_hooks.cpp PinyonShiftAiSpawnConfig"""
@@ -529,7 +550,7 @@ name = """code-only boosts"""
 what = """A race-start torque boost by grid place (0.4 first to 0.1 last, held 300 m, decaying over 700 m) and a nemesis-rival boost (+0.3 torque, 1.5× skill), with a player catch-up variant 50-100 m behind that ends 500 m from the finish. Values at object `+8`; AI OPPONENTS leaves them."""
 how = """Generated code; tunable initializers."""
 confidence = """probable"""
-note = """Which counts gate the nemesis branch is a guess."""
+note = """The nemesis branch (Q53 follow-up, probable): runs only for race-AI cars once the start boost is over, when the car is a nemesis rival; `sub_82B6AB48` counts the other race-AI cars and those ahead in progress. With at least one ahead, skill x 1.5 (clamped by `sub_82B82FB0`/`sub_82B82F18`) and torque + 0.3; with no other race AI (flag `0x8329E308` set), a torque-only boost ramped by the gap behind the player, ended near the finish. So a one-on-one nemesis race never gets the skill boost."""
 source = """docs/FEATURE_BACKLOG.md FB-12.6; src/pinyon_shift_runtime_hooks.cpp PinyonShiftAiSpawnConfig"""
 
 [[finding]]
@@ -552,6 +573,76 @@ how = """Generated code; ini keys parsed by `sub_82521200` into the settings obj
 confidence = """confirmed"""
 note = """The meaning of the time ratio is probable."""
 source = """docs/FEATURE_BACKLOG.md FB-12.6; src/pinyon_shift_runtime_hooks.cpp PinyonShiftAiSpawnConfig"""
+
+[[finding]]
+group = """AI opponents"""
+base = """FR22 oracle race (route 143)"""
+name = """rubber-banding in an oracle race"""
+what = """On the FR22 oracle race (Med, stock) the event path gave skills 50, 45 and 51 (AIPlayers SkillModifier) and, from the event's rubber-band id 0, the skill rows' ids 6 and 5. The two AI that led spent 97 and 98 % of their samples in a rubber-band mode, mostly torque cut; the deepest cut, 0.933 at a 200.5 m gap, equals the row-6 ramp (140 to 500 m, factor 0.4). AI behind the player rubber-banded on 0 to 49 % of samples and caught up on at most 4 %. Rolled braking and cornering stayed in the skill rows' ranges (skill 50: 0.686-0.763 and 0.63-0.70); the leaders also showed 1.000 and 1.250 on some samples."""
+how = """`pinyon_shift_ai_trace` at 2 Hz in the race window, with the physics trace for the window (tools/re/race.py, 2026-11-20)."""
+confidence = """confirmed"""
+note = """Why the leaders show the catch-up targets 1.0 and 1.25 without catch-up on is open. FR06 (2026-11-21): the player started 7th of 8 and finished 5th; five of seven AI were never more than 20 m behind it, the two leaders were torque-cut on 159 and 66 of about 270 samples, only two AI went more than 60 m behind (90 and 39 samples). The grids of FR06 and HEADLINE_EVENT by car (start slot, trace mass over curb, finish) are in RACE_AI.md; on FR06 the Camaro ZL1, detuned t 0.47, won."""
+source = """docs/specs/RACE_AI.md#difficulty-and-rubber-banding"""
+
+[[finding]]
+group = """AI opponents"""
+base = """aiopenworld.zip route_NNN.owt, AITemperaments, AIAutoUpgrades; speed planner sub_82B80C40, sub_82B80D00, sub_82475810 (braking pass), sub_82B7DF90 (corner pass), sub_82E569B8 (corner speed), sub_82E56158 (curvature), sub_82B8F368 (driver constructor, tables), sub_82B80D88, sub_82B73B60 (aero factor, 0x8329EDCC-0x8329EDD8), sub_82B82FB0 and sub_82B82F18 (scalar clamps, 0x8329F22C), CCarDynamics capacity queries at the +0xAD0 interface (vtable 0x8223759C slots +0x9C, +0xA0/+0xA4, +0xA8/+0xAC: sub_82D244B8, sub_82D242B8, sub_82D253E0, sub_82D24E78, sub_82D24A00; aero split sub_82D21C58; drivetrain field +0x9D8 read by slot +0x88), AIRacing.xml PredictiveControllerRLH (parser sub_82B73F88)"""
+name = """AI line following and pace"""
+what = """AI cars drive the racing line (centre + offset x lateral of the route's OWTM line): alone, within a median of 0.28 m (90 % within 0.84 m); in the pack 0.40-0.85 m median and up to 3.8 m at the 90th percentile, never more than 1.6 % of samples beyond the road's half width. In curves at part throttle their v^2 x line curvature had medians of 10.2-12.0 m/s^2 per car (skill 50), against 13-15 m/s^2 for the title's AI at the player's wheel on route 158; their 90th-percentile braking deceleration was 13.3-15.7 m/s^2. AI cars on an `UpgradeAI` event weighed 0.96-1.02 of their `CurbWeight`."""
+how = """Body positions every 2 frames against the decoded line (FR22, eight cars, four laps; the M3 lap on route 158), 2026-11-20; the speed planner from the generated code, the vtable found through the CCarDynamics RTTI, constants read from the image, and per-car corner accelerations on FR22, FR16 and NR02 with tools/re/race.py corners (2026-11-20)."""
+confidence = """probable"""
+note = """Speed planner (Q53, 2026-11-20): the AI driver (CAIDrivatar, created per car) fills three 40-entry tables over speed (2.5 m/s steps, index floor(0.4 v)) from the car dynamics' capacity queries: lateral (`+0xA4`, the `+0xA0` variant when byte 0x8329EDA5 is clear), braking (`+0x9C`, stored negated) and forward acceleration (`+0xA8`/`+0xAC`), each called with the speed, the aero factor f(v) (1 to 15 m/s, 1 - 0.22((v-15)/60.1)^3.8 to 75.1 m/s, 0.78 above; applied to downforce only) and 1.0. The queries sum per-wheel peak tyre forces at static plus aero loads with a load-transfer fixed point of six passes: lateral = sum of load x blended peak friction x wheel lateral scale (+932) x cos(peak slip angle), rear capped at (1-w)/w x front, transfer by axle arm / track, x the shared compound value (`+0x4A8`, `TorqueFreeLatFrictionScale`) / mass; braking = axle loads with forward transfer, x a car braking scale (`sub_82D24150`), / mass, plus aero drag (`+0x4F8`). Measured with an ai.tables dump (driver +552/+576/+600, data +12, count +16) on the FR22 and FR16 seeds: R34 at 20 m/s 15.44 / 17.60 m/s^2 stock, 16.01 / 18.26 on the AI car; other cars 15.1-16.7 / 17.5-19.0; the front-drive showcase Mini 1566 (EXHIBITION_FEST_003, drivetrain field 0) 16.24 / 19.12, tyre-limited (light-load FrictionScale blend 1.139/1.151 at CMBackFront 0.5875, width scale 0.8625 clamped at 145 mm, TorqueFreeLatFrictionScale 1.73), the yaw cap trims it only 0.5 %. Driver `+0x88` cornering x `+0x8C` (1.0); `+0x94` braking x `+0x98` (0.96 when the drivetrain field `+0x9D8` is 2, which is `DrivetypeID` 3, four-wheel drive, else 0.94; `+0x90` 0.97 or 0.94); `+0xA0` the car's top speed (car vfunc `+0x54`). Corner pass per point: circle through points i-7, i, i+7 (i-4 at flagged points, then x 0.95 from 0x8329F1B0), banked-curve speed v^2 = g(sin t + mu cos t)/(|k|(cos t - mu sin t) - 0.75 k_v (sin t + mu cos t)) with mu = C A_lat(v)/g, up to 10 iterations, capped at the top speed; grade term -9.81 x slope modifier. Braking pass over 210 points ahead, backwards: three-point mean of corner speeds, min with the carried speed, deceleration B A_brk(v) sqrt(1 - v^2/v_c^2) + grade term, carry v + 2a/v (v >= 10) or sqrt(v^2 + 4a). Boosts (car `+0x470` on, multipliers `+0x478` braking and `+0x47C` cornering, from the code-only boosts) set each scalar to min(m s, max(s, cap)), caps 1.0 and 1.25; ai.trace reads the skill object before that. Open: the capacity queries' full detail, the point flag, a second estimate (sub_82B7E708) the target also takes the minimum with, and which state turns the nemesis boost on. The passing rules (`AITemperaments`) and the AI tuning (`AIAutoUpgrades`) are not decoded."""
+source = """docs/specs/RACE_AI.md#following-the-line"""
+
+[[finding]]
+group = """AI opponents"""
+base = """sub_82B73F88 (PredictiveControllerRLH settings reader), sub_82B7C908 (AIRacing.xml Batch reader), sub_82B70C10 (settings set loader)"""
+name = """AI steering at speed"""
+what = """The race AI writes its steer as a fraction of the full lock with no speed-sensitive narrowing: on EXHIBITION_FEST_003 the seven stock Minis used, above 25 m/s, a median of 0.033 x lock (1.4 deg), a 90th percentile of 4.0 deg and up to 13.4 deg, the extremes spread over every speed band with no pile-up at a bound; the large angles are counter-steer while sliding (body slip to -11 deg, heading 16-21 deg off the line at lap 790-830 m). The angle fits a look-ahead plus a slip term: P on the line T v ahead (T = 1.0 s), alpha the bearing of P less the body heading, beta the velocity direction less the body heading, delta = 0.27 alpha + 0.29 beta (69 % of the variance at 15-50 m/s); pure pursuit fits worse at any look-ahead. The controller's settings block (PredictiveControllerRLH in AIRacing.xml) is read by sub_82B73F88 into a block at +0x64 of the Batch settings (which sub_82B70C10 stores at +8 of a settings set): +0x00 DisableTrackEdgeAvoidance, +0x04 and +0x08 the 7 and 17 m/s look-ahead blend speeds, +0x0C the 0.25 m minimum look-ahead, +0x10 the slide factor 4.0, +0x14 the slide dot 0.98, +0x18 and +0x1C the speed computer's slope and slope-curvature modifiers."""
+how = """Hidden oracle race on a pinned seed copy with the physics trace every frame, extended with the steer to 4 decimals and each car's forward axis (body +0x90/+0x98) and velocity (body +0xC0/+0xC8); samples projected on the route 126 racing line and fitted (2026-11-21). The settings layout from the reader's calls in the generated code."""
+confidence = """probable"""
+note = """The wheel angle = 41.85 deg x steer at every speed is confirmed on the R34 under the AI (CAR_PHYSICS); on the Minis only the control was logged. The controller's update code was not located (no RTTI for it; candidate readers of the settings block were not resolved), so the look-ahead rule is a fit, not decoded; the fit leaves 1.6 deg rms."""
+source = """docs/specs/RACE_AI.md#following-the-line"""
+
+[[finding]]
+group = """AI opponents"""
+base = """sub_824C4048 (AI upgrade solver), sub_824AA3C0 (power-limit torque bisection), sub_825F7098 and sub_825F6FE0 (faked PI target), called from sub_8260AF78 (per participant, PI float at entry +20); sub_82BE0378 (index to shown points); tunables object +0x690..+0x6A8 (MinMassScale, MaxTorqueScale, MaxFront/RearTireFrictionScale, Iterations, FakedPIRange, PIAdditionForFaking), registered in sub_82521200"""
+name = """AI car upgrades (AIAutoUpgrades)"""
+what = """On UpgradeAI events each AI car is scaled to its own target PI. Target: from the player's shown points P, pulled to hi - 5 if within 10 of the class top, then to lo + 5 if within 10 of the bottom, plus a fixed per-car 0, +1, -2, +3 or -4, clamped to the class (if P > the car's points + 300, the car's points + 300). Solve: six scales (mass, torque, two front and two rear tyre-friction) between stock and mass x 0.9, torque x 1.4, friction x 1.2 (or the inverse for a car above its target); the far end is rated with the PI lap, then ten bisection steps on the midpoint of all six together. Per car, one fraction t. Mass checked on FR01 (target 395: Corvette and Focus 1.003 of curb, Firebird 0.925) and FR22 (target 506: R34 0.98, RS4 1.018); player R34 461 points; t is about 1/240 per point up, 1/170 down."""
+how = """Generated code read 2026-11-21 (tunables registration, the solver and the faking routines); trace masses of the m5-fr01 and m5-fr22 oracle runs over Data_Car.CurbWeight."""
+confidence = """confirmed"""
+note = """Confirmed: the solver structure, ends, ten bisection steps, per-car solve and the masses. Probable: that the faking input is the player's PI (the choice between the two faking forms tests a value above a constant), and the limits row (128-byte rows at +68, chosen by a byte at the setup +12502: minimum mass +16, maximum mass +20, power limits +12 up and +8 down, zero for none). Friction and torque checked from the ai.tables dumps (stock against upgraded R34 and Jeep): friction 1.037/1.08 as predicted, torque 1.050/1.147 against 1.074/1.159. The random offset is an LCG step on the car Ordinal (participant entry +8; measured on 14 of 14 cars, FR06 and HEADLINE_EVENT, hook at 0x8260B874); entry byte +49 forces +5 (one car per event in both runs; what sets it is open)."""
+source = """docs/specs/RACE_AI.md#ai-car-upgrades"""
+
+[[finding]]
+group = """AI opponents"""
+base = """colorado.nav, AIRacing.xml streetrace settings, colorado.owr, colorado.oww"""
+name = """AI on routes without a line"""
+what = """On street and nemesis races the AI drives the `colorado.nav` road graph between the checkpoints: each AI car's median distance from the nearest nav road's centre line was 1.0-2.7 m (90 % within 3.7-5.5 m), centred (median side -0.7 to +0.3 m) and spread about 4.5 m to both sides, not in one lane; the cars' paths lay 1.1-1.7 m apart, and 8-21 m (median) from straight lines between checkpoints. `colorado.owr` (12 bytes) and `colorado.oww` (32 bytes) are empty stubs, and `aiopenworld.zip` holds only the 46 ribbon lines. The `streetrace` set of `AIRacing.xml` passes on the right, turns track-edge avoidance off and widens traffic cars by 0.35 m."""
+how = """Body positions every 2 frames of the 8 cars of STREET_PLNS_002 (route 186) and the 2 of NR02 (route 61) against the decoded road graph (tools/re/traffic.py), the checkpoints and the waypoints; tunables read (2026-11-20)."""
+confidence = """probable"""
+note = """The route choice between checkpoints (shortest path or the GPS route) and the line within the road are not decoded."""
+source = """docs/specs/RACE_AI.md#routes-with-no-ai-line"""
+
+[[finding]]
+group = """AI opponents"""
+base = """PhysicsSettings.ini [Collision] (RaceCarTorqueScaleInRace 0.2, RaceCarTorqueScaleVsTrafficInRace 0.05, RaceCarTorqueScale and TrafficTorqueScale 0.25, PlayerTorqueScale 0, CollisionBiasAIInRace 1.0, CarCarResitution -0.1), CarObjObjCollTorqueScale* 0.05, HumanCarAICarCollYawTorqueScale0 0.75; strings near 0x8213F228"""
+name = """car-to-car contact response"""
+what = """Race cars are not ghosted against each other: in the FR24, FR01 and EXHIBITION_FEST_003 oracle traces race cars' centres came within 2.5 m in 14 AI-to-AI episodes but never closer than 1.5 m, and none led to a reset. The collision settings scale the angular part of contact impulses (0.2 between race cars in a race, 0.05 against traffic, 0 for the player). The file's `CarCarResitution` is misspelt; the executable's key is `CarCarRestitution`, so the file value does not apply."""
+how = """Physics trace pair distances at about 18 Hz (2026-11-21); the settings file and the executable's key strings."""
+confidence = """probable"""
+note = """The meanings are from the key names; the code that reads the [Collision] keys was not found (no code xref to the strings). CollisionBias meaning open."""
+source = """docs/specs/RACE_AI.md#contacts-and-resets-q55"""
+
+[[finding]]
+group = """AI opponents"""
+base = """GameTunableSettings.ini [HandOfGodReset], surfacetypes.xml IsHandOfGodTriggerSurface, NoHandOfGodReset"""
+name = """automatic reset tunables"""
+what = """The automatic reset reads facing (above 40 mph, cos below 0.342, 3 s), progress (below 5 mph, 3 s) and off-track (5 m for 6 s, 15 m for 3 s) limits, a 0.5 speed scale, 2 s fade out, 1 s fade in and 3 s without car collisions afterwards. No surface sets `IsHandOfGodTriggerSurface`. The only reader of the section name is the tunables parser."""
+how = """Reading the tunables and surface file; string xrefs."""
+confidence = """guess"""
+note = """The meanings are from the key names. Q55 (2026-11-21): no reset in the FR24, FR01, NR02 and EXHIBITION_FEST_003 oracle races (no position jump on any race car inside the race window; the only jumps are the return to free roam after the results)."""
+source = """docs/specs/EVENTS.md#wrong-way-resets-and-leaving-the-track"""
 
 # --------------------------------------------------------- Data and tuning files
 
@@ -708,3 +799,109 @@ confidence = """probable"""
 note = """Static only: a reader through another copy of the object would be missed."""
 negative = true
 source = """docs/CONSOLE_ERA_RESEARCH.md Recorded and not pursued"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_824C7390"""
+name = """event prize lookup"""
+what = """Returns the event's `Events.CashPrize` for the results computation; career style 6 returns a fixed 50,000 instead under a profile condition (probable: the style's first win)."""
+how = """Generated code; the query string names the column."""
+confidence = """confirmed"""
+note = """The style 6 condition is probable."""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_82619798"""
+name = """career race reward computation"""
+what = """Per racer after a race: credits = the prize split by the mode's `WinningsDistribution` from `CareerRaceModes.xml` (default C×(N−p+1)/N truncated; WinnerTakesAll C to 1st; TopThreeFinish C, C/2, C/4; N = 1 gives 0), rounded by `sub_825F4270`, times an online multiplier (`sub_82866780`, 1.0 offline), into result `+0x00`; not-finished states (2, 5) get 0. Career wristband points come from `sub_82602B40` into `+0x2C`; `sub_82602DC8` adds a second term into `+0x0C` and the total `+0x14`, floored at 0. Without a career event it instead builds (base `+0x2C` + bonus `+0x30`, `sub_82612AB0`) × three multipliers `+0x38`, `+0x3C`, `+0x40` (the last two at least 1.0) + 0.5, floored, into `+0x34` (probable: free-play/online XP)."""
+how = """Generated code; WinningsDistribution names from CareerRaceModes.xml, 2026-11-20."""
+confidence = """confirmed"""
+note = """The non-career path's multipliers and the `+0x0C` term are open. `EventScoring` and `Events.CreditsMultiplier` have no reader."""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_825F4270"""
+name = """prize rounding"""
+what = """Rounds a credit amount to two significant figures, half up: 0 below 10, else floor(x/s + 0.5)×s with s = 10^(floor(log10 x) − 1)."""
+how = """Generated code."""
+confidence = """confirmed"""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_82602B40"""
+name = """wristband points by improvement"""
+what = """Festival races (career style 1) only: points = `WristbandScoring` for level `Events.Level` (negative as 0) and the place, minus the points of the previous best place in `Career_EventResults`, at least 0."""
+how = """Generated code; table and column names from the query strings."""
+confidence = """confirmed"""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_82607BF8"""
+name = """race and event result records"""
+what = """Writes `Career_RaceResults(RaceId, Place)` (insert, or update when better) and `Career_EventResults(EventId, Place, RivalsBeaten)`: event place = the worst best place over its races (9 if one is unraced); insert (id, place, 0) and set a first-completion flag, else update when better; place 1 sets a won flag. A distinct-events-won count drives an achievement."""
+how = """Generated code; table names from the query strings."""
+confidence = """confirmed"""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_82618F58"""
+name = """profile stats on a finished race"""
+what = """Applies a race result to the profile: `Main/Credits` (setter `sub_824F2FA0`, clamped to 999,999,999; getter `sub_824E4F78`) and `Main/TotalWinnings` + credits, `Main/OnlineWinnings` online only, `Main/TotalRepairs`, `Main/DistanceDriven`, `Main/TopSpeed` and `Main/LongestJump` (max), `Main/NumRaces` when finished, `Main/NumVictories` for 1st, `Main/NumPodiums` for 1st-3rd in some modes, `Main/TimeIn{Street,Festival,Exhibition}Races` by mode; then the points go to the progression object (`sub_82623098`)."""
+how = """Generated code; key strings."""
+confidence = """confirmed"""
+note = """Which modes count podiums is open."""
+source = """docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """sub_8277E4C8"""
+name = """reward breakdown lines"""
+what = """Builds the results reward breakdown from heading strings in this order: Finished bonus, Bounty, Mileage, Session size, Skills, Nemesis, Difficulty, Wristband, then a total; values come from the results UI object."""
+how = """Generated code; heading strings; the oracle finish screen (m5-fr22-a) shows `FINISHED 3RD PLACE` with Continue, Restart, Race Results and View Replay."""
+confidence = """probable"""
+note = """Rewind's difficulty bonus (`CAssistDiffBonusDataSrc<ERewind>`, `+20%` OFF / `+0%` ON) is resolved under `"rewind assist difficulty bonus (ERewind)"`; the remaining assist bonus sources (`CAssistDiffBonusDataSrc` subclasses for ABS, TCS, STM, Steering, Shifting, Suggested Line) are open."""
+source = """docs/specs/EVENT_REWARDS.md; docs/specs/REWIND.md"""
+
+[[finding]]
+group = """Race rewards"""
+base = """vtable 0x8203B430 (`CAssistDiffBonusDataSrc<ERewind>`), sub_826769E0, sub_8249BD80, sub_82678660"""
+name = """rewind assist difficulty bonus (`ERewind`)"""
+what = """`sub_82678660` sums the difficulty bonus multiplier across the assist data sources; `sub_8249BD80` returns `0.20f` (+20 %) when Rewind is OFF (`1`, `IDS_Rewind_Off`) and `0.0f` (+0 %) when Rewind is ON (`0`, `IDS_Rewind_On`, the Career Assists default in `ForzaProfile.sch`). The Rewind bonus check is skipped when `session + 2372 == 3`."""
+how = """Generated code reading of `CAssistDiffBonusDataSrc<ERewind>` constructor `sub_826769E0`, bonus lookup `sub_8249BD80`, string ID selector `sub_824B1818`, and `ForzaProfile.sch` defaults."""
+confidence = """confirmed"""
+note = """Resolves the Rewind portion of the open `CAssistDiffBonusDataSrc` note in `"reward breakdown lines"`. Which mode sets `session + 2372 == 3` is open."""
+source = """docs/specs/REWIND.md; docs/specs/EVENT_REWARDS.md"""
+
+[[finding]]
+group = """Gameplay systems"""
+base = """sub_82611EA0 (HorizonFeats.xml reader), 0x8201FA40 (skill type id and name table, 54 entries), sub_825A4AC0 (one skill's reader), sub_82624CD8 (feat manager update), sub_8264E300 (HUD chain message states)"""
+name = """skills (HorizonFeats) and the skill chain"""
+what = """The skill manager reads `HorizonFeats.xml` (media/gametunablesettings.zip; v4 adds only `RallyMinRaceTime` 10.0 to `Pass`): the root's WorldCollisionThreshold 12, CarCollisionThreshold 12, MinSpeedToCancelFeats 10, DelayAfterCancelling 3 s and TagAwardInterval 0.3 s at manager +0x188 to +0x198, then one block per skill type in the id order of the table at 0x8201FA40 (54 types: 0 Burnout ... 14 Destruction, 15-25 playground skills, 26 Multiplier, 27-45 combinations, 46-53 smash specials), each with RetriggerDelay (+0x18), AwardDelay (+0x1C) and four grades (measure and `Fame` points). The Multiplier block's grades are 3 skills -> 2 and 6 skills -> 3. The HUD's chain message runs a small state machine in which state 3 is the chain lost and plays the PlayerLosesSkillChain dialogue once."""
+how = """Reading the reader's calls and the name table in Ghidra and the generated code; the values from the disc and v4 files (2026-11-21)."""
+confidence = """confirmed"""
+note = """Confirmed: the ids, the field layout and the data. Probable: banking as multiplier x chain points and the cancel rule from the root attributes. Open: each detector's measure, the time without a skill that banks a chain (not in the data), the collision thresholds' unit; the update function sub_82624CD8 was not read in detail."""
+source = """docs/specs/SKILLS_POPULARITY.md"""
+
+[[finding]]
+group = """Gameplay systems"""
+base = """Fame.xml, SponsorshipChallenges.xml, Events.PopularityPointsReq; sub_82802180 (popularity bar level-up loop), sub_831D2D60 (Hud_FameLevelUp sound)"""
+name = """popularity ladder and what ranks unlock"""
+what = """`Fame.xml` gives 249 targets, rank 249 at 15,000 points to rank 1 at 2,042,782 (step 4,500 growing by 15, 22.5, 45 and 112.5 per rank over four bands), with dialogue lines at nine ranks and radio festival updates at eight. `Events.PopularityPointsReq` holds a rank on ten showcase events (250, 225, 200, 175, 150, 125, 100, 75, 50, 1; 999 or 99,999 on six career-type-9 rows, 0 on the rest), and the Fame sponsor (`FameRankChallenge`) pays 5,000 to 100,000 credits at ten ranks. The HUD bar's update raises the shown rank one target at a time and plays the level-up sound for each."""
+how = """The files and the merged database read 2026-11-21; the bar's update in Ghidra."""
+confidence = """probable"""
+note = """Confirmed as data; that PopularityPointsReq is a rank (not points) is probable from its values. `OnlineFame.xml` (ranks 2-5 at 500-10,000) is the online ladder."""
+source = """docs/specs/SKILLS_POPULARITY.md#popularity"""
+
+[[finding]]
+group = """Gameplay systems"""
+base = """0x832FEBF4 (CAirborneChallengeComponent singleton), vtable 0x8202D134 / 0x8202D14C, ctor sub_82610308, XML loader sub_8260F458, setup sub_8260B8C0, reset sub_8260FFB0, update sub_825FDDB8 -> sub_825FD0E0, runtime query sub_82DF69F8, Granny2 composite sub_82E02740, vertex decl sub_82E031E8"""
+name = """airborne showcase component (CAirborneChallengeComponent) and kind-4 .pgeo runtime"""
+what = """Drives airborne showcase opponents (P-51 Mustang events 101/222, Chopper 168/220, Biplane 172/246, Balloon 223) from `media/tracks/colorado/airborne_challenges.xml`. Event 101 ("Mustang vs. Mustang") loads `ANIM_Timed_Event_Test_Animation.pgeo` with `IDS_Pilot2` ("Plane") and inserts a synthetic `CRaceStatRecord` (`car == 0`) into `CRaceStatistics`. Key component fields: `+12` `CProceduralAnimatedObject*` (`+84 == 5`, `+88 -> +8` `CRuntimeAnimatedScene*`), `+200`/`+228` SSO strings for pilot/vehicle loc keys, `+380` SSO string `objectfilename`, `+436` query (`+332` instance `idx`), `+448..+511` raw world pose (reset to identity by `sub_8260FFB0` while `+592 == 0` and overwritten by dummy emitter `mesh[2]` / bone 4 during `sub_82DF69F8`), `+520` `f32 anim_time_s`, `+592..+594` started/finished/active flags, and `+600` `s32 active_event_id` (`-1` when inactive). Live per-mesh Granny2 composite matrices `M_comp[m] = M_inv_bind[bone] * M_world_pose[bone]` (row-vector 4x4) live at `mesh_rt + 16 + slot*64` (stride 416 B, triple-buffered slot at `rt_obj + 44`) and multiply `M_scene` at `scene+132 -> +16 + idx*128`. Kind-4 showcase `.pgeo` 12-byte vertices use `D3DDECLTYPE_FLOAT16_4` (`x, y, z, U`) at `+0..+7` and `D3DDECLTYPE_BYTE4N` (`V_snorm8, nz, ny, nx`) at `+8..+11`, with per-mesh opaque/alpha draw counts `n_op`/`n_al` at mesh descriptor `+12`/`+16`."""
+how = """Generated code analysis (`sub_8260FFB0`, `sub_825FD0E0`, `sub_82DF69F8`, `sub_82E02740`, `sub_82E031E8`) plus retail `airborne_challenges.xml`, `AirChallenges.str`, and `ANIM_Timed_Event_Test_Animation.pgeo` / `P-51_Mustang_2_Propeller.xds` inspection."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""

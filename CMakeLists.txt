@@ -3,6 +3,21 @@
 cmake_minimum_required(VERSION 3.25)
 project(pinyon_shift LANGUAGES C CXX)
 
+# Guard against empty Release optimization flags (e.g. Clang on Windows
+# initialized from a cached preset or environment with blank *_FLAGS_RELEASE),
+# which silently compiles generated PPC code and the host bridge at -O0.
+if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT MSVC AND
+   CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    if(NOT CMAKE_CXX_FLAGS_RELEASE MATCHES "(^| )-O([1-3s]|fast)($| )")
+        message(WARNING "CMAKE_CXX_FLAGS_RELEASE ('${CMAKE_CXX_FLAGS_RELEASE}') lacks optimization flags; forcing '-O3 -DNDEBUG'")
+        set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "Flags used by the CXX compiler during RELEASE builds." FORCE)
+    endif()
+    if(NOT CMAKE_C_FLAGS_RELEASE MATCHES "(^| )-O([1-3s]|fast)($| )")
+        message(WARNING "CMAKE_C_FLAGS_RELEASE ('${CMAKE_C_FLAGS_RELEASE}') lacks optimization flags; forcing '-O3 -DNDEBUG'")
+        set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "Flags used by the C compiler during RELEASE builds." FORCE)
+    endif()
+endif()
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -17,6 +32,11 @@ if(ANDROID)
 endif()
 if(WIN32)
     set(SDL_HIDAPI_LIBUSB OFF CACHE BOOL "Disable optional libusb HID backend on Windows" FORCE)
+    # SDL's symbol probe finds `itoa` in MSVC 14.44's headers and a plain
+    # clang+UCRT program links it, but SDL's own link then fails to resolve
+    # it. Pre-answer the probe so SDL uses its own conversion;
+    # check_symbol_exists skips a variable that is already set.
+    set(LIBC_HAS_ITOA "" CACHE INTERNAL "SDL fails to link the probed itoa")
 endif()
 
 include(cmake/PinyonShiftRexGlue.cmake)
@@ -27,6 +47,7 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/fh1_render_test.cpp
     src/pinyon_shift_app.cpp
     src/pinyon_shift_diagnostics.cpp
+    src/diagnostics/frame_profiler.cpp
     src/pinyon_shift_runtime_hooks.cpp
     src/save_backups.cpp
     src/save_sync.cpp
@@ -60,9 +81,6 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/guest_native/fmod_output.cpp
     src/guest_native/reference_verify.cpp
     src/guest_native/region_oracle.cpp
-    src/dlc/rally_progress.cpp
-    src/dlc/rally_pace_notes.cpp
-    src/dlc/rally_audio_probe.cpp
     src/stall_dump.cpp
     src/save/car_cards.cpp
     src/save/live_profile.cpp
@@ -83,6 +101,8 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/ui/settings_menu.cpp
     src/ui/music.cpp
     src/ui/photo_export.cpp
+    src/ui/bug_report_capture.cpp
+    src/ui/debug_hud_panel.cpp
     src/ui/png_writer.cpp
     src/ui/xam_dialogs.cpp
     src/ui/achievements_menu.cpp
@@ -94,16 +114,66 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/config/host_config.cpp
     src/platform/display_hdr.cpp
     src/platform/graphics_probe.cpp
+    src/platform/hardware_profile.cpp
     src/platform/host_platform.cpp
     src/platform/sha256.cpp
     ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/crypto/sha256.cpp
-    src/native_renderer/d3d_census.cpp
-    src/native_renderer/d3d_draw.cpp
-    src/native_renderer/d3d_program.cpp
+    src/native_audio/forzatech_audio_bridge.cpp
+    src/native_renderer/forzatech_bridge/forzatech_bridge.cpp
+    src/native_renderer/forzatech_bridge/parity_bundle_writer.cpp
     src/native_renderer/graphics_hooks.cpp
     src/native_renderer/guest_output_renderer.cpp
     src/native_renderer/shader_capture.cpp
 )
+
+set(PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR "" CACHE PATH
+    "Optional path to a sibling shift-engine checkout providing libs/forzatech_render")
+if(NOT PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../shift-engine/libs/forzatech_render/include/shift/forzatech_render_api.h")
+    get_filename_component(PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR
+        "${CMAKE_CURRENT_SOURCE_DIR}/../shift-engine" ABSOLUTE)
+endif()
+if(PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR AND
+   EXISTS "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_render/include/shift/forzatech_render_api.h")
+    set(PINYON_SHIFT_HAS_FORZATECH_RENDER TRUE)
+    if(WIN32)
+        set(PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_render/shift_forzatech_render.dll")
+    elseif(APPLE)
+        set(PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_render/libshift_forzatech_render.dylib")
+    elseif(ANDROID)
+        set(PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/out/android-arm64-forzatech/libs/forzatech_render/libshift_forzatech_render.so")
+    else()
+        set(PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_render/libshift_forzatech_render.so")
+    endif()
+    message(STATUS "ForzaTech native renderer bridge enabled: ${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}")
+else()
+    set(PINYON_SHIFT_HAS_FORZATECH_RENDER FALSE)
+endif()
+
+if(PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR AND
+   EXISTS "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_audio/include/shift/forzatech_audio_api.h")
+    set(PINYON_SHIFT_HAS_FORZATECH_AUDIO TRUE)
+    if(WIN32)
+        set(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_audio/shift_forzatech_audio.dll")
+    elseif(APPLE)
+        set(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_audio/libshift_forzatech_audio.dylib")
+    elseif(ANDROID)
+        set(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/out/android-arm64-forzatech/libs/forzatech_audio/libshift_forzatech_audio.so")
+    else()
+        set(PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/build/libs/forzatech_audio/libshift_forzatech_audio.so")
+    endif()
+    message(STATUS "ForzaTech native audio bridge enabled: ${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}")
+else()
+    set(PINYON_SHIFT_HAS_FORZATECH_AUDIO FALSE)
+endif()
 
 if(NOT ANDROID)
     list(APPEND PINYON_SHIFT_HOST_SOURCES src/ui/frame_inspector.cpp)
@@ -154,29 +224,9 @@ elseif(ANDROID)
     # file from a v4 probe build's drive (PINYON_SHIFT_RECOMP_PROBE with
     # PINYON_SHIFT_TITLE_UPDATE_V4, #745); the base list translated to v4
     # addresses missed too many entered functions to help.
-    if(PINYON_SHIFT_TITLE_UPDATE_V4)
-        set(_pinyon_symbol_order_default "${CMAKE_CURRENT_SOURCE_DIR}/config/performance/symbol-order-v4.txt")
-    else()
-        set(_pinyon_symbol_order_default "${CMAKE_CURRENT_SOURCE_DIR}/config/performance/symbol-order-base.txt")
-    endif()
-    # A cache keeps its value when the default changes, so a build directory
-    # still holding the previous default takes the new one. Caches from
-    # before #745 recorded no default; v4's was empty then.
-    if(DEFINED CACHE{PINYON_SHIFT_SYMBOL_ORDER_DEFAULT_USED})
-        set(_pinyon_symbol_order_previous "$CACHE{PINYON_SHIFT_SYMBOL_ORDER_DEFAULT_USED}")
-    elseif(PINYON_SHIFT_TITLE_UPDATE_V4)
-        set(_pinyon_symbol_order_previous "")
-    else()
-        set(_pinyon_symbol_order_previous "${_pinyon_symbol_order_default}")
-    endif()
-    if(DEFINED CACHE{PINYON_SHIFT_SYMBOL_ORDER_FILE} AND
-       "$CACHE{PINYON_SHIFT_SYMBOL_ORDER_FILE}" STREQUAL "${_pinyon_symbol_order_previous}")
-        set_property(CACHE PINYON_SHIFT_SYMBOL_ORDER_FILE PROPERTY VALUE "${_pinyon_symbol_order_default}")
-    endif()
+    set(_pinyon_symbol_order_default "${CMAKE_CURRENT_SOURCE_DIR}/config/performance/symbol-order-v4.txt")
     set(PINYON_SHIFT_SYMBOL_ORDER_FILE "${_pinyon_symbol_order_default}" CACHE FILEPATH
         "lld symbol ordering file for libmain (tools/make-symbol-order.py); empty for none")
-    set(PINYON_SHIFT_SYMBOL_ORDER_DEFAULT_USED "${_pinyon_symbol_order_default}" CACHE INTERNAL
-        "the symbol ordering default this build directory last configured with")
     if(PINYON_SHIFT_SYMBOL_ORDER_FILE)
         target_link_options(pinyon_shift PRIVATE
             "-Wl,--symbol-ordering-file=${PINYON_SHIFT_SYMBOL_ORDER_FILE}"
@@ -265,19 +315,6 @@ add_executable(pinyon_shift_car_recovery_tests EXCLUDE_FROM_ALL
 target_include_directories(pinyon_shift_car_recovery_tests PRIVATE src)
 target_link_libraries(pinyon_shift_car_recovery_tests PRIVATE rex::runtime)
 
-add_executable(pinyon_shift_rally_progress_tests EXCLUDE_FROM_ALL
-    tests/dlc/rally_progress_test.cpp
-    src/dlc/rally_progress.cpp src/platform/host_platform.cpp)
-target_include_directories(pinyon_shift_rally_progress_tests PRIVATE src)
-target_include_directories(pinyon_shift_rally_progress_tests SYSTEM PRIVATE
-    ${REXSDK_DIR}/thirdparty/tomlplusplus/include)
-
-add_executable(pinyon_shift_rally_pace_tests EXCLUDE_FROM_ALL
-    tests/dlc/rally_pace_notes_test.cpp src/dlc/rally_pace_notes.cpp)
-target_include_directories(pinyon_shift_rally_pace_tests PRIVATE src)
-target_include_directories(pinyon_shift_rally_pace_tests SYSTEM PRIVATE
-    ${REXSDK_DIR}/thirdparty/tomlplusplus/include)
-
 add_executable(pinyon_shift_car_cards_tests EXCLUDE_FROM_ALL
     tests/save/car_cards_test.cpp
     src/save/car_cards.cpp
@@ -311,6 +348,16 @@ add_executable(pinyon_shift_fh1_edram_tiles_tests EXCLUDE_FROM_ALL
 target_include_directories(pinyon_shift_fh1_edram_tiles_tests PRIVATE ${REXSDK_DIR}/include)
 target_link_libraries(pinyon_shift_fh1_edram_tiles_tests PRIVATE rex::runtime)
 
+add_executable(pinyon_shift_readable_page_cache_tests EXCLUDE_FROM_ALL
+    tests/native_renderer/readable_page_cache_test.cpp
+)
+target_include_directories(pinyon_shift_readable_page_cache_tests PRIVATE src)
+
+add_executable(pinyon_shift_loading_screen_aspect_tests EXCLUDE_FROM_ALL
+    tests/ui/loading_screen_aspect_test.cpp
+)
+target_link_libraries(pinyon_shift_loading_screen_aspect_tests PRIVATE rex::runtime rex::ui)
+
 add_executable(pinyon_shift_overlay_device_tests EXCLUDE_FROM_ALL
     tests/mod/overlay_device_test.cpp src/mod/overlay_device.cpp)
 target_include_directories(pinyon_shift_overlay_device_tests PRIVATE src)
@@ -326,6 +373,9 @@ target_link_libraries(pinyon_shift_head_tracking_tests PRIVATE rex::runtime)
 if(WIN32)
     target_link_libraries(pinyon_shift_head_tracking_tests PRIVATE ws2_32)
 endif()
+add_executable(pinyon_shift_pad_chord_tests EXCLUDE_FROM_ALL
+    tests/input/pad_chord_test.cpp)
+target_link_libraries(pinyon_shift_pad_chord_tests PRIVATE rex::runtime)
 
 add_custom_target(pinyon_shift_host_tests)
 add_dependencies(pinyon_shift_host_tests
@@ -338,15 +388,16 @@ add_dependencies(pinyon_shift_host_tests
     pinyon_shift_host_config_tests
     pinyon_shift_profile_body_tests
     pinyon_shift_car_recovery_tests
-    pinyon_shift_rally_progress_tests
-    pinyon_shift_rally_pace_tests
     pinyon_shift_car_cards_tests
     pinyon_shift_save_backups_tests
     pinyon_shift_content_roots_tests
     pinyon_shift_telemetry_tests
     pinyon_shift_overlay_device_tests
     pinyon_shift_fh1_edram_tiles_tests
+    pinyon_shift_readable_page_cache_tests
+    pinyon_shift_loading_screen_aspect_tests
     pinyon_shift_head_tracking_tests
+    pinyon_shift_pad_chord_tests
     pinyon_shift_mod_hello_telemetry)
 if(TARGET pinyon_shift_shader_override_tests)
     add_dependencies(pinyon_shift_host_tests pinyon_shift_shader_override_tests)
@@ -467,6 +518,11 @@ endif()
 
 if(WIN32)
     target_link_libraries(pinyon_shift PRIVATE bcrypt d3d12 dbghelp dxgi ws2_32 rex::gpu-fh1)
+    set(_pinyon_win_manifest "${CMAKE_CURRENT_SOURCE_DIR}/config/rexglue/pinyon-shift-windows.manifest")
+    target_link_options(pinyon_shift PRIVATE
+        "LINKER:/MANIFEST:EMBED"
+        "LINKER:/MANIFESTINPUT:${_pinyon_win_manifest}")
+    set_property(TARGET pinyon_shift APPEND PROPERTY LINK_DEPENDS "${_pinyon_win_manifest}")
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(pinyon_shift PRIVATE Threads::Threads ${CMAKE_DL_LIBS} rex::gpu-fh1)
@@ -478,6 +534,42 @@ target_include_directories(pinyon_shift PRIVATE
     ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/tomlplusplus/include
     ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/renderdoc
     ${PINYON_SHIFT_SDK_SOURCE_DIR})
+if(PINYON_SHIFT_HAS_FORZATECH_RENDER)
+    target_include_directories(pinyon_shift PRIVATE
+        "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_render/include")
+    target_compile_definitions(pinyon_shift PRIVATE
+        PINYON_SHIFT_HAS_FORZATECH_RENDER=1
+        PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL="${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}")
+    if(EXISTS "${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}")
+        get_filename_component(_pinyon_ft_dll_name "${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}" NAME)
+        add_custom_target(pinyon_shift_stage_forzatech_render ALL
+            COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE=${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}"
+                "-DDESTINATION=$<TARGET_FILE_DIR:pinyon_shift>/${_pinyon_ft_dll_name}"
+                -P "${PINYON_SHIFT_STAGE_FILE_SCRIPT}"
+            DEPENDS pinyon_shift "${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}"
+            COMMENT "Staging ${_pinyon_ft_dll_name} beside pinyon_shift"
+            VERBATIM)
+    endif()
+endif()
+if(PINYON_SHIFT_HAS_FORZATECH_AUDIO)
+    target_include_directories(pinyon_shift PRIVATE
+        "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_audio/include")
+    target_compile_definitions(pinyon_shift PRIVATE
+        PINYON_SHIFT_HAS_FORZATECH_AUDIO=1
+        PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL="${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}")
+    if(EXISTS "${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}")
+        get_filename_component(_pinyon_ft_audio_dll_name "${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}" NAME)
+        add_custom_target(pinyon_shift_stage_forzatech_audio ALL
+            COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE=${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}"
+                "-DDESTINATION=$<TARGET_FILE_DIR:pinyon_shift>/${_pinyon_ft_audio_dll_name}"
+                -P "${PINYON_SHIFT_STAGE_FILE_SCRIPT}"
+            DEPENDS pinyon_shift "${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}"
+            COMMENT "Staging ${_pinyon_ft_audio_dll_name} beside pinyon_shift"
+            VERBATIM)
+    endif()
+endif()
 endif()  # NOT PINYON_SHIFT_HOST_TESTS_ONLY
 
 # Sample mods (NP-7.6): plain C libraries against include/pinyon_mod.h. Not

@@ -48,7 +48,7 @@ name = """script actions are registered by name"""
 what = """Script actions are functors registered by name through factories whose create method builds the action, so following a factory's vtable leads from a name to its code. Found this way: the camera and wristband actions below, `CWristbandManager`, `CStartRewindReplayFunctor`, `CFinishRewindFunctor`, `CGivePlayerMoney` (`sub_825AD820`), `CStoreRestorePlayerCarPosition`, `CWaitForEndCondition` and `CDisableAIPlayerCarControls`."""
 how = """Registration calls and factory vtables in the generated code."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4; src/pinyon_shift_runtime_hooks.cpp PinyonShiftApplyCredits"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4; src/pinyon_shift_runtime_hooks.cpp PinyonShiftApplyCredits"""
 
 [[finding]]
 group = """Script actions"""
@@ -90,7 +90,7 @@ name = """CChangeToFreeCamera"""
 what = """The script action `CChangeToFreeCamera` (`sub_828F2DB0`, its factory registered by `sub_828F7180`) sets each of the world's camera controllers (count `sub_82486C40`, controller `sub_82486C70`) to mode 6, the free camera, with `sub_82858638`. The free camera then flies with the left stick."""
 how = """Followed the registered functor's vtable; calling the same functions from a host guest task showed the free camera above the car (`fh1-free-camera`)."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4, NP-8.5; src/pinyon_shift_runtime_hooks.cpp PinyonShiftApplyFreeCamera"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4, NP-8.5; src/pinyon_shift_runtime_hooks.cpp PinyonShiftApplyFreeCamera"""
 
 [[finding]]
 group = """Script actions"""
@@ -100,7 +100,7 @@ name = """CResetCameraToPlayer"""
 what = """The script action `CResetCameraToPlayer` (`sub_82937158`) returns each player camera (`sub_82486B40(world, index)`) to the player with `sub_825A86F8`."""
 how = """Functor vtable; used to switch the free camera back, after which the chase camera returns."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4; src/pinyon_shift_runtime_hooks.cpp PinyonShiftApplyFreeCamera"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4; src/pinyon_shift_runtime_hooks.cpp PinyonShiftApplyFreeCamera"""
 
 [[finding]]
 group = """Script actions"""
@@ -109,7 +109,7 @@ name = """CTriggerWristbandUpgrade"""
 what = """The wristband ceremony is the script action `CTriggerWristbandUpgrade` (registered by `sub_82987978`, factory vtable `0x8208C858`, execute `sub_82989D10`, `this` unused). It accepts game modes 17, 18 and 3, passes the player's current wristband to `sub_824CD660` to upgrade it, then assigns the `WristbandGet.wmv` video path to the UI flow's movie string through the string assign `sub_82407B20`. Calling the execute from a host task in free roam changes nothing visible."""
 how = """Followed the factory's create method to the action; host-task call experiment."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-2.9, NP-8.4"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-2.9, NP-8.4"""
 
 # ------------------------------------------------------- Rally behaviours (v4)
 

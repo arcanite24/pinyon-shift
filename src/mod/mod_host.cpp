@@ -46,12 +46,8 @@ struct OffsetEntry {
   int32_t offset;
 };
 
-// The title-update build uses its own verified symbol table (TU-3).
-#if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4
-#define PINYON_FH1_SYMBOLS "mod/fh1_symbols_v4.inc"
-#else
+// FH1 TU4 semantic symbol table (generated from config/mod/fh1-symbols.toml).
 #define PINYON_FH1_SYMBOLS "mod/fh1_symbols.inc"
-#endif
 #define PINYON_SYMBOL_EXECUTABLE(executable, sha256)
 #define PINYON_SYMBOL(name, address) {name, address},
 #define PINYON_OFFSET(name, offset)

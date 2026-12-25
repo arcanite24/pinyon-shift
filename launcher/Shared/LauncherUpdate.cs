@@ -86,11 +86,10 @@ public sealed class ReleaseVersion : IComparable<ReleaseVersion>
 public sealed record AvailableUpdate(
     string Version, string Tag, string ReleaseUrl, string AssetName, string AssetUrl, long Size, string Sha256);
 
-/// <summary>Finds, downloads and installs a newer launcher release from the
-/// project's GitHub releases (FB-10.7). The launcher and its source payload
-/// are replaced beside the running launcher; the install root (source, game
-/// files, build, saves and settings) is not touched here. The new launcher
-/// unpacks its payload into the same source folder on its first start.</summary>
+/// <summary>Finds, downloads and installs a newer binary release from the
+/// project's GitHub releases. The launcher and runtime files are replaced
+/// beside the running launcher; the data folder (game files, TU4, saves,
+/// settings, mods) and portable.txt are never touched.</summary>
 public static class LauncherUpdate
 {
     public const string WindowsAsset = "PinyonShift-Launcher.zip";
@@ -328,14 +327,12 @@ public static class LauncherUpdate
             var bundle = Directory.GetDirectories(unpacked, "*.app").SingleOrDefault()
                 ?? throw new InvalidDataException("The downloaded release has no app.");
             Require(Path.Combine(bundle, "Contents", "MacOS", LauncherFile));
-            Require(Path.Combine(bundle, "Contents", "Resources", PayloadName));
             return bundle;
         }
-        // The Linux archive holds a PinyonShift folder; the Windows one is flat.
-        var root = IsLinux && Directory.Exists(Path.Combine(unpacked, "PinyonShift"))
+        // Linux archives hold a PinyonShift folder; Windows archives may be flat or wrapped.
+        var root = Directory.Exists(Path.Combine(unpacked, "PinyonShift"))
             ? Path.Combine(unpacked, "PinyonShift") : unpacked;
         Require(Path.Combine(root, LauncherFile));
-        Require(Path.Combine(root, PayloadName));
         return root;
 
         static void Require(string path)
@@ -345,13 +342,29 @@ public static class LauncherUpdate
         }
     }
 
-    /// <summary>What moves where: each top-level file of the release beside the
-    /// launcher, or the new bundle in place of the old one.</summary>
-    public static IReadOnlyList<(string Source, string Target)> Plan(string unpacked, string installedLauncher) =>
-        unpacked.EndsWith(".app", StringComparison.OrdinalIgnoreCase)
-            ? [(unpacked, installedLauncher)]
-            : Directory.GetFiles(unpacked).Order(StringComparer.Ordinal)
-                .Select(file => (file, Path.Combine(installedLauncher, Path.GetFileName(file)))).ToList();
+    /// <summary>What moves where: each top-level entry of the release beside the
+    /// launcher (skipping user-owned data/ and existing portable.txt), or the
+    /// new bundle in place of the old one.</summary>
+    public static IReadOnlyList<(string Source, string Target)> Plan(string unpacked, string installedLauncher)
+    {
+        if (unpacked.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
+            return [(unpacked, installedLauncher)];
+
+        var moves = new List<(string Source, string Target)>();
+        foreach (var entry in Directory.GetFileSystemEntries(unpacked).Order(StringComparer.Ordinal))
+        {
+            var name = Path.GetFileName(entry);
+            // Never overwrite user data, saves, or update staging.
+            if (string.Equals(name, "data", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, StagingFolder, StringComparison.OrdinalIgnoreCase))
+                continue;
+            var target = Path.Combine(installedLauncher, name);
+            if (string.Equals(name, "portable.txt", StringComparison.OrdinalIgnoreCase) && File.Exists(target))
+                continue;
+            moves.Add((entry, target));
+        }
+        return moves;
+    }
 
     /// <summary>Moves each source into place. An existing target, the running
     /// launcher included, is renamed to *.pinyon-old first (a running program

@@ -55,6 +55,8 @@
 #include "platform/host_platform.h"
 #include "fh1_render_test.h"
 #include "auto_start.h"
+#include "guest_native/loading_screen.h"
+#include "guest_native/render_profile.h"
 #include "pinyon_shift_runtime_hooks.h"
 #include "cheats.h"
 #include "achievements/achievement_progress.h"
@@ -63,11 +65,9 @@
 #include "dev_options.h"
 #include "dlc_token_unlocks.h"
 #include "hud_toggle.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "dlc_treasure_map.h"
 #include "ui/music.h"
-#include "dlc/rally_progress.h"
-#include "dlc/rally_audio_probe.h"
-#include "dlc/rally_pace_notes.h"
 #include "stall_dump.h"
 #include "mod/mod_host.h"
 #include "mod/overlay_device.h"
@@ -98,12 +98,15 @@ REXCVAR_DEFINE_BOOL(pinyon_shift_skip_opening_movies, false, "Pinyon Shift",
 REXCVAR_DEFINE_BOOL(pad_ds_log_telemetry, false, "Input",
                     "Log the player car's engine, gear, ABS and wheel slip twice a second "
                     "as read for DualSense trigger effects");
-REXCVAR_DEFINE_BOOL(fh1_render_test_rally_ai_driver, false, "Pinyon Shift",
-                    "Use native AI for Rally results/persistence tests; ignored outside render tests")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_INT32(pinyon_shift_physics_trace, 0, "Pinyon Shift",
                      "Diagnostic: record every car's speed, rpm, gear and controls as "
                      "fh1.physics_trace every this many frames (0 off)");
+REXCVAR_DEFINE_BOOL(pinyon_shift_camera_trace, false, "Pinyon Shift",
+                    "Diagnostic (base game): record the player car's pose and the driving "
+                    "camera's view and chase state every frame as fh1.camera_trace");
+REXCVAR_DEFINE_BOOL(fh1_render_test_rally_ai_driver, false, "Pinyon Shift",
+                    "Use native AI for TU4 Rally render tests; ignored outside render tests")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_BOOL(pinyon_shift_car_challenge_gate_probe, false, "Pinyon Shift",
                     "Diagnostic (v4): pass 1000 Club's LIVE and Forza-server checks to "
                     "trace what its challenges need offline")
@@ -326,6 +329,13 @@ std::atomic<bool> g_opening_movie_skip_logged{};
 // Set by the guest file-open observer: true while the most recently opened
 // .wmv is a boot splash intro rather than the title loop or a later movie.
 std::atomic<bool> g_opening_movie_is_splash{};
+// Set for any non-looping fullscreen movie (splash_intros/*.wmv or fmv_*.wmv),
+// never for the looping PressStart.wmv title background.
+std::atomic<bool> g_movie_is_skippable_fmv{};
+std::atomic<bool> g_movie_skip_requested{};
+std::atomic<bool> g_movie_skip_armed{};
+std::atomic<uint64_t> g_movie_opened_ns{};
+std::atomic<uint16_t> g_movie_skip_prev_buttons{0xFFFFu};
 std::mutex g_vehicle_hook_sample_mutex;
 std::mutex g_save_snapshot_mutex;
 std::mutex g_geometry_zero_index_buffer_mutex;
@@ -354,8 +364,6 @@ struct VehiclePresentationState {
 VehiclePresentationState g_vehicle_presentation_state;
 // The private adapter only schedules in a solo world. The presentation hook
 // then observes its sole car; multi-car player identity still needs qualification.
-VehiclePose g_rally_pace_pose;
-uint64_t g_rally_pace_pose_ms = 0;
 
 std::string Hex32(uint32_t value) { return fmt::format("{:08X}", value); }
 
@@ -706,6 +714,73 @@ bool OpeningMovieSkipRequested() {
   return pinyon_shift::platform::EnvironmentFlag("PINYON_SHIFT_SKIP_OPENING_MOVIES");
 }
 
+uint64_t MovieNowNs() {
+  return static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+}
+
+// Allows a fresh button press (controller face/Start/Back or mapped keyboard
+// Space/Enter/Escape/Backspace/E/Tab/M/LMB) to skip any non-looping fullscreen
+// FMV (splash_intros/*.wmv and fmv_*.wmv) without skipping PressStart.wmv or
+// double-skipping consecutive boot movies.
+bool PollUserMovieSkipRequested() {
+  if (!g_movie_is_skippable_fmv.load(std::memory_order_acquire)) {
+    return false;
+  }
+  if (g_movie_skip_requested.load(std::memory_order_acquire)) {
+    return true;
+  }
+  if (rex::kernel::xam::xeXamIsUIActive()) {
+    return false;
+  }
+  auto* input = rex::input::InputSystem::Live();
+  if (!input) {
+    return false;
+  }
+  constexpr uint16_t kSkipMask = static_cast<uint16_t>(
+      rex::input::X_INPUT_GAMEPAD_A | rex::input::X_INPUT_GAMEPAD_B |
+      rex::input::X_INPUT_GAMEPAD_X | rex::input::X_INPUT_GAMEPAD_Y |
+      rex::input::X_INPUT_GAMEPAD_START | rex::input::X_INPUT_GAMEPAD_BACK);
+  uint16_t cur = 0u;
+  rex::input::X_INPUT_STATE st{};
+  if (input->GetState(0u, &st) == 0u) {
+    cur |= static_cast<uint16_t>(st.gamepad.buttons) & kSkipMask;
+  }
+  for (uint32_t port = 0u; port < 4u; ++port) {
+    rex::input::X_INPUT_STATE pad{};
+    if (input->GetHostPadState(port, &pad) == 0u) {
+      cur |= static_cast<uint16_t>(pad.gamepad.buttons) & kSkipMask;
+    }
+  }
+  constexpr uint64_t kSkipCooldownNs = 250'000'000ull;
+  const uint64_t opened_ns = g_movie_opened_ns.load(std::memory_order_acquire);
+  if (MovieNowNs() - opened_ns < kSkipCooldownNs) {
+    g_movie_skip_prev_buttons.store(cur, std::memory_order_release);
+    return false;
+  }
+  if (!g_movie_skip_armed.load(std::memory_order_acquire)) {
+    if (cur == 0u) {
+      g_movie_skip_prev_buttons.store(0u, std::memory_order_release);
+      g_movie_skip_armed.store(true, std::memory_order_release);
+    } else {
+      g_movie_skip_prev_buttons.store(cur, std::memory_order_release);
+    }
+    return false;
+  }
+  const uint16_t prev = g_movie_skip_prev_buttons.exchange(cur, std::memory_order_acq_rel);
+  if ((cur & static_cast<uint16_t>(~prev)) != 0u) {
+    g_movie_skip_requested.store(true, std::memory_order_release);
+    pinyon_shift::native_renderer::forzatech_bridge::CloseNativeFmv();
+    pinyon_shift::diagnostics::RecordEvent(
+        "opening_movie.user_skipped",
+        {{"buttons", fmt::format("0x{:04X}", static_cast<uint32_t>(cur))}});
+    return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 static bool PinyonShiftGuestRangeReadable(uint32_t address, uint32_t size);
@@ -900,12 +975,21 @@ bool PinyonShiftDisableDepthOfField(PPCRegister& r11) {
 void PinyonShiftCompleteOpeningMovie(PPCRegister& r3, PPCRegister& r30,
                                      PPCRegister& r31) {
   const uint32_t original_result = r3.u32;
-  // Only boot splash intros are skipped. Completing every XMedia stream also
-  // ended the title's PressStart.wmv loop, leaving zeroed (green) or stale
-  // (noisy) video planes behind the Press Start and single-player menus.
-  const bool skip = OpeningMovieSkipRequested() &&
-                    g_opening_movie_is_splash.load(std::memory_order_acquire);
+  if (original_result == 0x16660026u || (original_result & 0x80000000u) != 0u) {
+    pinyon_shift::native_renderer::forzatech_bridge::CloseNativeFmv();
+  } else {
+    pinyon_shift::native_renderer::forzatech_bridge::NoteGuestMoviePoll();
+  }
+  // Auto-skip applies only to boot splash intros (never the PressStart.wmv
+  // background loop); interactive user skip applies to all non-looping FMVs
+  // (splash_intros/*.wmv and fmv_*.wmv).
+  const bool auto_skip = OpeningMovieSkipRequested() &&
+                         g_opening_movie_is_splash.load(std::memory_order_acquire);
+  const bool user_skip = PollUserMovieSkipRequested();
+  const bool skip = auto_skip || user_skip ||
+                    pinyon_shift::native_renderer::forzatech_bridge::ConsumeNativeFmvFinished();
   if (skip) {
+    pinyon_shift::native_renderer::forzatech_bridge::CloseNativeFmv();
     // This is the XMedia facade's normal end-of-stream result. Returning it
     // through the title's own wrapper runs the ordinary movie-finished event
     // path instead of bypassing profile/setup state.
@@ -962,7 +1046,15 @@ void PinyonShiftObserveGuestFileOpen(std::string_view guest_path) {
     return;
   }
   const bool splash = path.find("splash_intros") != std::string::npos;
+  const bool skippable = splash || (path.find("fmv_") != std::string::npos);
   g_opening_movie_is_splash.store(splash, std::memory_order_release);
+  g_movie_skip_requested.store(false, std::memory_order_release);
+  g_movie_skip_armed.store(false, std::memory_order_release);
+  g_movie_skip_prev_buttons.store(0xFFFFu, std::memory_order_release);
+  g_movie_opened_ns.store(MovieNowNs(), std::memory_order_release);
+  g_movie_is_skippable_fmv.store(skippable, std::memory_order_release);
+  pinyon_shift::native_renderer::forzatech_bridge::ObserveMovieOpened(
+      path, OpeningMovieSkipRequested() && splash);
   pinyon_shift::fh1_render_test::ObserveMovieOpened(path);
   if (OpeningMovieSkipRequested()) {
     pinyon_shift::diagnostics::RecordEvent(
@@ -4152,6 +4244,10 @@ void PinyonShiftTraceUiPauseOwnerInit(PPCRegister& r1, PPCRegister& r3,
 // Action 17 uses an existing stock dispatch path during this probe.
 void PinyonShiftUiCompanionPauseModel(PPCContext& context, uint8_t* base,
                                      PPCRegister& r3) {
+  if (PinyonShiftGuestRangeReadable(r3.u32, 420) &&
+      LoadGuestU32(r3.u32) == kPauseMenuVtable) {
+    pinyon_shift::native_renderer::forzatech_bridge::SetPauseMenuOpen(true);
+  }
   if (UiExperimentModeValue() != UiExperimentMode::kSceneCompanions ||
       !pinyon_shift::fh1_render_test::Enabled() ||
       pinyon_shift::platform::EnvironmentVariable(
@@ -4265,7 +4361,7 @@ void PinyonShiftUiCompanionPauseAction(PPCRegister& r3, PPCRegister& r4,
       pinyon_shift::fh1_render_test::Enabled() && r4.u32 == 2 &&
       g_ui_companion_owner == r3.u32 && g_ui_companion_rally_series &&
       r6.u32 == g_ui_companion_action) {
-    const bool queued = PinyonShiftStartRallySeries(g_ui_companion_rally_series);
+    const bool queued = false;
     pinyon_shift::diagnostics::RecordEvent("ui.experiment.scene_companions.menu_activation",
         {{"owner", Hex32(r3.u32)}, {"generation", std::to_string(g_ui_companion_scene.generation)},
          {"component", "rally.entry"}, {"action", std::to_string(r6.u32)},
@@ -4334,6 +4430,7 @@ static void TraceUiCompanionPauseLifetime(std::string_view phase, uint32_t owner
 }
 
 void PinyonShiftUiCompanionPauseDestroy(PPCRegister& r3) {
+  pinyon_shift::native_renderer::forzatech_bridge::SetPauseMenuOpen(false);
   if (UiExperimentModeValue() == UiExperimentMode::kSceneCompanions &&
       pinyon_shift::fh1_render_test::Enabled() && g_ui_companion_owner == r3.u32) {
     const auto status = g_ui_companion_api.SceneClosing(g_ui_companion_scene);
@@ -4860,751 +4957,12 @@ void PinyonShiftThrottleRenderJobs(PPCRegister& r1) {
 // Observe the same player and finish flag as CWaitForEndCondition
 // (sub_82982870). The timing record belongs to the normal race statistics
 // manager (sub_8262B348); sub_8262B760 writes its end reason at +168.
-// Normal launch verifies owned content/cache before setting RALLY_PREPARED.
-// Private Rally diagnostics are set only by tools/run-fh1-render-test.py, so a
-// stray environment variable never changes a player's game.
-static bool RallyPrivateFlag(const char* name) {
-  return pinyon_shift::fh1_render_test::Enabled() && pinyon_shift::platform::EnvironmentFlag(name);
-}
-
-static std::string RallyPrivateValue(const char* name) {
-  return pinyon_shift::fh1_render_test::Enabled() ?
-      pinyon_shift::platform::EnvironmentVariable(name).value_or("") : std::string{};
-}
-
-// Private diagnostic overlays remain separately opt-in.
-bool PinyonShiftUseBuiltinRallyAdapter() {
-  // The v4 title update runs the expansion's original code; the base-disc
-  // adapter and its prepared overlay never load there.
-  if constexpr (pinyon_shift::fh1::kTitleUpdateV4) return false;
-  static const bool enabled = [] {
-    const bool prepared = pinyon_shift::platform::EnvironmentFlag("PINYON_SHIFT_RALLY_PREPARED");
-    if (!prepared && !RallyPrivateFlag("PINYON_SHIFT_RALLY_BUILTIN_PROBE")) return false;
-    const auto& state = pinyon_shift::diagnostics::StateRoot();
-    const auto title = state / "user/0000000000000000/4D5309C9";
-    constexpr const char* package = "6F6992766050D818245ADD408031E280FB5F4E634D";
-    for (const auto& hidden : pinyon_shift::mod::HiddenDlc()) {
-      if (rex::string::compare_case(hidden.c_str(), package) == 0) {
-        pinyon_shift::diagnostics::RecordEvent("dlc.rally.adapter_error", {
-            {"error", "an enabled mod hides Rally"}});
-        return false;
-      }
-    }
-    std::error_code error;
-    if (std::filesystem::is_directory(title / "00000002" / package, error) &&
-        std::filesystem::is_regular_file(title / "Headers/00000002" / (std::string(package) + ".header"), error) &&
-        std::filesystem::is_regular_file(state / "cache/rally_adapter/rally-stage.toml", error) &&
-        std::filesystem::is_directory(state / "cache/rally_adapter/game", error)) {
-      // The overlay rewrites the shared festival race flow to exit through
-      // RALLY_NEXT, which only the series loader can resolve. Mount it only
-      // with a readable stage mapping, or every base festival race would ask
-      // the base loader for a nonexistent event.
-      try {
-        if (!pinyon_shift::rally::ReadStageMapping(state / "cache/rally_adapter/rally-stage.toml")
-                 .has_series()) {
-          throw std::runtime_error("the prepared stage mapping is empty");
-        }
-      } catch (const std::exception& mapping_error) {
-        pinyon_shift::diagnostics::RecordEvent("dlc.rally.adapter_error", {
-            {"error", std::string("built-in Rally overlay not mounted: ") + mapping_error.what()}});
-        return false;
-      }
-      if (prepared) pinyon_shift::diagnostics::RecordEvent("dlc.rally.prepared_entry", {
-          {"verification", "launch_preflight"}});
-      return true;
-    }
-    pinyon_shift::diagnostics::RecordEvent("dlc.rally.adapter_error", {
-        {"error", "built-in Rally requires enabled owned content and a prepared overlay"}});
-    return false;
-  }();
-  return enabled;
-}
-
-std::filesystem::path PinyonShiftRallyAdapterRoot() {
-  return pinyon_shift::diagnostics::StateRoot() /
-      (PinyonShiftUseBuiltinRallyAdapter() ? "cache/rally_adapter" : "mods/rally_stage_probe");
-}
-
-static const pinyon_shift::rally::StageMapping& RallyStageMapping() {
-  static const auto mapping = [] {
-    pinyon_shift::rally::StageMapping result;
-    if (!RallyPrivateFlag("PINYON_SHIFT_RALLY_PROGRESS") &&
-        !PinyonShiftUseBuiltinRallyAdapter()) return result;
-    try {
-      result = pinyon_shift::rally::ReadStageMapping(PinyonShiftRallyAdapterRoot() / "rally-stage.toml");
-    } catch (const std::exception& error) {
-      pinyon_shift::diagnostics::RecordEvent("dlc.rally.progress_error", {{"error", error.what()}});
-    }
-    return result;
-  }();
-  return mapping;
-}
-
-static std::atomic<uint32_t> g_rally_saved_event{}, g_rally_next_route{}, g_rally_resume_route{};
-static PPCFunc* g_rally_career_loader = nullptr;
-static PPCFunc* g_rally_free_roam_loader = nullptr;
-static PPCFunc* g_rally_store_restore_position = nullptr;
-static PPCFunc* g_rally_native_hub_enter = nullptr;
-static PPCFunc* g_rally_native_hub_init = nullptr;
-static PPCFunc* g_rally_native_hub_update = nullptr;
-static PPCFunc* g_rally_native_hub_count = nullptr;
-static PPCFunc* g_rally_native_hub_input_event = nullptr;
-static std::array<std::atomic<uint32_t>, 7> g_rally_entry_activities{};
-static std::atomic<uint32_t> g_rally_hub_selection{};
-static std::atomic<bool> g_rally_hub_available{};
-
-uint32_t PinyonShiftRallyResumeStage(uint32_t series_id) {
-  if (series_id < 1 || series_id > 7) return 0;
-  const auto route = g_rally_resume_route.load(std::memory_order_acquire);
-  const auto& routes = pinyon_shift::rally::kSeriesRoutes[series_id - 1];
-  const auto found = std::find(routes.begin(), routes.end(), route);
-  return found == routes.end() ? 0 : uint32_t(found - routes.begin()) + 1;
-}
-
-bool PinyonShiftCanStartRallySeries(uint32_t series_id) {
-  return series_id >= 1 && series_id <= 7 && g_rally_hub_available.load(std::memory_order_acquire) &&
-      !g_rally_hub_selection.load(std::memory_order_acquire) &&
-      (!g_rally_resume_route.load(std::memory_order_acquire) || PinyonShiftRallyResumeStage(series_id));
-}
-
-bool PinyonShiftStartRallySeries(uint32_t series_id) {
-  if (series_id < 1 || series_id > 7 || !PinyonShiftUseBuiltinRallyAdapter() ||
-      !RallyStageMapping().has_series() || !PinyonShiftCanStartRallySeries(series_id)) return false;
-  uint32_t empty = 0;
-  return g_rally_hub_selection.compare_exchange_strong(empty, series_id);
-}
-
-bool PinyonShiftRetireRallySeries() {
-  if (!g_rally_hub_available.load(std::memory_order_acquire) ||
-      !g_rally_resume_route.load(std::memory_order_acquire)) return false;
-  uint32_t empty = 0;
-  return g_rally_hub_selection.compare_exchange_strong(empty, 8);
-}
-
-static uint32_t RallyActivitySeries(uint32_t activity) {
-  if (!PinyonShiftGuestRangeReadable(activity, 416) ||
-      LoadGuestU32(activity) != FH1_ADDR(0x82078E54u)) return 0;
-  const uint32_t length = LoadGuestU32(activity + 32);
-  const uint32_t name = LoadGuestU32(activity + 36) < 16 ? activity + 16 : LoadGuestU32(activity + 16);
-  if (length != 16 || !PinyonShiftGuestRangeReadable(name, length)) return 0;
-  const auto* base = rex::system::kernel_state()->memory()->virtual_membase();
-  const std::string_view entry(reinterpret_cast<const char*>(base + name), length);
-  return entry.starts_with("horizon_rally_0") && entry.back() >= '1' && entry.back() <= '7' ?
-      uint32_t(entry.back() - '0') : 0;
-}
-
-void PinyonShiftReadRallyEntryPosition(PPCRegister& r29, PPCRegister& r31) {
-  if (!PinyonShiftUseBuiltinRallyAdapter()) return;
-  const uint32_t trigger = r29.u32, reader = r31.u32;
-  // CActivityGeneric embeds its trigger at +48. Its base parser only binds
-  // named GameObjs; owned Rally activations instead supply explicit X/Z.
-  if (trigger < 48) return;
-  const uint32_t activity = trigger - 48;
-  if (!PinyonShiftGuestRangeReadable(activity, 260) ||
-      LoadGuestU32(activity) != FH1_ADDR(0x82078E54u)) return;
-  const uint32_t length = LoadGuestU32(activity + 32);
-  const uint32_t name = LoadGuestU32(activity + 36) < 16 ? activity + 16 : LoadGuestU32(activity + 16);
-  if (length != 16 || !PinyonShiftGuestRangeReadable(name, length)) return;
-  auto* kernel = rex::system::kernel_state();
-  const std::string_view entry(reinterpret_cast<const char*>(kernel->memory()->virtual_membase() + name), length);
-  if (!entry.starts_with("horizon_rally_0") || entry.back() < '1' || entry.back() > '7' ||
-      (LoadGuestU8(trigger + 192) & 32) || !PinyonShiftGuestRangeReadable(reader, 4)) return;
-  const uint32_t table = LoadGuestU32(reader);
-  if (!PinyonShiftGuestRangeReadable(table + 180, 4)) return;
-  const uint32_t read_float = LoadGuestU32(table + 180);
-  if (!kernel->function_dispatcher()->GetFunction(read_float)) return;
-  const uint32_t scratch = kernel->memory()->SystemHeapAlloc(16, 16);
-  if (!scratch) return;
-  StoreGuestF32(scratch, NAN); StoreGuestF32(scratch + 4, NAN);
-  try {
-    // The hook runs after the trigger attributes, before object binding reuses
-    // the reader register. The keys are read-only strings in the base image.
-    uint64_t x_args[] = {reader, scratch, FH1_ADDR(0x82137C70u)};
-    uint64_t z_args[] = {reader, scratch + 4, FH1_ADDR(0x82137C88u)};
-    kernel->function_dispatcher()->ExecuteTrap(rex::runtime::ThreadState::Get(), read_float, x_args, 3);
-    kernel->function_dispatcher()->ExecuteTrap(rex::runtime::ThreadState::Get(), read_float, z_args, 3);
-    const float x = LoadGuestF32(scratch), z = LoadGuestF32(scratch + 4);
-    if (std::isfinite(x) && std::isfinite(z)) {
-      StoreGuestF32(trigger + 64, x); StoreGuestF32(trigger + 68, 0);
-      StoreGuestF32(trigger + 72, z); StoreGuestF32(trigger + 76, 1);
-      StoreGuestU8(trigger + 192, LoadGuestU8(trigger + 192) | 32);
-      g_rally_entry_activities[entry.back() - '1'].store(activity, std::memory_order_release);
-      pinyon_shift::diagnostics::RecordEvent("dlc.rally.entry_position_loaded", {
-          {"name", std::string(entry)}, {"x", fmt::format("{:.6f}", x)},
-          {"z", fmt::format("{:.6f}", z)}});
-    } else {
-      pinyon_shift::diagnostics::RecordEvent("dlc.rally.entry_error", {{"error", "invalid Rally entry coordinates"}});
-    }
-  } catch (...) { kernel->memory()->SystemHeapFree(scratch); throw; }
-  kernel->memory()->SystemHeapFree(scratch);
-}
-
-static void RallyStoreRestorePosition(PPCContext& ctx, uint8_t* base) {
-  const uint32_t object = ctx.r3.u32;
-  auto pointer = [](uint32_t field, uint32_t size) -> uint32_t {
-    if (!PinyonShiftGuestRangeReadable(field, 4)) return 0;
-    const uint32_t value = LoadGuestU32(field);
-    return value && PinyonShiftGuestRangeReadable(value, size) ? value : 0;
-  };
-  const uint32_t application = pointer(FH1_ADDR(0x832DF00Cu), 900);
-  const uint32_t event = application ? LoadGuestU32(application + 896) : 0;
-  const uint32_t holder = pointer(FH1_ADDR(0x832DF024u), 8);
-  const uint32_t manager = holder ? pointer(holder + 4, 8) : 0;
-  const uint32_t world = manager ? pointer(manager + 4, 128) : 0;
-  const uint32_t session = world ? pointer(world + 124, 60) : 0;
-  if (!RallyStageMapping().events.contains(event) || !session ||
-      LoadGuestU32(session + 56) != 3 || !PinyonShiftGuestRangeReadable(object, 34) ||
-      !LoadGuestU8(object + 32)) {
-    g_rally_store_restore_position(ctx, base); return;
-  }
-  // The base post-race cleanup may store the Rally finish as a free-roam
-  // return point. Keep the entry already held in the native profile instead.
-  // Retain the behavior's normal Enter/restore work and its original flag.
-  const uint8_t store = LoadGuestU8(object + 32);
-  StoreGuestU8(object + 32, 0);
-  try { g_rally_store_restore_position(ctx, base); }
-  catch (...) { StoreGuestU8(object + 32, store); throw; }
-  StoreGuestU8(object + 32, store);
-  pinyon_shift::diagnostics::RecordEvent("dlc.rally.return_anchor_preserved", {
-      {"event_id", fmt::format("{}", event)}});
-}
-
-static void RallySeriesLoader(PPCContext& ctx, uint8_t* base) {
-  const uint32_t object = ctx.r3.u32;
-  const auto& mapping = RallyStageMapping();
-  if (pinyon_shift::fh1_render_test::Enabled() &&
-      pinyon_shift::platform::EnvironmentFlag("PINYON_SHIFT_RALLY_NATIVE_HUB_PROBE") &&
-      PinyonShiftGuestRangeReadable(object, 152)) {
-    const uint32_t application = LoadGuestU32(FH1_ADDR(0x832DF00Cu));
-    pinyon_shift::diagnostics::RecordEvent("dlc.rally.native_selected_loader_probe", {
-        {"object", Hex32(object)}, {"name_length", fmt::format("{}", LoadGuestU32(object + 144))},
-        {"selected_event_id", PinyonShiftGuestRangeReadable(application, 900) ?
-            fmt::format("{}", LoadGuestU32(application + 896)) : "unavailable"}});
-  }
-  if (!PinyonShiftGuestRangeReadable(object, 152) || LoadGuestU32(object + 148) >= 16) {
-    g_rally_career_loader(ctx, base); return;
-  }
-  const auto length = LoadGuestU32(object + 144);
-  const auto* data = reinterpret_cast<const char*>(base + object + 128);
-  std::string_view name(data, std::min(length, 15u));
-  // Native event menus leave the loader name empty and select through the
-  // application. Resolve Rally stage-one tickets before the shared resume
-  // guard, so this entry path cannot replace an unfinished championship.
-  if (name.empty()) {
-    const uint32_t application = LoadGuestU32(FH1_ADDR(0x832DF00Cu));
-    const uint32_t event = PinyonShiftGuestRangeReadable(application, 900) ?
-        LoadGuestU32(application + 896) : 0;
-    const auto found = mapping.events.find(event);
-    if (found != mapping.events.end()) {
-      const uint32_t series = mapping.SeriesForRoute(found->second);
-      const auto* stage = mapping.EventForRoute(found->second);
-      if (series && stage && pinyon_shift::rally::kSeriesRoutes[series - 1][0] == stage->route)
-        name = stage->name;
-    }
-  }
-  bool resuming = name == "RALLY_PROBE";
-  uint32_t route = 0;
-  if (name == "RALLY_PROBE") {
-    route = g_rally_resume_route.load(std::memory_order_acquire);
-  } else if (name == "RALLY_NEXT") {
-    const auto application = LoadGuestU32(FH1_ADDR(0x832DF00Cu));
-    const auto current = PinyonShiftGuestRangeReadable(application, 900) ? LoadGuestU32(application + 896) : 0;
-    if (!mapping.events.contains(current)) {
-      // The private XML shares the festival results flow. Normal events return
-      // through the base free-roam loader rather than entering a Rally stage.
-      g_rally_free_roam_loader(ctx, base); return;
-    }
-    if (g_rally_saved_event.load(std::memory_order_acquire) != current) {
-      pinyon_shift::diagnostics::RecordEvent("dlc.rally.series_error", {{"error", "stage result was not saved"}});
-      g_rally_free_roam_loader(ctx, base); return;
-    }
-    route = g_rally_next_route.load(std::memory_order_acquire);
-    if (!route) {
-      pinyon_shift::diagnostics::RecordEvent("dlc.rally.series_return", {{"event_id", fmt::format("{}", current)}});
-      g_rally_free_roam_loader(ctx, base); return;
-    }
-  } else {
-    // Normal entries name their first stage. Resume only that championship,
-    // and keep another unfinished attempt until the player retires it.
-    for (const auto& [first_route, event] : mapping.stages) {
-      const auto id = mapping.SeriesForRoute(first_route);
-      if (event.name != name || !id || pinyon_shift::rally::kSeriesRoutes[id - 1][0] != first_route) continue;
-      const auto resume = g_rally_resume_route.load(std::memory_order_acquire);
-      if (resume && mapping.SeriesForRoute(resume) != id) {
-        pinyon_shift::diagnostics::RecordEvent("dlc.rally.series_error", {
-            {"error", "retire the unfinished Rally series before selecting another"}});
-        g_rally_free_roam_loader(ctx, base); return;
-      }
-      route = resume;
-      resuming = resume != 0;
-      break;
-    }
-    if (!route) {
-      g_rally_career_loader(ctx, base); return;
-    }
-  }
-  const auto* selected = mapping.EventForRoute(route);
-  if (!selected || selected->name == name) {
-    // Resuming stage one needs no name substitution, but is still a resume.
-    if (selected && resuming) pinyon_shift::diagnostics::RecordEvent("dlc.rally.series_load", {
-        {"route", fmt::format("{}", route)}, {"event_id", fmt::format("{}", selected->event_id)},
-        {"resume", "1"}});
-    g_rally_career_loader(ctx, base); return;
-  }
-  // The base loader reads this SSO string synchronously; its shared loading
-  // behavior survives Enter. Restore it so the next visit sees the sentinel.
-  std::array<uint8_t, 20> saved;
-  std::memcpy(saved.data(), base + object + 128, saved.size());
-  std::memset(base + object + 128, 0, 16);
-  std::memcpy(base + object + 128, selected->name.data(), selected->name.size());
-  StoreGuestU32(object + 144, static_cast<uint32_t>(selected->name.size()));
-  pinyon_shift::diagnostics::RecordEvent("dlc.rally.series_load", {
-      {"route", fmt::format("{}", route)}, {"event_id", fmt::format("{}", selected->event_id)},
-      {"resume", resuming ? "1" : "0"}});
-  // name references the guest buffer, so retain no references across this call.
-  try { g_rally_career_loader(ctx, base); }
-  catch (...) { std::memcpy(base + object + 128, saved.data(), saved.size()); throw; }
-  std::memcpy(base + object + 128, saved.data(), saved.size());
-}
-
-// Experimental owned-content hub, scoped to its active Rally activity. The
-// earlier render-only fixture can also opt in explicitly. Native menu
-// preparation remains optional while original unlocks/eligibility are ported.
-static bool RallyNativeHubProbeEnabled() {
-  return pinyon_shift::fh1_render_test::Enabled() &&
-      pinyon_shift::platform::EnvironmentVariable("PINYON_SHIFT_RALLY_NATIVE_HUB_PROBE").value_or("") == "1";
-}
-
-static uint32_t RallyNativeHubSeries() {
-  if (!PinyonShiftUseBuiltinRallyAdapter() ||
-      !PinyonShiftGuestRangeReadable(FH1_ADDR(0x832E4A9Cu), 4)) return 0;
-  const uint32_t control = LoadGuestU32(FH1_ADDR(0x832E4A9Cu));
-  if (!PinyonShiftGuestRangeReadable(control, 4)) return 0;
-  const uint32_t owner = LoadGuestU32(control);
-  if (owner < 48 || !PinyonShiftGuestRangeReadable(owner - 48, 52) ||
-      LoadGuestU32(owner - 48) != FH1_ADDR(0x8207F9CCu)) return 0;
-  const auto name = PinyonShiftReadGuestAscii(LoadGuestU32(owner - 44), 17);
-  if (name.size() != 16 || !name.starts_with("horizon_rally_0") ||
-      name.back() < '1' || name.back() > '7') return 0;
-  return uint32_t(name.back() - '0');
-}
-
-static bool RallyNativeHubEnabled() {
-  return RallyNativeHubProbeEnabled() || RallyNativeHubSeries() != 0;
-}
-
-static void RallyNativeHubEnter(PPCContext& ctx, uint8_t* base) {
-  const auto application = LoadGuestU32(FH1_ADDR(0x832DF00Cu));
-  if (RallyNativeHubEnabled() && PinyonShiftGuestRangeReadable(application, 952)) {
-    const uint32_t series = RallyNativeHubSeries();
-    const auto* stage = series ? RallyStageMapping().EventForRoute(
-        pinyon_shift::rally::kSeriesRoutes[series - 1][0]) : nullptr;
-    StoreGuestU32(application + 948, 4);
-    StoreGuestU32(application + 896, stage ? stage->event_id : RallyStageMapping().events.begin()->first);
-    pinyon_shift::diagnostics::RecordEvent("dlc.rally.native_hub_probe", {{"hub_id", "4"}});
-  }
-  g_rally_native_hub_enter(ctx, base);
-}
-
-void PinyonShiftRallyNativeHubListProbe(PPCRegister& r4, PPCRegister& r5) {
-  if (RallyNativeHubEnabled() && r4.u32 == 4) {
-    // Include locked tickets to qualify rendering before porting Rally unlocks.
-    r5.u32 = 0;
-    pinyon_shift::diagnostics::RecordEvent("dlc.rally.native_hub_list_probe", {{"hub_id", "4"}});
-  }
-}
-
-static void RallyNativeHubInit(PPCContext& ctx, uint8_t* base) {
-  const uint32_t screen = ctx.r3.u32;
-  g_rally_native_hub_init(ctx, base);
-  if (!RallyNativeHubEnabled() || !PinyonShiftGuestRangeReadable(screen, 448) ||
-      LoadGuestU32(screen) != FH1_BASE_ONLY_ADDR(0x82041D94u) || LoadGuestU32(screen + 444) != 4) return;
-  pinyon_shift::diagnostics::RecordEvent("dlc.rally.native_hub_init_probe", {{"screen", Hex32(screen)}});
-  // Mirror the native initializer's TEXT_TITLE binding. The text value must
-  // bind first: SetText copies into its bound element's owned wide string.
-  // Keep the temporary caption alive until that copy completes.
-  constexpr char title[] = "HORIZON RALLY";
-  auto* memory = rex::system::kernel_state()->memory();
-  const uint32_t scratch = memory->SystemHeapAlloc(32 + sizeof(title), 16);
-  if (!scratch) return;
-  const PPCContext saved = ctx;
-  StoreGuestU32(scratch, 0);
-  std::memcpy(base + scratch + 32, title, sizeof(title));
-  CallGuestFunction(ctx, base, FH1_ADDR(0x824984C8u), scratch, scratch + 32, UINT32_MAX);
-  CallGuestFunction(ctx, base, FH1_ADDR(0x82E73B88u), scratch + 16, 0);
-  StoreGuestU32(scratch + 16, FH1_ADDR(0x82026B38u));
-  const uint32_t title_hash = CallGuestFunction(
-      ctx, base, FH1_ADDR(0x82E73AB0u), FH1_ADDR(0x8203650Cu), 0); // TEXT_TITLE
-  const bool bound = CallGuestFunction(
-      ctx, base, FH1_ADDR(0x82E5FBD0u), screen, title_hash, scratch + 16) != 0;
-  if (bound && LoadGuestU32(scratch))
-    CallGuestFunction(ctx, base, FH1_ADDR(0x82E78BA0u), scratch + 16, scratch);
-  CallGuestFunction(ctx, base, FH1_ADDR(0x82E73BA8u), scratch + 16, 0);
-  CallGuestFunction(ctx, base, FH1_ADDR(0x82DE7330u), scratch, 0);
-  memory->SystemHeapFree(scratch);
-  ctx = saved;
-  pinyon_shift::diagnostics::RecordEvent("dlc.rally.native_hub_heading_probe", {
-      {"screen", Hex32(screen)}, {"status", bound ? "bound" : "missing"}});
-}
-
-static void RallyNativeHubUpdate(PPCContext& ctx, uint8_t* base) {
-  const uint32_t screen = ctx.r3.u32;
-  g_rally_native_hub_update(ctx, base);
-  if (!RallyNativeHubEnabled() || !PinyonShiftGuestRangeReadable(screen, 456) ||
-      LoadGuestU32(screen) != FH1_BASE_ONLY_ADDR(0x82041D94u) || LoadGuestU32(screen + 444) != 4) return;
-  const uint32_t list = LoadGuestU32(screen + 412);
-  if (!PinyonShiftGuestRangeReadable(list, 4)) return;
-  const uint32_t table = LoadGuestU32(list);
-  if (table != FH1_ADDR(0x82072344u) || !PinyonShiftGuestRangeReadable(table, 8)) return;
-  const uint32_t count_method = LoadGuestU32(table + 4);
-  if (count_method != FH1_ADDR(0x8282D1F8u) || !g_rally_native_hub_count) return;
-  // This callback already runs on the guest thread, outside the host mod
-  // task queue. Preserve its context around the native read-only getter.
-  const PPCContext saved = ctx;
-  ctx.r3.u32 = list;
-  ctx.r4.u32 = 0;
-  g_rally_native_hub_count(ctx, base);
-  const uint32_t count = ctx.r3.u32;
-  ctx = saved;
-  static uint32_t previous = UINT32_MAX;
-  static uint32_t previous_selection = UINT32_MAX;
-  const uint32_t selection = LoadGuestU32(screen + 392);
-  if (count == previous && selection == previous_selection) return;
-  previous = count;
-  previous_selection = selection;
-  pinyon_shift::diagnostics::RecordEvent("dlc.rally.native_hub_rows_probe", {
-      {"rows", fmt::format("{}", count)}, {"screen", Hex32(screen)},
-      {"selected_event_id", fmt::format("{}", selection)}});
-}
-
-static void RallyNativeHubInputEvent(PPCContext& ctx, uint8_t* base) {
-  const uint32_t screen = ctx.r3.u32;
-  const uint32_t input = ctx.r4.u32;
-  g_rally_native_hub_input_event(ctx, base);
-  if (!RallyNativeHubEnabled() || !PinyonShiftGuestRangeReadable(screen, 456) ||
-      LoadGuestU32(screen) != FH1_BASE_ONLY_ADDR(0x82041D94u) || LoadGuestU32(screen + 444) != 4) return;
-  const uint32_t event = ctx.r3.u32;
-  static bool observed = false;
-  if (observed && !event) return;
-  observed = true;
-  pinyon_shift::diagnostics::RecordEvent("dlc.rally.native_hub_input_probe", {
-      {"screen", Hex32(screen)}, {"input", Hex32(input)},
-      {"input_event", PinyonShiftGuestRangeReadable(event, 4) ?
-          fmt::format("{}", LoadGuestU32(event)) : "none"},
-      {"modal", Hex32(LoadGuestU32(screen + 156))},
-      {"callback", Hex32(LoadGuestU32(screen + 372))},
-      {"return_action", Hex32(LoadGuestU32(screen + 380))},
-      {"rivals_open", base[screen + 452] ? "1" : "0"},
-      {"flags", fmt::format("{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
-          base[screen + 360], base[screen + 361], base[screen + 362],
-          base[screen + 363], base[screen + 364], base[screen + 365],
-          base[screen + 366], base[screen + 367], base[screen + 368], base[screen + 369])}});
-}
-
 void PinyonShiftInstallCarChallengeProbe(rex::runtime::FunctionDispatcher* dispatcher) {
   if constexpr (!pinyon_shift::fh1::kTitleUpdateV4) return;
   if (!REXCVAR_GET(pinyon_shift_car_challenge_gate_probe) || !dispatcher) return;
   // The server answer itself is forced by the PinyonShiftServerAvailableProbe
   // codegen hook (analysis-v4/v4-additions.toml); record that the probe is on.
   pinyon_shift::diagnostics::RecordEvent("dlc.car_challenge.server_probe_installed");
-}
-
-void PinyonShiftInstallRallySeriesLoader(rex::runtime::FunctionDispatcher* dispatcher) {
-  if constexpr (pinyon_shift::fh1::kTitleUpdateV4) return;  // native Rally on v4
-  const auto& mapping = RallyStageMapping();
-  if (!mapping.has_series() || !dispatcher) return;
-  // Shared native hub functions are wrapped before title initialization.
-  // Each wrapper validates the owned Rally activity or explicit private
-  // probe before changing the stock screen's context.
-  {
-    g_rally_native_hub_enter = dispatcher->GetFunction(FH1_BASE_ONLY_ADDR(0x829502A8u));
-    g_rally_native_hub_init = dispatcher->GetFunction(FH1_ADDR(0x826AA860u));
-    g_rally_native_hub_update = dispatcher->GetFunction(FH1_BASE_ONLY_ADDR(0x826B4858u));
-    g_rally_native_hub_count = dispatcher->GetFunction(FH1_ADDR(0x8282D1F8u));
-    g_rally_native_hub_input_event = dispatcher->GetFunction(FH1_ADDR(0x8269BCF8u));
-    if (g_rally_native_hub_enter && g_rally_native_hub_init && g_rally_native_hub_update && g_rally_native_hub_count && g_rally_native_hub_input_event &&
-        dispatcher->SetFunction(FH1_BASE_ONLY_ADDR(0x829502A8u), RallyNativeHubEnter) &&
-        dispatcher->SetFunction(FH1_ADDR(0x826AA860u), RallyNativeHubInit) &&
-        dispatcher->SetFunction(FH1_BASE_ONLY_ADDR(0x826B4858u), RallyNativeHubUpdate) &&
-        dispatcher->SetFunction(FH1_ADDR(0x8269BCF8u), RallyNativeHubInputEvent)) {
-      pinyon_shift::diagnostics::RecordEvent("dlc.rally.native_hub_probe_installed");
-    }
-  }
-  g_rally_career_loader = dispatcher->GetFunction(FH1_ADDR(0x8291DD80u));
-  g_rally_free_roam_loader = dispatcher->GetFunction(FH1_ADDR(0x8291DF68u));
-  g_rally_store_restore_position = dispatcher->GetFunction(FH1_ADDR(0x82983A90u));
-  if (!g_rally_career_loader || !g_rally_free_roam_loader || !g_rally_store_restore_position ||
-      !dispatcher->SetFunction(FH1_ADDR(0x8291DD80u), RallySeriesLoader) ||
-      !dispatcher->SetFunction(FH1_ADDR(0x82983A90u), RallyStoreRestorePosition)) {
-    pinyon_shift::diagnostics::RecordEvent("dlc.rally.series_error", {{"error", "base loaders were not registered"}});
-    return;
-  }
-  pinyon_shift::diagnostics::RecordEvent("dlc.rally.series_loader_installed", {
-      {"series_id", fmt::format("{}", mapping.series_id)},
-      {"stage_count", fmt::format("{}", mapping.events.size())}});
-}
-
-// Private playback qualification: reuse the base FMOD managers and their
-// intrusive references, following the normal localized VO loader.
-// This plays one owned cue; route scheduling and audible output remain separate
-// acceptance checks. Only call from the queued guest task below.
-bool PinyonShiftRallyPaceEnabled() {
-  return !RallyPrivateValue("PINYON_SHIFT_RALLY_PACE_PROBE").empty() ||
-         PinyonShiftUseBuiltinRallyAdapter();
-}
-
-static void ProbeRallyAudio() {
-  if (PinyonShiftRallyPaceEnabled()) return;
-  pinyon_shift::rally::FlushAudioProbeCapture();
-  static const auto language = RallyPrivateValue("PINYON_SHIFT_RALLY_AUDIO_PROBE");
-  static bool attempted = false;
-  if (language.empty() || attempted) return;
-  using pinyon_shift::diagnostics::RecordEvent;
-  auto virtual_method = [](uint32_t object, uint32_t offset) -> uint32_t {
-    if (!object || !PinyonShiftGuestRangeReadable(object, 4)) return 0;
-    const uint32_t table = LoadGuestU32(object);
-    if (!table || !PinyonShiftGuestRangeReadable(table + offset, 4)) return 0;
-    const uint32_t method = LoadGuestU32(table + offset);
-    return method && PinyonShiftGuestRangeReadable(method, 4) ? method : 0;
-  };
-  const uint32_t manager = LoadGuestU32(FH1_ADDR(0x83439490u));
-  const uint32_t load = virtual_method(manager, 280);
-  const uint32_t lookup = virtual_method(manager, 304);
-  if (!load || !lookup) return;
-  attempted = true;
-  if (language != "EN" && language != "MX") {
-    RecordEvent("dlc.rally.audio_probe_error", {{"error", "probe language must be EN or MX"}});
-    return;
-  }
-  auto* memory = rex::system::kernel_state()->memory();
-  const uint32_t scratch = memory->SystemHeapAlloc(256, 16);
-  if (!scratch) {
-    RecordEvent("dlc.rally.audio_probe_error", {{"error", "guest allocation failed"}});
-    return;
-  }
-  std::memset(memory->virtual_membase() + scratch, 0, 256);
-  const std::string bank = fmt::format("Game:\\Media\\Audio\\VO\\CoDriver_{}.fev", language);
-  const std::string samples = fmt::format("Game:\\Media\\Audio\\VO\\CoDriver_{}.fsb", language);
-  const std::string group = fmt::format("CoDriver_{}/CoDriver/Turns/Right", language);
-  auto string = [&](uint32_t offset, const std::string& value) {
-    std::memcpy(memory->virtual_membase() + scratch + offset, value.c_str(), value.size() + 1);
-    return scratch + offset;
-  };
-  pinyon_shift::mod::CallGuest(load, {scratch, manager, string(16, bank), 0});
-  const uint32_t project = LoadGuestU32(scratch);
-  RecordEvent("dlc.rally.audio_probe_bank_loaded", {{"language", language},
-      {"bank", bank}, {"project", Hex32(project)}, {"create", Hex32(lookup)}});
-  if (project) pinyon_shift::mod::CallGuest(lookup, {
-      scratch + 4, manager, string(96, group), string(192, "MedRight"), string(144, samples), 1});
-  const uint32_t cue = LoadGuestU32(scratch + 4);
-  RecordEvent("dlc.rally.audio_probe_cue_created", {{"language", language},
-      {"handle", Hex32(cue)}});
-  const uint32_t play = virtual_method(cue, 36);
-  if (play) {
-    // This legacy single-cue probe uses sub_82BADF40: report-missing and a
-    // programmer-sound subsample index. FFFFFFFF is not an owner ID and does
-    // not qualify speech. The pace adapter below uses ordinary named events.
-    // The streaming cue's +32 method configures SSO names.
-    pinyon_shift::rally::BeginAudioProbeCapture();
-    pinyon_shift::mod::CallGuest(play, {cue, 0, 0xFFFFFFFFu});
-    const uint32_t voice = LoadGuestU32(cue + 12);
-    RecordEvent(voice ? "dlc.rally.audio_probe_play" : "dlc.rally.audio_probe_error", {{"language", language},
-        {"bank", bank}, {"group", group}, {"cue", "MedRight"},
-        {"project", Hex32(project)}, {"handle", Hex32(cue)},
-        {"voice", Hex32(voice)}});
-  } else {
-    RecordEvent("dlc.rally.audio_probe_error", {{"language", language},
-        {"error", project ? "native cue lookup failed" : "native bank load failed"}});
-  }
-  // Retain the one bank and cue reference through this process-lifetime probe.
-  // Failed bank loads release their scratch space.
-  if (!project) memory->SystemHeapFree(scratch);
-}
-
-// Owned-data scheduling adapter. No title-update audio code is used.
-// The frame thread publishes observations; CAudioEngine::Update owns cue
-// operations. FMOD's event cleanup clears channel settings used by Update.
-static void ProbeRallyPace(uint32_t route, uint32_t serial, double seconds, uint32_t car) {
-  if (!PinyonShiftRallyPaceEnabled()) return;
-  static const auto probe_language = RallyPrivateValue("PINYON_SHIFT_RALLY_PACE_PROBE");
-  static const std::string language = probe_language.empty() ?
-      std::string(pinyon_shift::rally::CoDriverLanguage(REXCVAR_GET(user_language), REXCVAR_GET(user_country))) : probe_language;
-  using pinyon_shift::diagnostics::RecordEvent;
-  static std::optional<pinyon_shift::rally::PaceNotes> notes;
-  static bool attempted = false;
-  if (!attempted) {
-    attempted = true;
-    try {
-      if (!probe_language.empty() && language != "EN" && language != "MX")
-        throw std::runtime_error("pace probe language must be EN or MX");
-      notes.emplace(pinyon_shift::rally::ReadPaceNotes(PinyonShiftRallyAdapterRoot() / "rally-pace.toml"));
-      RecordEvent("dlc.rally.pace_loaded", {{"language", language},
-          {"source", probe_language.empty() ? "owned_content" : "private_probe"}});
-    } catch (const std::exception& error) {
-      RecordEvent("dlc.rally.pace_error", {{"error", error.what()}});
-    }
-  }
-  if (!notes) return;
-  auto method = [](uint32_t object, uint32_t offset) -> uint32_t {
-    if (!object || !PinyonShiftGuestRangeReadable(object, 4)) return 0;
-    const uint32_t table = LoadGuestU32(object);
-    if (!table || !PinyonShiftGuestRangeReadable(table + offset, 4)) return 0;
-    const uint32_t value = LoadGuestU32(table + offset);
-    return value && PinyonShiftGuestRangeReadable(value, 4) ? value : 0;
-  };
-  static uint32_t scratch = 0, project = 0, cue = 0;
-  static double began = 0;
-  static bool capture_started = false;
-  auto call_guest = [](uint32_t address, std::initializer_list<uint32_t> args) {
-    std::array<uint64_t, 6> values{};
-    std::copy(args.begin(), args.end(), values.begin());
-    return uint32_t(rex::system::kernel_state()->function_dispatcher()->ExecuteTrap(
-        rex::runtime::ThreadState::Get(), address, values.data(), args.size()));
-  };
-  auto clear_voice = [&] {
-    if (!cue) return;
-    if (const auto stop = method(cue, 76)) call_guest(stop, {cue});
-    if (const auto release = method(cue, 12)) call_guest(release, {cue});
-    cue = 0;
-  };
-  std::array<double, 3> position{};
-  bool pose_fresh = false;
-  {
-    std::lock_guard lock(g_vehicle_hook_sample_mutex);
-    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-        CsSemanticNow().time_since_epoch()).count();
-    pose_fresh = car && g_rally_pace_pose_ms && now - g_rally_pace_pose_ms <= 500;
-    if (pose_fresh) position = {g_rally_pace_pose.x, g_rally_pace_pose.y, g_rally_pace_pose.z};
-  }
-  const bool reset = pose_fresh ? notes->Observe(route, serial, seconds, position) :
-                                 notes->Suspend(route, serial, seconds);
-  static bool suspended = false;
-  if (reset) {
-    if (cue || route) RecordEvent("dlc.rally.pace_cancelled", {
-        {"route", fmt::format("{}", route)}, {"race_serial", fmt::format("{}", serial)},
-        {"seconds", fmt::format("{:.6f}", seconds)}, {"had_voice", cue ? "1" : "0"},
-        {"reason", !route ? "race_exit" : pose_fresh ? "race_reset" : "pose_suspended"}});
-    clear_voice();
-    pinyon_shift::rally::PublishPaceHud({});
-  }
-  if (!route) suspended = false;
-  else if (!pose_fresh) suspended = true;
-  else if (suspended) {
-    RecordEvent("dlc.rally.pace_resumed", {{"route", fmt::format("{}", route)},
-        {"race_serial", fmt::format("{}", serial)}, {"seconds", fmt::format("{:.6f}", seconds)}});
-    suspended = false;
-  }
-  if (!route || !pose_fresh) return;
-  if (cue) {
-    const auto playing = method(cue, 84), channels = method(cue, 88);
-    if (!playing || !channels) {
-      RecordEvent("dlc.rally.pace_error", {{"error", "missing native playback state"}});
-      clear_voice(); notes->Pop();
-    } else if (!call_guest(playing, {cue}) &&
-               !call_guest(channels, {cue})) {
-      RecordEvent("dlc.rally.pace_finished", {
-          {"call_index", fmt::format("{}", notes->call_index())},
-          {"sample_index", fmt::format("{}", notes->sample_index())}});
-      clear_voice(); notes->Pop();
-    } else if (seconds - began > 10) {
-      RecordEvent("dlc.rally.pace_error", {{"error", "native cue exceeded ten seconds"}});
-      clear_voice(); notes->Pop();
-    }
-  }
-  const auto* sample = notes->front();
-  pinyon_shift::rally::PublishPaceHud(notes->hud());
-  if (cue || !sample) return;
-  const uint32_t manager = LoadGuestU32(FH1_ADDR(0x83439490u));
-  // Co-driver FEV events already name their samples. Use the ordinary named
-  // cue factory; +304 creates another programmer-sound FSB stream per cue.
-  const auto load = method(manager, 280), create = method(manager, 300);
-  if (!load || !create) return;
-  auto* memory = rex::system::kernel_state()->memory();
-  if (!scratch) scratch = memory->SystemHeapAlloc(512, 16);
-  if (!scratch) return;
-  auto string = [&](uint32_t offset, const std::string& text) {
-    std::memcpy(memory->virtual_membase() + scratch + offset, text.c_str(), text.size() + 1);
-    return scratch + offset;
-  };
-  if (!project) {
-    StoreGuestU32(scratch, 0);
-    call_guest(load, {scratch, manager,
-        string(16, fmt::format("Game:\\Media\\Audio\\VO\\CoDriver_{}.fev", language)), 0});
-    project = LoadGuestU32(scratch);
-    if (!project) {
-      RecordEvent("dlc.rally.pace_error", {{"error", "native co-driver bank load failed"}});
-      pinyon_shift::rally::PublishPaceHud({});
-      notes.reset(); memory->SystemHeapFree(scratch); scratch = 0; return;
-    }
-  }
-  const auto group = fmt::format("CoDriver_{}/{}", language, sample->group);
-  StoreGuestU32(scratch + 4, 0);
-  call_guest(create, {scratch + 4, manager, string(96, group),
-      string(224, sample->cue), 1});
-  cue = LoadGuestU32(scratch + 4);
-  const auto play = method(cue, 72);
-  if (play) {
-    if (!capture_started) {
-      pinyon_shift::rally::BeginAudioProbeCapture();
-      capture_started = true;
-    }
-    call_guest(play, {cue, 0});
-  }
-  const uint32_t voice = cue && PinyonShiftGuestRangeReadable(cue + 8, 4) ? LoadGuestU32(cue + 8) : 0;
-  if (!voice) {
-    RecordEvent("dlc.rally.pace_error", {{"error", "native cue did not start"}, {"cue", sample->cue}});
-    clear_voice(); notes->Pop(); return;
-  }
-  began = seconds;
-  RecordEvent("dlc.rally.pace_play", {{"language", language}, {"route", fmt::format("{}", route)},
-      {"race_serial", fmt::format("{}", serial)}, {"seconds", fmt::format("{:.6f}", seconds)},
-      {"call_index", fmt::format("{}", notes->call_index())},
-      {"sample_index", fmt::format("{}", notes->sample_index())},
-      {"x", fmt::format("{:.6f}", position[0])}, {"z", fmt::format("{:.6f}", position[2])},
-      {"group", group}, {"cue", sample->cue}, {"icon", sample->icon},
-      {"handle", Hex32(cue)}, {"voice", Hex32(voice)},
-      {"pending", fmt::format("{}", notes->pending())}});
-  // One localized project and the fixed scratch block remain alive for this
-  // diagnostic process. Each completed/cancelled cue releases its own reference.
-}
-
-static PPCFunc* g_rally_audio_update = nullptr;
-static std::mutex g_rally_pace_tick_mutex;
-static struct {
-  uint32_t route = 0, serial = 0, car = 0;
-  double seconds = 0;
-  uint64_t generation = 0, consumed = 0;
-} g_rally_pace_tick;
-
-static void QueueRallyPace(uint32_t route, uint32_t serial, double seconds, uint32_t car) {
-  std::lock_guard lock(g_rally_pace_tick_mutex);
-  g_rally_pace_tick.route = route;
-  g_rally_pace_tick.serial = serial;
-  g_rally_pace_tick.seconds = seconds;
-  g_rally_pace_tick.car = car;
-  ++g_rally_pace_tick.generation;
-}
-
-static void UpdateRallyPace(PPCContext& ctx, uint8_t* base) {
-  decltype(g_rally_pace_tick) tick;
-  bool pending = false;
-  {
-    std::lock_guard lock(g_rally_pace_tick_mutex);
-    pending = g_rally_pace_tick.generation != g_rally_pace_tick.consumed;
-    tick = g_rally_pace_tick;
-    g_rally_pace_tick.consumed = tick.generation;
-  }
-  if (pending) {
-    static bool observed = false;
-    if (!observed) {
-      observed = true;
-      pinyon_shift::diagnostics::RecordEvent("dlc.rally.pace_update", {
-          {"method", "82BB5918"}, {"manager", Hex32(ctx.r3.u32)},
-          {"caller", Hex32(uint32_t(ctx.lr))}});
-    }
-    ProbeRallyPace(tick.route, tick.serial, tick.seconds, tick.car);
-  }
-  g_rally_audio_update(ctx, base);
 }
 
 // AC-3.3: notification sounds through the title's own UI event project. The
@@ -5644,7 +5002,7 @@ static void UpdateUiSounds(PPCContext& ctx, uint8_t* base) {
   if (requested != consumed) {
     consumed = requested;
     const uint32_t manager = LoadGuestU32(FH1_ADDR(0x83439490u));
-    const auto create = method(manager, 300);
+    const auto create = method(manager, pinyon_shift::fh1::kTitleUpdateV4 ? 304u : 300u);
     auto* memory = rex::system::kernel_state()->memory();
     if (!scratch) scratch = memory->SystemHeapAlloc(128, 16);
     if (create && scratch) {
@@ -5946,15 +5304,6 @@ static void TraceDlcAsyncQuery(PPCContext& ctx, uint8_t* base) {
     const auto data = capacity < 16 ? text : LoadGuestU32(text);
     if (length && length <= 8192 && PinyonShiftGuestRangeReadable(data, length)) {
       std::string sql(reinterpret_cast<const char*>(base + data), length);
-      const auto title = sql.find("h.Name HubName");
-      if (RallyNativeHubEnabled() && title != std::string::npos &&
-          sql.find(" WHERE h.Id == 4 ORDER BY ") != std::string::npos) {
-        // This is the worker's owned query copy, not a base image string.
-        // Rally tickets name each championship rather than the shared hub.
-        base[data + title] = 'e';
-        sql[title] = 'e';
-        pinyon_shift::diagnostics::RecordEvent("dlc.rally.native_hub_title_probe");
-      }
       pinyon_shift::diagnostics::RecordEvent("dlc.async_query", {
           {"task", Hex32(task)}, {"future", Hex32(LoadGuestU32(task + 4))},
           {"database", Hex32(LoadGuestU32(task + 8))},
@@ -6301,7 +5650,7 @@ static void QueueCarTelemetry() {
       travel_max[w] = std::max(travel_max[w], travel);
       sample.suspension_normalized[w] = (travel - travel_min[w]) / (travel_max[w] - travel_min[w]);
     }
-    const uint32_t pads = FH1_BASE_ONLY_ADDR(0x834398E0u);
+    const uint32_t pads = pinyon_shift::fh1::kTitleUpdateV4 ? 0x8352EEB0u : 0x834398E0u;
     const uint32_t pad = pads ? pointer(pads, 16 + cd::kPadStride) : 0;
     const float rumble_low = pad ? LoadGuestF32(pad + 16 + cd::kPadRumbleLow) : 0.0f;
     if (std::isfinite(rumble_low)) sample.surface_rumble.fill(std::clamp(rumble_low, 0.0f, 1.0f));
@@ -6436,6 +5785,7 @@ static void QueuePhysicsTrace() {
     // "|". Driver 0 is the player, 1 a race AI, 4 the cars around free
     // roam; the vector's order changes as cars come and go.
     std::string cars;
+    std::string poses;
     uint32_t count = 0;
     for (uint32_t entry = begin; entry < end; entry += 4) {
       const uint32_t car = pointer(entry, cd::kDriverType + 4);
@@ -6444,7 +5794,7 @@ static void QueuePhysicsTrace() {
       const uint8_t gear = LoadGuestU8(dyn + cd::kGear);
       const uint32_t controls = dyn + cd::kControls;
       if (!cars.empty()) cars += '|';
-      cars += fmt::format("{}:{:08X}:{}:{:.3f}:{:.0f}:{}:{:.2f}:{:.2f}:{:.2f}", (entry - begin) / 4,
+      cars += fmt::format("{}:{:08X}:{}:{:.3f}:{:.0f}:{}:{:.2f}:{:.2f}:{:.4f}", (entry - begin) / 4,
                           car, int32_t(LoadGuestU32(car + cd::kDriverType)),
                           LoadGuestF32(dyn + cd::kSpeed),
                           LoadGuestF32(dyn + cd::kEngineSpeed) * cd::kRadPerSecToRpm,
@@ -6452,445 +5802,120 @@ static void QueuePhysicsTrace() {
                           LoadGuestF32(controls + cd::kControlGas),
                           LoadGuestF32(controls + cd::kControlBrake),
                           LoadGuestF32(controls + cd::kControlSteer));
+      // index:x:y:z:mass:path:light:fx:fz:vx:vz per car (SPEC-TRAFFIC,
+      // SPEC-RACE-AI steering): the body's world position (m), its mass
+      // (100 kg units), the step path word (0 = full dynamics step), the
+      // light-step byte, the x and z of the body's forward axis and the
+      // body's world velocity in x and z (m/s).
+      constexpr uint32_t kBodyCgOfs = pinyon_shift::fh1::kTitleUpdateV4 ? 0x4EE0u : 0x4EA0u;
+      const uint32_t body = dyn - 0xAD0u;
+      if (PinyonShiftGuestRangeReadable(body, kBodyCgOfs + 0x1A0u)) {
+        if (!poses.empty()) poses += '|';
+        poses += fmt::format("{}:{:.2f}:{:.2f}:{:.2f}:{:.3f}:{}:{}:{:.5f}:{:.5f}:{:.3f}:{:.3f}",
+                             (entry - begin) / 4, LoadGuestF32(body + kBodyCgOfs),
+                             LoadGuestF32(body + kBodyCgOfs + 4u), LoadGuestF32(body + kBodyCgOfs + 8u),
+                             LoadGuestF32(body + 0x160), LoadGuestU32(body + 2756),
+                             LoadGuestU8(body + 20520), LoadGuestF32(body + 0x90),
+                             LoadGuestF32(body + 0x98), LoadGuestF32(body + 0xC0),
+                             LoadGuestF32(body + 0xC8));
+      }
       ++count;
     }
     pinyon_shift::diagnostics::RecordEvent("fh1.physics_trace", {
         {"frame", fmt::format("{}", frame)}, {"t_ms", fmt::format("{:.1f}", t_ms)},
         {"mode", fmt::format("{}", mode)},
-        {"count", fmt::format("{}", count)}, {"cars", cars}});
+        {"count", fmt::format("{}", count)}, {"cars", cars}, {"poses", poses}});
   });
 }
 
-static void QueueRallyRaceTrace() {
-  if constexpr (pinyon_shift::fh1::kTitleUpdateV4) {
-    PumpCarChallengeCommits();
-    QueueTitleUpdateRaceTask();
-    return;
-  }
-  static bool pace_update_installed = false;
-  if (PinyonShiftRallyPaceEnabled() && !pace_update_installed) {
-    pace_update_installed = true;
-    auto* dispatcher = rex::system::kernel_state()->function_dispatcher();
-    g_rally_audio_update = dispatcher->GetFunction(FH1_ADDR(0x82BB5918u));
-    const bool installed = g_rally_audio_update && dispatcher->SetFunction(FH1_ADDR(0x82BB5918u), UpdateRallyPace);
-    if (installed) pinyon_shift::diagnostics::RecordEvent("dlc.rally.pace_update_installed", {
-        {"method", "82BB5918"}, {"owner", "native_audio_update"}});
-    else pinyon_shift::diagnostics::RecordEvent("dlc.rally.pace_error", {
-        {"error", "native audio update unavailable"}});
-  }
-  static const bool trace = RallyPrivateFlag("PINYON_SHIFT_RALLY_TRACE");
-  static const bool progress_enabled = RallyPrivateFlag("PINYON_SHIFT_RALLY_PROGRESS") ||
-                                       PinyonShiftUseBuiltinRallyAdapter();
-  static const bool pace_enabled = PinyonShiftRallyPaceEnabled();
-  if (!trace && !progress_enabled && !pinyon_shift::fh1_render_test::Enabled()) return;
-  static uint32_t frames = 0;
-  if (++frames < (pace_enabled ? 12 : 120)) return;
-  frames = 0;
-  pinyon_shift::mod::EnqueueHostGuestTask([] {
-    using pinyon_shift::diagnostics::RecordEvent;
-    static std::filesystem::path progress_path;
-    static std::optional<pinyon_shift::rally::Progress> progress;
-    static std::string last_error;
-    const auto& mapping = RallyStageMapping();
-    const auto& stage = mapping.events;
-    static bool unfinished_series_stage = false;
-    auto cancel = [&] { if (progress) progress->Observe({}); };
-    bool profile_ready = false;
-    if (progress_enabled && !stage.empty()) {
-      auto* kernel = rex::system::kernel_state();
-      const auto profile = kernel->content_manager()->GetOpenPackagePath(
-          fmt::format("{:016X}", kernel->user_profile()->xuid()));
-      if (!profile.empty() && profile.filename() == "ForzaProfile") {
-        profile_ready = true;
-        const auto path = profile / "rally-progress.toml";
-        if (progress_path != path) {
-          progress_path = path;
-          progress.emplace(path, mapping.series_id);
-          if (!mapping.series_id && mapping.has_series() && progress->attempt().active)
-            progress->SelectSeries(progress->attempt().series_id);
-          unfinished_series_stage = false;
-          g_rally_saved_event.store(0, std::memory_order_release);
-          g_rally_next_route.store(0, std::memory_order_release);
-          g_rally_resume_route.store(progress->next_route(), std::memory_order_release);
-          uint32_t completed = 0;
-          for (const auto& saved : progress->stages()) completed += saved.completions != 0;
-          const auto primary_route = stage.begin()->second;
-          const auto& saved = progress->stages()[*pinyon_shift::rally::StageIndex(primary_route)];
-          RecordEvent("dlc.rally.progress_loaded", {{"path", rex::path_to_utf8(path)},
-              {"completed_stages", fmt::format("{}", completed)},
-              {"route", fmt::format("{}", primary_route)},
-              {"completions", fmt::format("{}", saved.completions)},
-              {"best_seconds", fmt::format("{:.6f}", saved.best_seconds)}});
-          // A completed attempt remains loaded even when the hub has no selection.
-          const auto series_id = progress->selected_series() ? progress->selected_series()
-                                                            : progress->attempt().series_id;
-          if (series_id) RecordEvent("dlc.rally.series_loaded", {
-              {"series_id", fmt::format("{}", series_id)},
-              {"completed", fmt::format("{}", progress->attempt().completed)},
-              {"active", progress->attempt().active ? "1" : "0"},
-              {"next_route", fmt::format("{}", progress->next_route())},
-              {"total_seconds", fmt::format("{:.6f}", progress->attempt().total_seconds())},
-              {"series_completions", fmt::format("{}", progress->series()[series_id - 1].completions)},
-              {"best_seconds", fmt::format("{:.6f}", progress->series()[series_id - 1].best_seconds)}});
-        }
-        if (progress->error() != last_error) {
-          last_error = progress->error();
-          if (!last_error.empty()) RecordEvent("dlc.rally.progress_error", {{"error", last_error}});
-        }
-      } else {
-        cancel();
-      }
-    }
+// SPEC-CAMERAS chase capture (Q51): every frame, the player car's body
+// pose and the world's first camera controller: its mode (+8), its view
+// matrix (+0xF0, world to camera, four float4 rows) and vertical FOV in radians
+// (+0x130), and floats +0xC0..+0x140 of the active camera (+0x14), which
+// for a chase camera hold its eye (+0xD0), look-at (+0xE0), heading
+// (+0xF0), height spring (+0xF8, +0xFC) and slope hold time (+0x100),
+// and floats +0x20..+0xC0, the summed outputs of its camera layers.
+// tools/re/chase.py reads it.
+static void QueueCameraTrace() {
+  if constexpr (pinyon_shift::fh1::kTitleUpdateV4) return;
+  if (!REXCVAR_GET(pinyon_shift_camera_trace)) return;
+  static uint64_t host_frames = 0;
+  ++host_frames;
+  const uint64_t frame = pinyon_shift::fh1_render_test::Enabled()
+                             ? pinyon_shift::fh1_render_test::CurrentFrame()
+                             : host_frames;
+  pinyon_shift::mod::EnqueueHostGuestTask([frame] {
+    namespace cd = car_dynamics;
     auto pointer = [](uint32_t field, uint32_t size) -> uint32_t {
       if (!PinyonShiftGuestRangeReadable(field, 4)) return 0;
       const uint32_t value = LoadGuestU32(field);
       return value && PinyonShiftGuestRangeReadable(value, size) ? value : 0;
     };
-    auto number64 = [](uint32_t field) -> double {
-      const uint64_t bits = (uint64_t(LoadGuestU32(field)) << 32) |
-                            LoadGuestU32(field + 4);
-      return std::bit_cast<double>(bits);
+    auto floats = [](uint32_t base, uint32_t count) {
+      std::string out;
+      for (uint32_t i = 0; i < count; ++i) {
+        if (i) out += ',';
+        out += fmt::format("{:.5f}", LoadGuestF32(base + 4 * i));
+      }
+      return out;
     };
     const uint32_t holder = pointer(FH1_ADDR(0x832DF024u), 8);
     const uint32_t manager = holder ? pointer(holder + 4, 56) : 0;
-    const uint32_t world = manager ? pointer(manager + 4, 136) : 0;
-    if (!world) {
-      g_rally_hub_available.store(false, std::memory_order_release);
-      pinyon_shift::fh1_render_test::ObserveGameMode(0);
-      QueueRallyPace(0, 0, 0, 0);
-      cancel(); return;
+    const uint32_t world = manager ? pointer(manager + 4, 0x100) : 0;
+    if (!world) return;
+    const uint32_t controller = pointer(world + 0xFC, 0x140);
+    if (!controller) return;
+    const uint32_t camera = pointer(controller + 0x14, 0x140);
+    const uint32_t begin = LoadGuestU32(world + 128);
+    const uint32_t end = LoadGuestU32(world + 132);
+    if (end < begin || end - begin > 4 * 64 || !PinyonShiftGuestRangeReadable(begin, end - begin)) return;
+    std::string car_fields;
+    for (uint32_t entry = begin; entry < end; entry += 4) {
+      const uint32_t car = pointer(entry, cd::kDriverType + 4);
+      if (!car || int32_t(LoadGuestU32(car + cd::kDriverType)) != 0) continue;
+      const uint32_t dyn = pointer(car + cd::kInterface, cd::kWheels + 4 * cd::kWheelStride);
+      if (!dyn) continue;
+      constexpr uint32_t kBodyCgOfs = pinyon_shift::fh1::kTitleUpdateV4 ? 0x4EE0u : 0x4EA0u;
+      const uint32_t body = dyn - 0xAD0u;
+      if (!PinyonShiftGuestRangeReadable(body, kBodyCgOfs + 0x1A0u)) continue;
+      std::string contact;
+      for (uint32_t w = 0; w < 4; ++w)
+        contact += fmt::format("{}{}", w ? "," : "",
+                               LoadGuestU8(dyn + cd::kWheels + w * cd::kWheelStride + cd::kWheelContact));
+      // position; x, y, z axes (rows +0x70, +0x80, +0x90); velocity (+0xC0)
+      car_fields = fmt::format("{};{},{},{};{};{:.4f};{}", floats(body + kBodyCgOfs, 3),
+                               floats(body + 0x70, 3), floats(body + 0x80, 3),
+                               floats(body + 0x90, 3), floats(body + 0xC0, 3),
+                               LoadGuestF32(dyn + cd::kSpeed), contact);
+      break;
     }
-    const uint32_t session = pointer(world + 124, 60);
-    const uint32_t mode = session ? LoadGuestU32(session + 56) : 0;
-    if (mode != 17 || !profile_ready) g_rally_hub_available.store(false, std::memory_order_release);
-    // Without the Rally adapter's hub observer, run the read-only owned-content
-    // trace (PINYON_SHIFT_DLC_TRACE) once free roam has settled.
-    static uint32_t free_roam_samples = 0;
-    if (mode == 17 && !PinyonShiftUseBuiltinRallyAdapter() && ++free_roam_samples == 5) {
-      TraceDlcCars();
-    }
-    pinyon_shift::fh1_render_test::ObserveGameMode(mode);
-    if (mode == 17 && profile_ready && unfinished_series_stage && progress->CancelAttempt()) {
-      unfinished_series_stage = false;
-      g_rally_resume_route.store(0, std::memory_order_release);
-      g_rally_saved_event.store(0, std::memory_order_release);
-      RecordEvent("dlc.rally.series_retired");
-    }
-    if (!trace && !progress_enabled) return;
-    const uint32_t application = pointer(FH1_ADDR(0x832DF00Cu), 900);
-    const uint32_t event = application ? LoadGuestU32(application + 896) : 0;
-    const auto selected = stage.find(event);
-    const uint32_t route = mode == 3 && selected != stage.end() ? selected->second : 0;
-    if (trace && mapping.has_series()) {
-      // sub_8251D628 fills the live session's track ID (+60) and MediaName
-      // (+64). sub_824878E0 reaches those descriptors from [world +124].
-      if (PinyonShiftGuestRangeReadable(session, 88)) {
-        const uint32_t track = LoadGuestU32(session + 60);
-        const uint32_t length = LoadGuestU32(session + 80);
-        const uint32_t capacity = LoadGuestU32(session + 84);
-        const uint32_t text = capacity < 16 ? session + 64 : LoadGuestU32(session + 64);
-        static std::pair<uint32_t, uint32_t> previous_world{};
-        if (length && length <= 128 && capacity >= length &&
-            PinyonShiftGuestRangeReadable(text, length + 1) &&
-            previous_world != std::pair{mode, track}) {
-          previous_world = {mode, track};
-          RecordEvent("dlc.rally.world_loaded", {{"mode", fmt::format("{}", mode)},
-              {"track_id", fmt::format("{}", track)},
-              {"media_name", PinyonShiftReadGuestAscii(text, length + 1)}});
-        }
-      }
-      // Follow CStoreRestorePlayerCarPosition (sub_82983A90) to the native
-      // profile's resume data. Observe its flag and vectors; never change it.
-      const uint32_t users = pointer(FH1_ADDR(0x83305CC4u), 4);
-      const uint32_t user = users ? pinyon_shift::mod::CallGuest(FH1_ADDR(0x828653D8u), {users}) : 0;
-      const uint32_t vtable = user ? pointer(user, 92) : 0;
-      const uint32_t getter = vtable ? LoadGuestU32(vtable + 88) : 0;
-      const uint32_t handle = getter && PinyonShiftGuestRangeReadable(getter, 4) ?
-          pinyon_shift::mod::CallGuest(getter, {user}) : 0;
-      const uint32_t profile = handle ? pointer(handle + 36, 60) : 0;
-      const uint32_t resume = profile ? pointer(profile + 56, 80) : 0;
-      if (resume) {
-        std::array<uint32_t, 9> sample{mode, event, LoadGuestU8(resume + 44)};
-        for (uint32_t i = 0; i < 6; ++i)
-          sample[3 + i] = LoadGuestU32(resume + (i < 3 ? 48 + i * 4 : 64 + (i - 3) * 4));
-        static std::array<uint32_t, 9> previous{};
-        if (sample != previous) {
-          previous = sample;
-          RecordEvent("dlc.rally.return_anchor", {
-              {"mode", fmt::format("{}", mode)}, {"event_id", fmt::format("{}", event)},
-              {"valid", fmt::format("{}", sample[2])}, {"resume", Hex32(resume)},
-              {"x", fmt::format("{:.6f}", LoadGuestF32(resume + 48))},
-              {"y", fmt::format("{:.6f}", LoadGuestF32(resume + 52))},
-              {"z", fmt::format("{:.6f}", LoadGuestF32(resume + 56))},
-              {"forward_x", fmt::format("{:.6f}", LoadGuestF32(resume + 64))},
-              {"forward_y", fmt::format("{:.6f}", LoadGuestF32(resume + 68))},
-              {"forward_z", fmt::format("{:.6f}", LoadGuestF32(resume + 72))}});
-        }
-      }
-    }
-    // The getter selects the player from the world's car vector. Calling on
-    // the guest thread also makes its intrusive references safe during loads.
-    const uint32_t slot = pinyon_shift::mod::CallGuest(FH1_ADDR(0x8248BAE8u), {world});
-    const uint32_t car = pointer(slot, 14684);
-    if (!car) { g_rally_hub_available.store(false, std::memory_order_release);
-      QueueRallyPace(0, 0, 0, 0); cancel(); return; }
-    // Read-only diagnostic: use the same collision query as the native
-    // snapToGround camera node, without moving cars or changing triggers.
-    static uint32_t ground_probe_world = 0;
-    if (mode == 17 && profile_ready && g_rally_hub_available.load(std::memory_order_acquire) &&
-        world != ground_probe_world &&
-        pinyon_shift::fh1_render_test::Enabled() &&
-        pinyon_shift::platform::EnvironmentFlag("PINYON_SHIFT_RALLY_GROUND_TRACE")) {
-      auto* kernel = rex::system::kernel_state();
-      auto* thread = rex::runtime::ThreadState::Get();
-      const uint32_t scratch = kernel->memory()->SystemHeapAlloc(48, 16);
-      if (scratch && thread) {
-        StoreGuestU32(scratch, 0);
-        const uint32_t handle = pinyon_shift::mod::CallGuest(FH1_ADDR(0x8247FC10u), {holder, 0});
-        if (handle && PinyonShiftGuestRangeReadable(handle, 4))
-          pinyon_shift::mod::CallGuest(FH1_ADDR(0x824893B0u), {scratch, LoadGuestU32(handle)});
-        const uint32_t scene = LoadGuestU32(scratch);
-        const uint32_t table = scene && PinyonShiftGuestRangeReadable(scene, 4) ? LoadGuestU32(scene) : 0;
-        const uint32_t method = table && PinyonShiftGuestRangeReadable(table + 164, 4) ? LoadGuestU32(table + 164) : 0;
-        const uint32_t collision = method && kernel->function_dispatcher()->GetFunction(method) ?
-            pinyon_shift::mod::CallGuest(method, {scene}) : 0;
-        static std::array<uint32_t, 4> previous_ground_context{UINT32_MAX, 0, 0, 0};
-        const std::array<uint32_t, 4> ground_context{handle, scene, method, collision};
-        if (ground_context != previous_ground_context) {
-          previous_ground_context = ground_context;
-          RecordEvent("dlc.rally.entry_ground_context", {
-              {"handle", Hex32(handle)}, {"scene", Hex32(scene)},
-              {"method", Hex32(method)}, {"collision", Hex32(collision)}});
-        }
-        if (collision) {
-          uint32_t queried = 0;
-          VehiclePose position;
-          { std::lock_guard lock(g_vehicle_hook_sample_mutex); position = g_rally_pace_pose; }
-          for (uint32_t id = 0; id <= 7; ++id) {
-            const uint32_t activity = id ? g_rally_entry_activities[id - 1].load(std::memory_order_acquire) : 0;
-            if (id && RallyActivitySeries(activity) != id) continue;
-            ++queried;
-            const float x = id ? LoadGuestF32(activity + 112) : position.x;
-            const float z = id ? LoadGuestF32(activity + 120) : position.z;
-            const float y = id ? 0 : position.y;
-            for (uint32_t offset : {16u, 32u}) {
-              StoreGuestF32(scratch + offset, x); StoreGuestF32(scratch + offset + 4, y);
-              StoreGuestF32(scratch + offset + 8, z); StoreGuestF32(scratch + offset + 12, 1);
-            }
-            auto* context = thread->context();
-            const auto f1 = context->f1, f2 = context->f2;
-            context->f1.f64 = LoadGuestF32(FH1_ADDR(0x82000D48u));
-            context->f2.f64 = LoadGuestF32(FH1_ADDR(0x82000D68u));
-            const uint32_t hit = pinyon_shift::mod::CallGuest(FH1_ADDR(0x82D10198u),
-                {collision, scratch + 16, scratch + 32});
-            context->f1 = f1; context->f2 = f2;
-            RecordEvent("dlc.rally.entry_ground_probe", {
-                {"series_id", fmt::format("{}", id)}, {"hit", Hex32(hit)},
-                {"x", fmt::format("{:.6f}", x)}, {"z", fmt::format("{:.6f}", z)},
-                {"y", fmt::format("{:.6f}", LoadGuestF32(scratch + 20))}});
-          }
-          if (queried == 8) ground_probe_world = world;
-        }
-        pinyon_shift::mod::CallGuest(FH1_ADDR(0x82DE7330u), {scratch});
-      }
-      if (scratch) kernel->memory()->SystemHeapFree(scratch);
-    }
-    // Rally's authored hub selects map entries without driving to their X/Z.
-    // Reuse the base generic activity's Enter path; it owns loading, game
-    // control and the return anchor. Never synthesize a race or a completion.
-    static uint32_t hub_ready_samples = 0;
-    static bool hub_probe_queued = false;
-    if (mode == 17 && profile_ready && PinyonShiftUseBuiltinRallyAdapter()) {
-      const auto now_ms = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
-          CsSemanticNow().time_since_epoch()).count());
-      bool live_presentation = false;
-      {
-        std::lock_guard lock(g_vehicle_hook_sample_mutex);
-        live_presentation = g_rally_pace_pose_ms && now_ms - g_rally_pace_pose_ms <= 500;
-      }
-      hub_ready_samples = live_presentation ? hub_ready_samples + 1 : 0;
-      // Native LoadGame accepts a request only in its idle state (22).
-      // A host menu pauses presentation; keep a previously ready world ready
-      // across that pause instead of waiting for simulation to resume first.
-      const auto loader = pointer(FH1_ADDR(0x832E6364u), 4);
-      const bool loader_idle = loader && LoadGuestU32(loader) == 22;
-      // CIsGameControlInUse (sub_8291D3D0) tests this CGameControl through
-      // sub_828C7770: its first word is the current owner, zero when free.
-      // Garage/service flows retain game mode 17 while holding this control.
-      const auto control = pointer(FH1_ADDR(0x832E4A9Cu), 4);
-      const auto owner = control ? LoadGuestU32(control) : UINT32_MAX;
-      // The host menu signals XN_SYS_UI, whose native "pause" instance owns
-      // control even after the host menu closes. CInstance stores its token
-      // at +48 (sub_82AF59D8) and its state name at +4 (sub_82E4EED8).
-      // Preserve readiness for that pause only; a service keeps its own token.
-      const auto owner_name = owner >= 48 && owner != UINT32_MAX &&
-          PinyonShiftGuestRangeReadable(owner - 48, 52) &&
-          LoadGuestU32(owner - 48) == FH1_ADDR(0x8207F9CCu) ? pointer(owner - 44, 6) : 0;
-      const bool pause_owner = owner_name && LoadGuestU8(manager + 12) &&
-          PinyonShiftReadGuestAscii(owner_name, 6) == "pause";
-      const bool control_available = control && (!owner || pause_owner);
-      if (!loader_idle || !control_available)
-        g_rally_hub_available.store(false, std::memory_order_release);
-      else if (hub_ready_samples >= 10)
-        g_rally_hub_available.store(true, std::memory_order_release);
-      if (trace) {
-        static std::array<uint32_t, 4> previous{};
-        const std::array<uint32_t, 4> current{owner,
-            uint32_t(loader_idle), uint32_t(rex::kernel::xam::xeXamIsUIActive()),
-            uint32_t(g_rally_hub_available.load(std::memory_order_acquire))};
-        if (current != previous) {
-          previous = current;
-          RecordEvent("dlc.rally.hub_context", {{"control_owner", Hex32(current[0])},
-              {"control_available", control_available ? "1" : "0"},
-              {"owner_name", owner_name ? PinyonShiftReadGuestAscii(owner_name, 64) : ""},
-              {"loader_idle", fmt::format("{}", current[1])},
-              {"host_ui", fmt::format("{}", current[2])},
-              {"available", fmt::format("{}", current[3])}});
-        }
-      }
-      if (!control_available && g_rally_hub_selection.exchange(0, std::memory_order_acq_rel))
-        RecordEvent("dlc.rally.hub_error", {{"error", "leave the current service before selecting Rally"}});
-      if (hub_ready_samples >= 10 && loader_idle) TraceDlcCars();
-      if (g_rally_hub_selection.load(std::memory_order_acquire) == 8) {
-        g_rally_hub_selection.store(0, std::memory_order_release);
-        if (progress && progress->CancelAttempt()) {
-          g_rally_resume_route.store(0, std::memory_order_release);
-          g_rally_saved_event.store(0, std::memory_order_release);
-          unfinished_series_stage = false;
-          RecordEvent("dlc.rally.series_retired", {{"source", "player"}});
-        } else {
-          RecordEvent("dlc.rally.hub_error", {{"error", "Rally retirement could not be saved"}});
-        }
-      }
-      if (!hub_probe_queued && hub_ready_samples >= 10 && pinyon_shift::fh1_render_test::Enabled()) {
-        const auto probe = pinyon_shift::platform::EnvironmentVariable("PINYON_SHIFT_RALLY_HUB_PROBE").value_or("");
-        if (probe.size() == 1 && probe[0] >= '1' && probe[0] <= '7') {
-          hub_probe_queued = PinyonShiftStartRallySeries(uint32_t(probe[0] - '0'));
-        }
-      }
-      // The private native menu closes through Resume before activity entry.
-      // Host F6 entry retains its existing pause handoff; applying this gate
-      // there leaves that pause alive and prevents the queued activity.
-      static const bool native_pause_entry = pinyon_shift::fh1_render_test::Enabled() &&
-          UiExperimentModeValue() == UiExperimentMode::kSceneCompanions &&
-          !pinyon_shift::platform::EnvironmentVariable(
-              "PINYON_SHIFT_UI_COMPANION_RALLY_ENTRY").value_or("").empty();
-      if (g_rally_hub_available.load(std::memory_order_acquire) &&
-          (!native_pause_entry || !owner) &&
-          !rex::kernel::xam::xeXamIsUIActive()) {
-        const auto id = g_rally_hub_selection.exchange(0, std::memory_order_acq_rel);
-        if (id) {
-          const uint32_t activity = g_rally_entry_activities[id - 1].load(std::memory_order_acquire);
-          if (RallyActivitySeries(activity) == id && !LoadGuestU8(activity + 44)) {
-            RecordEvent("dlc.rally.hub_selected", {{"series_id", fmt::format("{}", id)},
-                {"activity", Hex32(activity)}, {"source", hub_probe_queued ? "private_probe" : "player"}});
-            pinyon_shift::mod::CallGuest(FH1_ADDR(0x828BA0C0u), {activity});
-            cancel(); return;
-          }
-          RecordEvent("dlc.rally.hub_error", {{"error", "Rally activity is unavailable"}});
-        }
-      }
-    } else {
-      hub_ready_samples = 0;
-      if (g_rally_hub_selection.exchange(0))
-        RecordEvent("dlc.rally.hub_error", {{"error", "select Rally from free roam"}});
-    }
-    const uint32_t statistics = pointer(FH1_ADDR(0x832FF1D8u), 872);
-    const uint32_t record = statistics ?
-        pinyon_shift::mod::CallGuest(FH1_ADDR(0x8262B348u), {statistics, car}) : 0;
-    if (!record || !PinyonShiftGuestRangeReadable(record, 169)) { QueueRallyPace(0, 0, 0, 0); cancel(); return; }
-    const uint32_t serial = LoadGuestU32(car + 14564);
-    const bool started = LoadGuestU8(manager + 14) != 0;
-    const bool ended = LoadGuestU8(car + 14603) != 0;
-    // Diagnostic driving after normal owned-content entry, without modifying
-    // its verified flow assets. CDisableAIPlayerCarControls uses this same
-    // native setter (sub_828FEAF8); zero restores player control, one enables AI.
-    static uint32_t ai_driver_serial = 0, ai_driver_car = 0;
-    if (!route || !started || ended) {
-      if (ai_driver_serial && ai_driver_serial == serial && ai_driver_car == car &&
-          PinyonShiftGuestRangeReadable(car, 15228) && pointer(car + 15216, 24)) {
-        pinyon_shift::mod::CallGuest(FH1_ADDR(0x8249E570u), {car, 0});
-        RecordEvent("fh1.render_test.rally_ai_released", {
-            {"race_serial", fmt::format("{}", serial)}, {"car", Hex32(car)},
-            {"control_mode", fmt::format("{}", LoadGuestU32(car + 15224))}});
-      }
-      ai_driver_serial = ai_driver_car = 0;
-    }
-    else if (pinyon_shift::fh1_render_test::Enabled() &&
-             REXCVAR_GET(fh1_render_test_rally_ai_driver) && serial != ai_driver_serial &&
-             PinyonShiftGuestRangeReadable(car, 15228) && pointer(car + 15216, 24)) {
-      pinyon_shift::mod::CallGuest(FH1_ADDR(0x8249E570u), {car, 0});
-      pinyon_shift::mod::CallGuest(FH1_ADDR(0x8249E570u), {car, 1});
-      ai_driver_serial = serial;
-      ai_driver_car = car;
-      RecordEvent("fh1.render_test.rally_ai_driver", {{"route", fmt::format("{}", route)},
-          {"race_serial", fmt::format("{}", serial)}, {"car", Hex32(car)},
-          {"control_mode", fmt::format("{}", LoadGuestU32(car + 15224))}});
-    }
-    const uint8_t reason = LoadGuestU8(record + 168);
-    const double seconds = number64(record + 72);
-    const bool solo_world = PinyonShiftGuestRangeReadable(world + 128, 8) &&
-        LoadGuestU32(world + 132) - LoadGuestU32(world + 128) == 4;
-    QueueRallyPace(started && !ended && solo_world ? route : 0, serial, seconds, car);
-    pinyon_shift::rally::FlushAudioProbeCapture();
-    if (mapping.has_series() && route && started && !ended && seconds >= 5.0)
-      ProbeRallyAudio();
-    if (profile_ready) {
-      bool series_ready = true;
-      if (mapping.has_series() && route && started && !ended) {
-        series_ready = progress->SelectSeries(mapping.SeriesForRoute(route));
-        if (series_ready) unfinished_series_stage = true;
-      }
-      // Both finish accumulators must agree before the stable result is saved.
-      const bool valid_finish = !ended || (std::isfinite(seconds) &&
-          std::abs(seconds - number64(record + 88)) < 0.000001);
-      if (series_ready && progress->Observe({route, serial, started, ended,
-                            reason, valid_finish ? seconds : 0.0})) {
-        unfinished_series_stage = false;
-        g_rally_next_route.store(progress->next_route(), std::memory_order_release);
-        g_rally_resume_route.store(progress->next_route(), std::memory_order_release);
-        g_rally_saved_event.store(event, std::memory_order_release);
-        pinyon_shift::fh1_render_test::ObserveRallyStageSaved();
-        const auto& saved = progress->stages()[*pinyon_shift::rally::StageIndex(route)];
-        RecordEvent("dlc.rally.stage_completed", {{"route", fmt::format("{}", route)},
-            {"event_id", fmt::format("{}", event)},
-            {"race_serial", fmt::format("{}", serial)}, {"seconds", fmt::format("{:.6f}", seconds)},
-            {"completions", fmt::format("{}", saved.completions)},
-            {"best_seconds", fmt::format("{:.6f}", saved.best_seconds)}});
-        const auto series_id = progress->selected_series();
-        if (series_id) RecordEvent("dlc.rally.series_stage_saved", {
-            {"series_id", fmt::format("{}", series_id)}, {"route", fmt::format("{}", route)},
-            {"completed", fmt::format("{}", progress->attempt().completed)},
-            {"next_route", fmt::format("{}", progress->next_route())},
-            {"total_seconds", fmt::format("{:.6f}", progress->attempt().total_seconds())},
-            {"series_completions", fmt::format("{}", progress->series()[series_id - 1].completions)}});
-      }
-      if (mapping.has_series())
-        g_rally_resume_route.store(progress->next_route(), std::memory_order_release);
-      if (progress->error() != last_error) {
-        last_error = progress->error();
-        if (!last_error.empty()) RecordEvent("dlc.rally.progress_error", {{"error", last_error}});
-      }
-    }
-    if (trace) RecordEvent(
-        "dlc.rally.race_trace",
-        {{"car", Hex32(car)}, {"race_serial", fmt::format("{}", LoadGuestU32(car + 14564))},
-         {"driver_type", fmt::format("{}", LoadGuestU32(car + 11728))},
-         {"event_id", fmt::format("{}", event)}, {"mode", fmt::format("{}", mode)},
-         {"route", fmt::format("{}", route)},
-         {"started", fmt::format("{}", LoadGuestU8(manager + 14))},
-         {"ended", fmt::format("{}", LoadGuestU8(car + 14603))},
-         {"end_reason", fmt::format("{}", LoadGuestU8(record + 168))},
-         {"manager_time", fmt::format("{:.6f}", number64(manager + 32))},
-         {"time_72", fmt::format("{:.6f}", number64(record + 72))},
-         {"time_88", fmt::format("{:.6f}", number64(record + 88))}});
+    pinyon_shift::diagnostics::RecordEvent("fh1.camera_trace", {
+        {"frame", fmt::format("{}", frame)},
+        {"mode", fmt::format("{}", LoadGuestU32(controller + 8))},
+        {"view", floats(controller + 0xF0, 16)},
+        {"fov", fmt::format("{:.6f}", LoadGuestF32(controller + 0x130))},
+        {"cam", camera ? floats(camera + 0xC0, 32) : std::string()},
+        {"layers", camera ? floats(camera + 0x20, 40) : std::string()},
+        {"car", car_fields}});
   });
+}
+
+static void QueueRallyRaceTrace() {
+  PumpCarChallengeCommits();
+  QueueTitleUpdateRaceTask();
 }
 
 static void UpdateMapView();
 
 void PinyonShiftTraceFrameTelemetry(PPCRegister& r28, PPCRegister& r31) {
   PROFILE_SIMULATION_TICK();
+#if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4
+  // Direct TU4 midasm hook at loc_8241DAD0 (sub_8241D948 top of loop, right
+  // after the previous step finished and before sub_824ADE68 waits for the next
+  // step event). Publish camera+vehicle poses into the wait-free ring here
+  // rather than via weak sub_82412248 override (direct bl calls __imp__).
+  pinyon_shift::native_renderer::forzatech_bridge::PublishCoherentSimPoseSnapshot();
+#endif
   // LS-0.3: the CPU time of the title's frame thread (simulation and scene
   // submission) between its frames; cycle-exact on Windows.
   {
@@ -6921,12 +5946,14 @@ void PinyonShiftTraceFrameTelemetry(PPCRegister& r28, PPCRegister& r31) {
     static uint32_t music_frames = 0;
     if (++music_frames >= 30) {
       music_frames = 0;
+      const pinyon_shift::dlc::ScopedReadablePageCache cache;
       pinyon_shift::music::SetInGame(pinyon_shift::dlc::GameModeReady());
     }
   }
   QueueRallyRaceTrace();
   QueueCarTelemetry();
   QueuePhysicsTrace();
+  QueueCameraTrace();
   pinyon_shift::head_tracking::Update();
   // frame.tick for mods: their guest tasks, then the hook.
   pinyon_shift::mod::RunGuestTasks();
@@ -7401,12 +6428,72 @@ void PinyonShiftAiTraceDrive(PPCRegister& r3) {
        {"torque", fmt::format("{:.3f}", LoadGuestF32(controller + 216))},
        {"skill_id", fmt::format("{}", static_cast<int32_t>(LoadGuestU32(config + 280)))},
        {"rubber_band_id", fmt::format("{}", static_cast<int32_t>(LoadGuestU32(config + 368)))}});
+  // SPEC-RACE-AI speed planner (Q53): once per driver, its planner scalars
+  // (+0x88..+0xA0) and the three 40-entry capacity tables the constructor
+  // sub_82B8F368 fills from the car dynamics (lateral +552, braking +576,
+  // forward +600; data pointer at +12, count at +16), with the car's mass
+  // (body +0x160, body = dynamics interface at driver +800 minus 0xAD0).
+  const uint32_t driver = LoadGuestU32(skill + 68);
+  if (!PinyonShiftGuestRangeReadable(driver, 0x3A0)) return;
+  {
+    static std::mutex dumped_mutex;
+    static std::unordered_map<uint32_t, bool> dumped;
+    std::lock_guard lock(dumped_mutex);
+    if (dumped[driver]) return;
+    dumped[driver] = true;
+  }
+  auto table = [&](uint32_t base) {
+    const uint32_t data = LoadGuestU32(driver + base + 12);
+    const int32_t count = static_cast<int32_t>(LoadGuestU32(driver + base + 16));
+    std::string out;
+    if (count <= 0 || count > 64 || !PinyonShiftGuestRangeReadable(data, uint32_t(count) * 4)) return out;
+    for (int32_t i = 0; i < count; ++i) {
+      if (i) out += ',';
+      out += fmt::format("{:.4f}", LoadGuestF32(data + uint32_t(i) * 4));
+    }
+    return out;
+  };
+  const uint32_t dynamics = LoadGuestU32(driver + 800);
+  const float mass = PinyonShiftGuestRangeReadable(dynamics - 0xAD0u, 0x200)
+                         ? LoadGuestF32(dynamics - 0xAD0u + 0x160) : 0.0f;
+  std::string scalars;
+  for (uint32_t off = 0x88; off <= 0xA0; off += 4) {
+    if (!scalars.empty()) scalars += ',';
+    scalars += fmt::format("{:.4f}", LoadGuestF32(driver + off));
+  }
+  pinyon_shift::diagnostics::RecordEvent(
+      "ai.tables", {{"controller", Hex32(controller)}, {"driver", Hex32(driver)},
+                    {"skill_id", fmt::format("{}", static_cast<int32_t>(LoadGuestU32(config + 280)))},
+                    {"mass", fmt::format("{:.3f}", mass)},
+                    {"drivetrain", fmt::format("{}", PinyonShiftGuestRangeReadable(dynamics, 0xA00)
+                                                          ? static_cast<int32_t>(LoadGuestU32(dynamics + 0x9D8)) : -9)},
+                    {"scalars_88_a0", scalars}, {"lateral", table(552)},
+                    {"braking", table(576)}, {"forward", table(600)}});
 }
 
 // Which path gave the AI their skills: the event's AISkill<difficulty>
 // columns (sub_826098B8) or the profile's dynamic Main/AISkill
 // (sub_8261FB48); and the post-race dynamic difficulty update
 // (sub_8261C3B8). Entry hooks, for the same trace.
+// Grid order (Q53): sub_8260AF78 fakes each race participant's PI from the
+// player's (sub_825F7098 / sub_825F6FE0, seeded by the entry's +8 word) and
+// stores it at entry +20; the grid is then ordered by it (PIWithPlayerLast).
+// Logs the whole 60-byte entry so the seed, the car and the order can be read.
+void PinyonShiftAiTraceFakedPi(PPCRegister& r29, PPCRegister& r30, PPCRegister& f1) {
+  if (!REXCVAR_GET(pinyon_shift_ai_trace)) return;
+  const uint32_t entry = r30.u32;
+  if (!PinyonShiftGuestRangeReadable(entry, 60)) return;
+  std::string words;
+  for (uint32_t i = 0; i < 60; i += 4) words += fmt::format("{:08X},", LoadGuestU32(entry + i));
+  pinyon_shift::diagnostics::RecordEvent(
+      "ai.faked_pi", {{"entry", fmt::format("{:08X}", entry)},
+                      {"index", fmt::format("{}", r29.u32 / 60)},
+                      {"seed", fmt::format("{}", LoadGuestU32(entry + 8))},
+                      {"faked_pi", fmt::format("{:.5f}", f1.f64)},
+                      {"old_pi", fmt::format("{:.5f}", LoadGuestF32(entry + 20))},
+                      {"words", words}});
+}
+
 void PinyonShiftAiTraceEventSkills(PPCRegister&) {
   if (REXCVAR_GET(pinyon_shift_ai_trace)) {
     pinyon_shift::diagnostics::RecordEvent("ai.assign", {{"path", "event"}});
@@ -7694,7 +6781,44 @@ void RaiseStepEvent() {
     event->Set(0, false);
   }
 }
+
+uint32_t ReadTu4RenderQueueDepth() {
+  if constexpr (!pinyon_shift::fh1::kTitleUpdateV4) return UINT32_MAX;
+  auto& prof = pinyon_shift::guest_native::GetRenderProfileCounters();
+  if (prof.tu4_render_queue_mode.load(std::memory_order_relaxed) != 2u) return UINT32_MAX;
+  const uint32_t q = prof.tu4_render_queue_addr.load(std::memory_order_relaxed);
+  if (q < 0x10000u || q >= 0xDFFFE000u || ((q & 3u) != 0u)) return UINT32_MAX;
+  if (!PinyonShiftGuestRangeReadable(q + 60u, 4u) || !PinyonShiftGuestRangeReadable(q + 128u, 4u)) {
+    return UINT32_MAX;
+  }
+  // TU4 sub_82424B38(r24): *(r24 + 60) != 0 ? 1 : *(r24 + 128).
+  if (LoadGuestU32(q + 60u) != 0u) return 1u;
+  return LoadGuestU32(q + 128u);
+}
 }  // namespace
+
+void pinyon_shift::guest_native::OnRenderQueueEmpty() {
+  if (!REXCVAR_GET(pinyon_shift_step_backpressure)) return;
+  if (!g_step_raise_held.load(std::memory_order_acquire)) return;
+  bool raise = false;
+  {
+    std::lock_guard lock(g_step_gate_mutex);
+    if (g_step_raise_held.load(std::memory_order_relaxed)) {
+      const int64_t lead = StepLead();
+      if (lead >= 2) {
+        // Render is asleep with an empty TU4 queue (b38 == 0) while step_gate
+        // holds the simulation thread: StepLead() has drifted ahead of actual
+        // queued frames, so realign to 1 (sim will advance to 2 upon starting).
+        g_step_gate_base += lead - 1;
+        pinyon_shift::guest_native::GetRenderProfileCounters().gate_realigns.fetch_add(
+            1u, std::memory_order_relaxed);
+      }
+      g_step_raise_held.store(false, std::memory_order_release);
+      raise = true;
+    }
+  }
+  if (raise) RaiseStepEvent();
+}
 
 // Pacing diagnostic (pinyon_shift_step_pacing_log): how many steps started
 // between consecutive title swaps (0 shows a frame again, 2 or more skip
@@ -7702,15 +6826,27 @@ void RaiseStepEvent() {
 // between the swaps. Logged every second as simulation.step_pacing.
 void PinyonShiftNoteTitleSwap() {
   g_title_swaps.fetch_add(1, std::memory_order_release);
+  auto& prof = pinyon_shift::guest_native::GetRenderProfileCounters();
   bool raise = false;
   if (g_step_raise_held.load(std::memory_order_acquire)) {
     // A raise is held for this swap: raise it now rather than at the next
     // vblank, so a frame that missed its vblank pair still gets its step.
+    const uint32_t qd = ReadTu4RenderQueueDepth();
     {
       std::lock_guard lock(g_step_gate_mutex);
-      if (g_step_raise_held.load(std::memory_order_relaxed) && StepLead() < 2) {
-        g_step_raise_held.store(false, std::memory_order_release);
-        raise = true;
+      if (g_step_raise_held.load(std::memory_order_relaxed)) {
+        int64_t lead = StepLead();
+        if (lead >= 2 && qd == 0u) {
+          // After incrementing swaps, TU4's render queue is empty (b38 == 0),
+          // so sim cannot be >= 2 completed frames ahead: realign drift.
+          g_step_gate_base += lead - 1;
+          lead = 1;
+          prof.gate_realigns.fetch_add(1u, std::memory_order_relaxed);
+        }
+        if (lead < 2) {
+          g_step_raise_held.store(false, std::memory_order_release);
+          raise = true;
+        }
       }
     }
     // Raise after unlocking: the vblank callback takes g_step_gate_mutex
@@ -7724,6 +6860,89 @@ void PinyonShiftNoteTitleSwap() {
     g_step_gate_base = int64_t(rex::session_probe::Scalar(rex::session_probe::Kind::kHostHook, UINT64_C(0x8247C6F100000003), uint64_t(g_step_gate_base), true));
   }
   if (raise) RaiseStepEvent();
+  {
+    using PClock = std::chrono::steady_clock;
+    static PClock::time_point s_prev_swap{};
+    static uint32_t s_win_frames = 0u;
+    static double s_wall_sum_ms = 0.0, s_max_gap_ms = 0.0;
+    const PClock::time_point pnow = PClock::now();
+    if (s_prev_swap != PClock::time_point{}) {
+      const double gap_ms = std::chrono::duration<double, std::milli>(pnow - s_prev_swap).count();
+      if (gap_ms < 250.0) {
+        s_wall_sum_ms += gap_ms;
+        if (gap_ms > s_max_gap_ms) s_max_gap_ms = gap_ms;
+        ++s_win_frames;
+        if (s_win_frames >= 600u) {
+          auto& prof = pinyon_shift::guest_native::GetRenderProfileCounters();
+          const double inv_f = 1.0 / double(s_win_frames);
+          const double wall_ms = s_wall_sum_ms * inv_f;
+          const uint64_t cull_c = prof.cull_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t mod_c = prof.model_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t mod_p9 = prof.model_p9_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t mod_v48 = prof.model_v48_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t mod_tot = prof.model_tot_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t p9b_c = prof.pass9b18_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t p9b_p9 = prof.pass9b18_p9_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t p9b_oth = prof.pass9b18_other_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t slp_c = prof.sleep_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t slp_ns = prof.sleep_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t slp_r22 = prof.sleep_r22_misses.exchange(0u, std::memory_order_relaxed);
+          const uint64_t slp_b38 = prof.sleep_b38_misses.exchange(0u, std::memory_order_relaxed);
+          const uint64_t slp_wk = prof.sleep_wakes.exchange(0u, std::memory_order_relaxed);
+          const uint64_t qd_sum = prof.queue_depth_sum.exchange(0u, std::memory_order_relaxed);
+          const uint64_t qd_n = prof.queue_depth_samples.exchange(0u, std::memory_order_relaxed);
+          const uint64_t g_r = prof.gate_raises.exchange(0u, std::memory_order_relaxed);
+          const uint64_t g_h = prof.gate_holds.exchange(0u, std::memory_order_relaxed);
+          const uint64_t g_sr = prof.gate_swap_raises.exchange(0u, std::memory_order_relaxed);
+          const uint64_t g_to = prof.gate_timeouts.exchange(0u, std::memory_order_relaxed);
+          const uint64_t g_ra = prof.gate_realigns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t e078_ns = prof.e078_ns.exchange(0u, std::memory_order_relaxed);
+          const uint64_t ui_full = prof.ui_full_calls.exchange(0u, std::memory_order_relaxed);
+          const uint64_t ui_skip = prof.ui_skip_calls.exchange(0u, std::memory_order_relaxed);
+          const double slp_ms = double(slp_ns) * inv_f * 1e-6;
+          int64_t cur_lead = 0;
+          {
+            std::lock_guard lock(g_step_gate_mutex);
+            cur_lead = StepLead();
+          }
+          REXLOG_INFO(
+              "RenderThreadProfile (600f): wall={:.3f}ms [work={:.3f} max={:.2f}] | p9b18={:.3f}ms "
+              "(p9={:.3f} oth={:.3f} n={:.1f}) | mcull={:.3f}ms (v48={:.3f} n={:.0f} p9={:.0f}) | "
+              "cull_n={:.0f} | sleep={:.3f}ms ({:.2f}/f r22={:.2f} b38={:.2f} wake={:.2f} q={:.2f}) | "
+              "gate=[lead={} r={} h={} sr={} to={} ra={}] | sim_e078={:.3f}ms | ui={:.2f}/{:.2f}f",
+              wall_ms, wall_ms - slp_ms, s_max_gap_ms,
+              double(p9b_p9 + p9b_oth) * inv_f * 1e-6,
+              double(p9b_p9) * inv_f * 1e-6,
+              double(p9b_oth) * inv_f * 1e-6,
+              double(p9b_c) * inv_f,
+              double(mod_tot) * inv_f * 1e-6,
+              double(mod_v48) * inv_f * 1e-6,
+              double(mod_c) * inv_f,
+              double(mod_p9) * inv_f,
+              double(cull_c) * inv_f,
+              slp_ms,
+              double(slp_c) * inv_f,
+              double(slp_r22) * inv_f,
+              double(slp_b38) * inv_f,
+              double(slp_wk) * inv_f,
+              qd_n ? double(qd_sum) / double(qd_n) : 0.0,
+              cur_lead,
+              g_r,
+              g_h,
+              g_sr,
+              g_to,
+              g_ra,
+              double(e078_ns) * inv_f * 1e-6,
+              double(ui_full) * inv_f,
+              double(ui_skip) * inv_f);
+          s_win_frames = 0u;
+          s_wall_sum_ms = 0.0;
+          s_max_gap_ms = 0.0;
+        }
+      }
+    }
+    s_prev_swap = pnow;
+  }
   if (!REXCVAR_GET(pinyon_shift_step_pacing_log)) {
     return;
   }
@@ -7800,8 +7019,11 @@ void PinyonShiftGateSimulationStep(PPCRegister& r11) {
     held_ms += std::chrono::duration<double, std::milli>(now - held_since).count();
     held_since = {};
     ++swap_raises;
+    pinyon_shift::guest_native::GetRenderProfileCounters().gate_swap_raises.fetch_add(
+        1u, std::memory_order_relaxed);
   }
   if ((r11.u32 & 0xFF) != 0) {
+    auto& prof = pinyon_shift::guest_native::GetRenderProfileCounters();
     std::lock_guard lock(g_step_gate_mutex);
     if (trace && rex::session_probe::Replaying()) {
       r11.u64 = rex::session_probe::Scalar(rex::session_probe::Kind::kHostHook, UINT64_C(0x8247C6F000000001), 0, true);
@@ -7821,15 +7043,18 @@ void PinyonShiftGateSimulationStep(PPCRegister& r11) {
         if (held_since == Clock::time_point{}) {
           held_since = now;
           ++holds;
+          prof.gate_holds.fetch_add(1u, std::memory_order_relaxed);
         }
         const double max_hold = REXCVAR_GET(pinyon_shift_step_backpressure_max_hold_ms);
         if (std::chrono::duration<double, std::milli>(now - held_since).count() < max_hold) {
           hold = true;
         } else {
-          // The render thread is not taking steps: run this one and count
-          // from the usual one step ahead.
-          g_step_gate_base += lead - 1;
+          // The render thread is not taking steps: realign to 0 before releasing
+          // this step so starting it leaves StepLead() at 1 instead of 2 (which
+          // previously latched a permanent +1 ping-pong hold after any loading stall).
+          g_step_gate_base += lead;
           ++timeouts;
+          prof.gate_timeouts.fetch_add(1u, std::memory_order_relaxed);
         }
       }
     }
@@ -7842,6 +7067,7 @@ void PinyonShiftGateSimulationStep(PPCRegister& r11) {
         held_since = {};
       }
       ++raises;
+      prof.gate_raises.fetch_add(1u, std::memory_order_relaxed);
     }
     if (trace) {
       rex::session_probe::Scalar(rex::session_probe::Kind::kHostHook, UINT64_C(0x8247C6F000000001), r11.u64);
@@ -8003,12 +7229,6 @@ void PinyonShiftTraceVehiclePose(PPCRegister& r1, PPCRegister& r30,
 
   pinyon_shift::fh1_render_test::ObserveVehiclePose(effective.x, effective.y,
                                                     effective.z);
-  static const bool pace_probe = PinyonShiftRallyPaceEnabled();
-  if (pace_probe) {
-    std::lock_guard lock(g_vehicle_hook_sample_mutex);
-    g_rally_pace_pose = effective;
-    g_rally_pace_pose_ms = now_ms;
-  }
 
   if (suppressed && FrameTelemetryEnabled()) {
     uint64_t previous_discontinuity_ms =
@@ -8078,6 +7298,37 @@ void PinyonShiftTraceSaveStreamPayload(PPCRegister& r4, PPCRegister& r5,
   SnapshotSavePayload("stream", r4.u32, r5.u32, r12.u32);
 }
 
+void PublishProfileSettingsToNativeBridges(const uint8_t* body, size_t size) {
+  if (!body || size < 16u) return;
+  auto read_flag = [&](std::string_view path, uint8_t fallback) -> uint8_t {
+    const auto f = pinyon_shift::save::FindProfileField(body, size, path);
+    if (!f || f->offset + f->size > size || f->size == 0u) return fallback;
+    if (f->size == 1u) return body[f->offset] != 0u ? 1u : 0u;
+    if (f->size == 4u) {
+      uint32_t v = 0u;
+      std::memcpy(&v, body + f->offset, 4u);
+      return rex::byte_swap(v) != 0u ? 1u : 0u;
+    }
+    return fallback;
+  };
+  pinyon_shift::native_renderer::forzatech_bridge::GuestProfileHudSettings hs{};
+  hs.tcs_enabled = read_flag("Main/TractionControl", 1u);
+  hs.stm_enabled = read_flag("Main/StabilityControl", 1u);
+  // Options/Units (ForzaProfile.sch:267): 0 = Default (Metric when XamGetCountry==0),
+  // 1 = English/Imperial (mph), 2 = Metric (km/h).
+  const auto uf = pinyon_shift::save::FindProfileField(body, size, "Options/Units");
+  if (uf && uf->offset + uf->size <= size && uf->size >= 1u) {
+    uint32_t uv = 0u;
+    if (uf->size == 1u) uv = body[uf->offset];
+    else if (uf->size == 4u) { std::memcpy(&uv, body + uf->offset, 4u); uv = rex::byte_swap(uv); }
+    hs.metric_units = (uv == 1u) ? 0u : 1u;
+  } else {
+    hs.metric_units = 1u;
+  }
+  hs.valid = 1u;
+  pinyon_shift::native_renderer::forzatech_bridge::PublishGuestProfileSettings(hs);
+}
+
 void PinyonShiftTraceSavePreEncryption(PPCRegister& r4, PPCRegister& r5) {
   SeedCareerCheckpointInSavePayload(r4.u32, r5.u32);
   if (pinyon_shift::mod::HasSubscribers(PINYON_HOOK_SAVE_BEFORE_ENCRYPT)) {
@@ -8092,8 +7343,9 @@ void PinyonShiftTraceSavePreEncryption(PPCRegister& r4, PPCRegister& r5) {
   ScanLiveProfile(r4.u32, r5.u32);
   if (r4.u32 != 0 && r5.u32 != 0 && r5.u32 <= (16u << 20)) {
     // The title has just written the body here, so the range is mapped.
-    pinyon_shift::achievements::ObserveProfile(
-        rex::system::kernel_state()->memory()->TranslateVirtual<const uint8_t*>(r4.u32), r5.u32);
+    const auto* body = rex::system::kernel_state()->memory()->TranslateVirtual<const uint8_t*>(r4.u32);
+    PublishProfileSettingsToNativeBridges(body, r5.u32);
+    pinyon_shift::achievements::ObserveProfile(body, r5.u32);
   }
 }
 
@@ -8102,6 +7354,10 @@ void PinyonShiftObserveSaveDecrypted(PPCRegister& r24, PPCRegister& r30) {
   const uint32_t size = r24.u32;
   if (address == 0 || size == 0 || size > (16u << 20)) {
     return;
+  }
+  if (PinyonShiftGuestRangeReadable(address, size)) {
+    const auto* body = rex::system::kernel_state()->memory()->TranslateVirtual<const uint8_t*>(address);
+    PublishProfileSettingsToNativeBridges(body, size);
   }
   SnapshotSavePayload("loaded", address, size, FH1_ADDR(0x82C66594u));
   if (pinyon_shift::mod::HasSubscribers(PINYON_HOOK_SAVE_AFTER_DECRYPT)) {
@@ -8114,8 +7370,11 @@ void PinyonShiftObserveSaveDecrypted(PPCRegister& r24, PPCRegister& r30) {
   auto* kernel_state = rex::system::kernel_state();
   auto* body = kernel_state->memory()->TranslateVirtual<uint8_t*>(address);
   pinyon_shift::dlc::GrantProfileUnlocks(body, size);
+  pinyon_shift::dlc::InvalidateTreasureMap();
+  pinyon_shift::dlc::InvalidateTokenUnlocks();
   pinyon_shift::cheats::EditLoadedProfile(body, size);
   pinyon_shift::achievements::ObserveProfile(body, size);
+  pinyon_shift::native_renderer::forzatech_bridge::NotifySaveDecrypted();
 }
 
 void PinyonShiftAcceptModdedBlock(PPCRegister& r3, PPCRegister& r24) {
@@ -8150,34 +7409,64 @@ namespace {
 std::atomic<uint64_t> g_title_frames{0};
 std::atomic<uint64_t> g_map_view_frame{0};
 std::atomic<uint64_t> g_game_view_frame{0};
-std::atomic<bool> g_narrow_view{false};
+std::atomic<bool> g_narrow_view{true};
 std::mutex g_map_view_mutex;
 std::function<void(bool)> g_map_view_callback;
+std::mutex g_force_letterbox_mutex;
+std::function<void(bool)> g_force_letterbox_callback;
 
 }  // namespace
+
+static void NotifyForceLetterbox(bool force) {
+  std::function<void(bool)> cb;
+  {
+    std::lock_guard lock(g_force_letterbox_mutex);
+    cb = g_force_letterbox_callback;
+  }
+  if (cb) cb(force);
+}
 
 static void UpdateMapView() {
   // Hor+ widens only the gameplay camera's view. Without it (title, menus,
   // Autoshow, loading, pause map) the frame is the title's own 16:9 layers,
   // which a widened, stretched presentation squeezes beside garbage (#363);
-  // those frames are shown 16:9 instead. The pause map switches at once; the
-  // rest after half a second without the gameplay view, so brief gaps (a
-  // dialog, a camera cut) do not flicker.
-  static bool narrow = false;
+  // those frames are shown 16:9 instead. Loading screens and the pause map
+  // switch immediately; the rest after half a second without the gameplay view,
+  // so brief gaps (a dialog, a camera cut) do not flicker.
+  static bool narrow = true;
+  static uint64_t last_loading_seq = 0;
+  static uint64_t loading_start_frame = 0;
   const uint64_t frame = g_title_frames.fetch_add(1, std::memory_order_relaxed) + 1;
   const uint64_t map = g_map_view_frame.load(std::memory_order_relaxed);
   const uint64_t game = g_game_view_frame.load(std::memory_order_relaxed);
   const bool game_recent = game != 0 && frame - game <= 2;
+  const bool game_active = game != 0 && frame - game <= 6;
   const bool map_recent = map != 0 && frame - map <= 3;
   const bool game_gone = game == 0 || frame - game > 30;
+  bool loading_active = pinyon_shift::guest_native::IsLoadingScreenActive();
+  if (loading_active) {
+    const uint64_t seq = pinyon_shift::guest_native::LoadingScreenShownSeq();
+    if (seq != last_loading_seq) {
+      last_loading_seq = seq;
+      loading_start_frame = frame;
+    } else if (game_recent && frame > loading_start_frame + 2) {
+      pinyon_shift::guest_native::ClearLoadingScreenActive();
+      loading_active = false;
+    }
+  }
+  pinyon_shift::native_renderer::forzatech_bridge::SetGameViewActive(game_active);
+  pinyon_shift::native_renderer::forzatech_bridge::SetMapViewActive(map_recent && !game_recent);
   // The map's view keeps running in free roam once opened, so only the
-  // gameplay view decides; the map just makes the switch immediate.
-  const bool now_narrow = narrow ? !game_recent
-                                 : (game_gone || (map_recent && frame - game > 3));
+  // gameplay view decides; loading screens and the map switch immediately.
+  const bool now_narrow = loading_active ||
+                          (narrow ? !game_recent
+                                  : (game_gone || (map_recent && frame - game > 3)));
   if (now_narrow == narrow) return;
   narrow = now_narrow;
   g_narrow_view.store(narrow, std::memory_order_relaxed);
   g_narrow_view_for_feedback.store(narrow, std::memory_order_relaxed);
+  pinyon_shift::native_renderer::forzatech_bridge::SetNarrowView(narrow);
+  NotifyForceLetterbox(narrow);
   const bool open = narrow;
   std::function<void(bool)> callback;
   {
@@ -8192,8 +7481,18 @@ void PinyonShiftSetMapViewCallback(std::function<void(bool open)> callback) {
   g_map_view_callback = std::move(callback);
 }
 
+void PinyonShiftSetForceLetterboxCallback(std::function<void(bool force)> callback) {
+  std::lock_guard lock(g_force_letterbox_mutex);
+  g_force_letterbox_callback = std::move(callback);
+}
+
+bool PinyonShiftIsNarrowView() {
+  return g_narrow_view.load(std::memory_order_relaxed);
+}
+
 void PinyonShiftSetViewportAspectScale(float scale) {
   g_viewport_aspect_scale.store(scale, std::memory_order_relaxed);
+  pinyon_shift::native_renderer::forzatech_bridge::SetViewportAspectScale(scale);
 }
 
 void PinyonShiftCameraFieldOfView(PPCRegister& f1) {

@@ -14,4 +14,17 @@ void UpdateTreasureMap();
 // and stops the game. True when a call is safe.
 bool GameModeReady();
 
+// Invalidates cached ownership state after a profile decrypt/load so the next
+// check verifies the newly loaded profile against the activity manager.
+void InvalidateTreasureMap();
+
+// Scopes a thread-local readable-page cache across GameModeReady() and DLC
+// pointer walks so repeated checks within one tick do not re-query the OS.
+struct ScopedReadablePageCache {
+  ScopedReadablePageCache();
+  ~ScopedReadablePageCache();
+  ScopedReadablePageCache(const ScopedReadablePageCache&) = delete;
+  ScopedReadablePageCache& operator=(const ScopedReadablePageCache&) = delete;
+};
+
 }  // namespace pinyon_shift::dlc

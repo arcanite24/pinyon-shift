@@ -134,7 +134,7 @@ texture with exactly the same fetch constants. Reusing the old object reads
 the wrong memory copy. Only outdated memo entries are re-derived; other
 textures retain their bindings and contents. A backend-independent regression
 test covers both ownership transitions and an unrelated texture. See the
-[ownership analysis and gameplay checks](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/native-renderer/LIVERY_TEXTURE_OWNERSHIP.md).
+[ownership analysis and gameplay checks](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/archive/xenos-era/LIVERY_TEXTURE_OWNERSHIP.md).
 
 Compressed textures need every stored base and mip page to belong to resolves
 before selecting the scaled buffer. After the livery editor reuses an
@@ -332,7 +332,7 @@ Oncoming headlight flicker remains under investigation in
 [#531](https://github.com/arcanite24/pinyon-shift/issues/531), including with
 HDR off. Restoring the projected headlight pool with shadows off does not
 qualify that separate behavior. The [night-traffic route and recording
-method](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/native-renderer/HEADLIGHT_FLICKER.md) preserve a two-minute observation
+method](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/archive/xenos-era/HEADLIGHT_FLICKER.md) preserve a two-minute observation
 window at each output limit; its sparse captures and successful exit alone
 cannot establish that the lights stayed stable.
 
@@ -366,5 +366,5 @@ The livery editor also resolves RGBA8 EDRAM into single-channel 8-bit masks,
 including MSAA averages. The native path packs these as individual bytes and
 preserves neighbouring texels with atomic masked writes. The same tiled and
 scaled layouts apply; this format uses texture reloads rather than direct
-32-bit image writes. See the [livery investigation](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/native-renderer/LIVERY_TEXTURE_OWNERSHIP.md)
+32-bit image writes. See the [livery investigation](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/archive/xenos-era/LIVERY_TEXTURE_OWNERSHIP.md)
 for the trace and remaining gameplay checks.

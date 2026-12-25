@@ -3,14 +3,14 @@
   "policy": "fail_on_unrecognized_warning_and_missing_expected_warning",
   "warnings": [
     {
-      "id": "bdz-outside-function-82AD8138",
-      "pattern": "^bdz at 82AD8138 branches outside function to 82AD836C$",
-      "reason": "Known branch to the inferred function boundary; the analysis configuration documents this address."
+      "id": "bdz-outside-function-82B969C0",
+      "pattern": "^bdz at 82B969C0 branches outside function to 82B96BF4$",
+      "reason": "v4 counterpart of the base build's accepted bdz at 82AD8138 to the inferred function boundary."
     },
     {
-      "id": "bdz-outside-function-82AD813C",
-      "pattern": "^bdz at 82AD813C branches outside function to 82AD836C$",
-      "reason": "Known branch to the inferred function boundary; the analysis configuration documents this address."
+      "id": "bdz-outside-function-82B969C4",
+      "pattern": "^bdz at 82B969C4 branches outside function to 82B96BF4$",
+      "reason": "v4 counterpart of the base build's accepted bdz at 82AD813C to the inferred function boundary."
     }
   ]
 }

@@ -6,60 +6,60 @@
 # "hook.<name>"), into src/mod/fh1_symbols.inc; tools/tests/test_fh1_symbols.py
 # fails when the two disagree.
 
-executable = "default.xex"
-sha256 = "DB40DF605ADE49A6"  # prefix of the supported default.xex SHA-256
+executable = "default.xex+default.xexp"
+sha256 = "74B033805AB1BCAA"  # verified FH1 TU4 (0.0.4.10) image SHA-256 prefix
 
 # Hook sites behind the PinyonHook ids, and functions a mod may call through a
 # guest task. Every address here must also be a hook site or a function start
 # in the generated code.
 [symbols]
-"frame.tick" = 0x823EDA10                # main loop, once per title frame
-"simulation.delta_store" = 0x823EDB84    # the variable gameplay delta (f31) is stored
-"vehicle.pose_written" = 0x82BC5A3C      # the active vehicle slot's pose is final
-"save.before_encrypt" = 0x82C666D0       # plaintext save body (r4) and size (r5)
-"ui.pause_button_constructed" = 0x8264FC08
-"ui.pause_menu_action" = 0x82739D00      # CPauseMenu action switch (sub_82739D00)
-"gpu.fence_wait_predicate" = 0x829F04A8  # D3D fence-wait predicate (sub_829F04A8)
-"graphics.frame" = 0x829EFEB8            # graphics frame boundary
-"kernel.get_av_pack" = 0x831EDA6C        # XGetAVPack import thunk: returns the AV pack, no side effects
-"camera.count" = 0x82486C40              # r3 world -> r3 number of camera controllers
-"camera.controller" = 0x82486C70         # r3 world, r4 index -> r3 camera controller
-"camera.set_mode" = 0x82858638           # r3 camera controller, r4 mode (6 is the free camera)
-"camera.player_controller" = 0x82486B40  # r3 world, r4 index -> r3 player camera
-"camera.reset_to_player" = 0x825A86F8    # r3 player camera from camera.player_controller
-"time_of_day.from_world" = 0x82486CF0    # r3 world -> r3 its time-of-day object ([world + 232])
-"time_of_day.request" = 0x825C7DD0       # r3 time-of-day object, f1 target seconds (add 86400 to pass midnight), f2 game seconds per second
-"time_of_day.update" = 0x825CB718        # per-frame clock and lighting update, r3 time-of-day object
-"world.game_mode" = 0x824878D0           # r3 world -> r3 game mode ([[world + 124] + 56]): 17 free roam, 3 inside an event (entry, race, results)
-"activities.reveal_all" = 0x828AF6F8     # r3 activity manager: the Treasure Map's reveal (each discount sign, barn find, speed camera, average speed zone and gas station's vtable +72); permanent, it sets activity.revealed and the saved record's collectible_state.revealed
-"activities.live" = 0x828BC9D8           # -> r3 nonzero while free-roam collectibles are live (free roam, and not during the first-time career); r3 is ignored
-"map_marker.create" = 0x828E9EC0         # r3 marker handle, r4 activity, r5 activity_type tag (C string: "flyer", "barnfind", ...), r6 description, v1 world position
-"map_marker.show" = 0x828E3580           # r3 marker handle: puts its entity on the map and minimap when it is not there
-"map_marker.show_with" = 0x828E4ED8      # r3 marker handle, r4 nonzero to mark the activity changed for the map UI, r5 nonzero to add even when it is on the map
-"map_marker.remove" = 0x828E4F58         # r3 marker handle: takes its entity off the map and minimap
-"flyer.smash" = 0x828C0C80               # r3 discount sign (CActivityFlyers), r4 nonzero to notify: marks it smashed and swaps its marker for the collected one
-"barn_find.show_location" = 0x828A5BF8   # r3 barn find (CActivityBarnFind), r4 show: its exact-location marker on or off, and the collected marker once found
-"profile.from_user" = 0x824F04B0         # r3 user ([[0x832DF024] + 108]) -> r3 its career profile, 0 when none
-"profile.credits" = 0x824E4F78           # r3 profile -> r3 credits (Main/Credits)
-"profile.set_credits" = 0x824F2FA0       # r3 profile, r4 credits (clamped to 999,999,999); tells the balance's listeners (the HUD), saved with the profile
-"profile.add_value" = 0x824F2850         # r3 profile, r4 field path (C string, e.g. "Main/TotalWinnings"), r5 amount added to that u32 field
-"activities.all_revealed" = 0x828AF780   # r3 activity manager -> r3 1 when every revealable activity with a saved record is revealed (the Treasure Map is owned); the pause map offers BUY TREASURE MAP while it is 0
-"activity.reveal" = 0x828A52F0           # r3 activity: sets activity.revealed and its saved record's collectible_state.revealed once (the shared start of each activity's vtable +72 reveal)
-"treasure_map.consumed" = 0x82560B80     # r3 CTreasureMapConsumeAssetTransaction (vtable 0x8201D920, slot +28), r4 result: 0 (Tokens consumed by the Forza token service) shows the TREASURE MAP notification and runs activities.reveal_all
-"launch_options.get" = 0x82479E88       # -> r3 the launch-options singleton (built on first call); its developer flags are bytes
-"content.mount_marketplace" = 0x82516630 # r3 content manager, r4 user index, r5 enumerate flags: enumerates marketplace content (type 2), mounts each package as DLCRoot<n>, takes the offer ID from its media\<hex>.puboffer and ORs the package licence mask into that offer; r3 1 when the enumeration started
-"world.player_car_slot" = 0x8248BAE8     # r3 world -> r3 the player's car slot (a pointer to the car) from the world's car vector
-"world.components" = 0x825F6FB0        # -> r3 the current component-list header; no arguments; required by script.components
-"gps.set_position_action" = 0x829423B0   # r3 a 48-byte aligned descriptor: script.components at +28 and gps_action.position float4 at +32; r4/r5 ignored; queued guest calls only
-"fast_travel.enabled" = 0x82613E28      # r3 fast-travel manager -> r3 whether the title currently permits travel; includes scripted locks
-"fast_travel.find_road_point" = 0x827FADE8 # r4 pointer to float4 world position -> r3 nearest road graph point; r3 input unused; requires road lookup manager
+"frame.tick" = 0x8241DAD0                # main loop, once per title frame
+"simulation.delta_store" = 0x8241DC44    # the variable gameplay delta (f31) is stored
+"vehicle.pose_written" = 0x82C84424      # the active vehicle slot's pose is final
+"save.before_encrypt" = 0x82D272B0       # plaintext save body (r4) and size (r5)
+"ui.pause_button_constructed" = 0x826F9300
+"ui.pause_menu_action" = 0x827EBEE0      # CPauseMenu action switch (sub_82739D00)
+"gpu.fence_wait_predicate" = 0x82AAD418  # D3D fence-wait predicate (sub_829F04A8)
+"graphics.frame" = 0x82AACE28            # graphics frame boundary
+"kernel.get_av_pack" = 0x832B881C        # XGetAVPack import thunk: returns the AV pack, no side effects
+"camera.count" = 0x824B68E0              # r3 world -> r3 number of camera controllers
+"camera.controller" = 0x824B6910         # r3 world, r4 index -> r3 camera controller
+"camera.set_mode" = 0x82908AC0           # r3 camera controller, r4 mode (6 is the free camera)
+"camera.player_controller" = 0x824B6758  # r3 world, r4 index -> r3 player camera
+"camera.reset_to_player" = 0x826207B0    # r3 player camera from camera.player_controller
+"time_of_day.from_world" = 0x824B6990    # r3 world -> r3 its time-of-day object ([world + 232])
+"time_of_day.request" = 0x82656D40       # r3 time-of-day object, f1 target seconds (add 86400 to pass midnight), f2 game seconds per second
+"time_of_day.update" = 0x8265A428        # per-frame clock and lighting update, r3 time-of-day object
+"world.game_mode" = 0x824B75E8           # r3 world -> r3 game mode ([[world + 124] + 56]): 17 free roam, 3 inside an event (entry, race, results)
+"activities.reveal_all" = 0x829613C8     # r3 activity manager: the Treasure Map's reveal (each discount sign, barn find, speed camera, average speed zone and gas station's vtable +72); permanent, it sets activity.revealed and the saved record's collectible_state.revealed
+"activities.live" = 0x8296E780           # -> r3 nonzero while free-roam collectibles are live (free roam, and not during the first-time career); r3 is ignored
+"map_marker.create" = 0x8299BDC8         # r3 marker handle, r4 activity, r5 activity_type tag (C string: "flyer", "barnfind", ...), r6 description, v1 world position
+"map_marker.show" = 0x82995330           # r3 marker handle: puts its entity on the map and minimap when it is not there
+"map_marker.show_with" = 0x82996C98      # r3 marker handle, r4 nonzero to mark the activity changed for the map UI, r5 nonzero to add even when it is on the map
+"map_marker.remove" = 0x82996D18         # r3 marker handle: takes its entity off the map and minimap
+"flyer.smash" = 0x82972A38               # r3 discount sign (CActivityFlyers), r4 nonzero to notify: marks it smashed and swaps its marker for the collected one
+"barn_find.show_location" = 0x829573F8   # r3 barn find (CActivityBarnFind), r4 show: its exact-location marker on or off, and the collected marker once found
+"profile.from_user" = 0x8255C600         # r3 user ([[0x832DF024] + 108]) -> r3 its career profile, 0 when none
+"profile.credits" = 0x82553558           # r3 profile -> r3 credits (Main/Credits)
+"profile.set_credits" = 0x8255ED08       # r3 profile, r4 credits (clamped to 999,999,999); tells the balance's listeners (the HUD), saved with the profile
+"profile.add_value" = 0x8255E5B8         # r3 profile, r4 field path (C string, e.g. "Main/TotalWinnings"), r5 amount added to that u32 field
+"activities.all_revealed" = 0x82961450   # r3 activity manager -> r3 1 when every revealable activity with a saved record is revealed (the Treasure Map is owned); the pause map offers BUY TREASURE MAP while it is 0
+"activity.reveal" = 0x82956A20           # r3 activity: sets activity.revealed and its saved record's collectible_state.revealed once (the shared start of each activity's vtable +72 reveal)
+"treasure_map.consumed" = 0x825D6B90     # r3 CTreasureMapConsumeAssetTransaction (vtable 0x8201D920, slot +28), r4 result: 0 (Tokens consumed by the Forza token service) shows the TREASURE MAP notification and runs activities.reveal_all
+"launch_options.get" = 0x824A94B8       # -> r3 the launch-options singleton (built on first call); its developer flags are bytes
+"content.mount_marketplace" = 0x82580638 # r3 content manager, r4 user index, r5 enumerate flags: enumerates marketplace content (type 2), mounts each package as DLCRoot<n>, takes the offer ID from its media\<hex>.puboffer and ORs the package licence mask into that offer; r3 1 when the enumeration started
+"world.player_car_slot" = 0x824BB8F8     # r3 world -> r3 the player's car slot (a pointer to the car) from the world's car vector
+"world.components" = 0x8269B4F8        # -> r3 the current component-list header; no arguments; required by script.components
+"gps.set_position_action" = 0x829F5278   # r3 a 48-byte aligned descriptor: script.components at +28 and gps_action.position float4 at +32; r4/r5 ignored; queued guest calls only
+"fast_travel.enabled" = 0x826BAAC8      # r3 fast-travel manager -> r3 whether the title currently permits travel; includes scripted locks
+"fast_travel.find_road_point" = 0x828AF1B8 # r4 pointer to float4 world position -> r3 nearest road graph point; r3 input unused; requires road lookup manager
 
 # Byte offsets inside title objects, as the hooks above read them.
 [offsets]
 "script.components" = 28               # pointer to the component-list header, as returned by sub_825F6FB0
 "gps_action.position" = 32             # aligned big-endian float4; x,y,z world metres, w=0
 "gps_manager.destination_locked" = 764 # u8: a script owns the destination, so requests are rejected
-"map.nearest_road_point" = 564          # native map component: road graph point pointer, v4 +576
+"map.nearest_road_point" = 576          # native map component: road graph point pointer, v4 +576
 "map.request_fast_travel" = 426        # u8: native map update consumes the travel input
 "map.fast_travel_cost" = 444           # u32: native map's quoted cost, copied into fast-travel manager +96
 "road_point.position" = 4              # three big-endian floats, x,y,z
@@ -96,12 +96,12 @@ sha256 = "DB40DF605ADE49A6"  # prefix of the supported default.xex SHA-256
 "barn_find_state.status" = 56            # u32: 3 before it spawns, 4 spawn pending, 5 spawned with its rumour running (only then can it be discovered), 1 discovered, 0 collected
 "game.user" = 108                        # the user in the game object at [0x832DF024], as profile.from_user takes it
 "profile.values" = 32                    # the profile's value tree (Main/Credits and the other fields)
-"launch_options.nohud" = 3213            # u8 in launch_options.get's object: 1 keeps each HUD element from showing, read only when it first shows (setting it later changes nothing)
-"launch_options.allowskipvoiceover" = 4924  # u8: 1 lets A close a dialog while its voice-over plays (sub_8269BF60)
-"launch_options.noattractvideo" = 4222  # u8: 1 stops the intro replay after ~53 s idle on the title screen (sub_827A27E0)
-"launch_options.nohandofgodreset" = 4937  # u8: 1 skips the automatic off-track reset (sub_824BA660)
-"launch_options.disablephotomodecollisiondetection" = 4921  # u8: 1 lets the photo camera pass through terrain and walls (sub_8285BFE0, sub_8266F8A0)
-"profile.loaded" = 40                    # u8, set once the values are loaded; the generic accessors skip a profile without it
+"launch_options.nohud" = 3217            # u8 in launch_options.get's object: 1 keeps each HUD element from showing, read only when it first shows (setting it later changes nothing)
+"launch_options.allowskipvoiceover" = 4952  # u8: 1 lets A close a dialog while its voice-over plays (sub_8269BF60)
+"launch_options.noattractvideo" = 4238  # u8: 1 stops the intro replay after ~53 s idle on the title screen (sub_827A27E0)
+"launch_options.nohandofgodreset" = 4965  # u8: 1 skips the automatic off-track reset (sub_824BA660)
+"launch_options.disablephotomodecollisiondetection" = 4949  # u8: 1 lets the photo camera pass through terrain and walls (sub_8285BFE0, sub_8266F8A0)
+"profile.loaded" = 44                    # u8, set once the values are loaded; the generic accessors skip a profile without it
 "car.dynamics" = 11664                   # the car's ICarDynamics (vtable 0x8223759C); the dynamics.* offsets are from it
 "dynamics.engine_angvel" = 324           # f32 engine speed in rad/s (x 9.5493 = RPM)
 "dynamics.redline_angvel" = 452          # f32 rad/s; the dashboard shift light comes on at 0.9 x this
@@ -113,9 +113,9 @@ sha256 = "DB40DF605ADE49A6"  # prefix of the supported default.xex SHA-256
 "dynamics.abs_assist" = 3436             # s32, the ABS assist setting; the ABS model runs while it is set
 "dynamics.controls" = 3904               # the car's controls as built from the player's input (sub_82487650): f32 gas +0, brake +4, steer +8 (-1 to 1), clutch +12, handbrake +16
 "dynamics.wheels" = 3936                 # four wheel blocks, 0 and 1 front, 2 and 3 rear
-"dynamics.wheel_stride" = 1024
+"dynamics.wheel_stride" = 1040
 "wheel.speed" = 12                       # f32 wheel rotation speed in rad/s
 "wheel.surface_index" = 337              # u8 index into the physics surface table
 "wheel.norm_slip_ratio" = 496            # f32 smoothed slip ratio over the tyre's peak: past +1 spinning, past -1 locking (along the car's forward axis)
 "wheel.norm_slip_angle" = 520            # f32 smoothed slip angle over the tyre's peak
-"wheel.contact" = 796                    # u8, nonzero while the wheel touches the ground
+"wheel.contact" = 800                    # u8, nonzero while the wheel touches the ground

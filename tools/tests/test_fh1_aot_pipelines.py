@@ -75,5 +75,39 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(data[-aot.PORTABLE:], description(1, 2, 5))
 
 
+class PureAotPrecompileTests(unittest.TestCase):
+    def test_stored_accepts_aot_list_plus_driver_pipeline_cache(self):
+        import pinyon_shaders as shaders
+
+        with tempfile.TemporaryDirectory() as name:
+            cache = Path(name) / "cache"
+            shareable = cache / "shaders" / "shareable"
+            shareable.mkdir(parents=True)
+            self.assertEqual(shaders.stored(cache), [])
+            # AOT list alone is not enough until the driver binary cache exists.
+            (shareable / shaders.AOT_FILE).write_bytes(b"XEAO")
+            self.assertEqual(shaders.stored(cache), [])
+            driver_cache = cache / "shaders" / "4D5309C9.vkpipelinecache.10DE_00002704_00000001.bin"
+            driver_cache.write_bytes(b"vkcache")
+            self.assertEqual(shaders.stored(cache), [driver_cache])
+
+    def test_precompile_completed_detects_structured_event(self):
+        import pinyon_shaders as shaders
+
+        with tempfile.TemporaryDirectory() as name:
+            state = Path(name) / "state"
+            logs = state / "logs"
+            logs.mkdir(parents=True)
+            (logs / "session.jsonl").write_text(
+                json.dumps({"event": "fh1.aot_precompile.complete", "pipelines": "5215",
+                            "elapsed_ms": "12345"}) + "\n",
+                encoding="utf-8",
+            )
+            done = shaders.precompile_completed(state)
+            self.assertIsNotNone(done)
+            self.assertEqual(done["pipelines"], "5215")
+            self.assertEqual(done["elapsed_ms"], "12345")
+
+
 if __name__ == "__main__":
     unittest.main()

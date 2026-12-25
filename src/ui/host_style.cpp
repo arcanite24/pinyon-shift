@@ -16,6 +16,32 @@ namespace {
 
 // Logical size of body text; the SDK scales logical units by the window DPI.
 constexpr float kFontLogicalSize = 16.0f;
+constexpr float kMonoFontLogicalSize = 13.5f;
+
+ImFont* g_debug_mono_font = nullptr;
+
+std::vector<std::filesystem::path> MonoFontCandidates() {
+  std::vector<std::filesystem::path> candidates;
+#if defined(_WIN32)
+  std::filesystem::path fonts = "C:\\Windows\\Fonts";
+  if (const auto windows_directory = platform::EnvironmentPath("WINDIR")) {
+    fonts = *windows_directory / "Fonts";
+  }
+  candidates.push_back(fonts / "consola.ttf");
+  candidates.push_back(fonts / "lucon.ttf");
+  candidates.push_back(fonts / "cour.ttf");
+#elif defined(__APPLE__)
+  candidates.push_back("/System/Library/Fonts/Supplemental/Courier New.ttf");
+  candidates.push_back("/Library/Fonts/Courier New.ttf");
+#elif defined(__ANDROID__)
+  candidates.push_back("/system/fonts/DroidSansMono.ttf");
+#else
+  candidates.push_back("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf");
+  candidates.push_back("/usr/share/fonts/TTF/DejaVuSansMono.ttf");
+  candidates.push_back("/usr/share/fonts/dejavu/DejaVuSansMono.ttf");
+#endif
+  return candidates;
+}
 
 std::vector<std::filesystem::path> SystemFontCandidates() {
   std::vector<std::filesystem::path> candidates;
@@ -59,6 +85,8 @@ void ConfigureHostFonts(ImFontAtlas* atlas, float dpi_scale) {
       0x20A0, 0x20CF,  // Currency symbols
       0,
   };
+  g_debug_mono_font = nullptr;
+  bool loaded_ui_font = false;
   for (const auto& path : SystemFontCandidates()) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) {
@@ -79,10 +107,33 @@ void ConfigureHostFonts(ImFontAtlas* atlas, float dpi_scale) {
     ImGui::GetIO().FontDefault = font;
     REXLOG_INFO("Host UI font {} at {} px (DPI scale {})", rex::path_to_utf8(path.filename()),
                 kFontLogicalSize, dpi_scale);
-    return;
+    loaded_ui_font = true;
+    break;
   }
-  REXLOG_WARN("No host UI font found; dialogs keep the SDK debug font");
+  if (!loaded_ui_font) {
+    REXLOG_WARN("No host UI font found; dialogs keep the SDK debug font");
+  }
+  for (const auto& path : MonoFontCandidates()) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) {
+      continue;
+    }
+    ImFontConfig config;
+    config.OversampleH = 2;
+    config.OversampleV = 1;
+    ImFont* mono = atlas->AddFontFromFileTTF(rex::path_to_utf8(path).c_str(),
+                                             kMonoFontLogicalSize * dpi_scale, &config,
+                                             kGlyphRanges);
+    if (!mono) {
+      continue;
+    }
+    mono->Scale = 1.0f / dpi_scale;
+    g_debug_mono_font = mono;
+    break;
+  }
 }
+
+ImFont* DebugMonospaceFont() { return g_debug_mono_font; }
 
 void ConfigureHostStyle(ImGuiStyle& style, rex::ui::Style& ui_style) {
   // Festival palette: charcoal panels, white text, orange accents with a

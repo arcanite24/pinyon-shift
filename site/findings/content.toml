@@ -25,28 +25,37 @@ how = """Read-only survey of the tables; a patched database merged in free roam;
 confidence = """confirmed"""
 note = """Car and upgrade prices, the Autoshow recommendation and `IsUnicorn` edits have been tried in game; payouts, the XP curve and wristband points are read from the schema (`festival_pacing` changes them but no route has finished a race with it yet)."""
 issue = """#478, #491, #895"""
-source = """docs/NATIVE_PORT_BACKLOG.md Where the code stands, NP-10.2; docs/FEATURE_BACKLOG.md FB-12, FB-12.2, FB-12.3, FB-12.16; docs/TITLE_UPDATE_V4_BACKLOG.md What v4 adds"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md Where the code stands, NP-10.2; docs/FEATURE_BACKLOG.md FB-12, FB-12.2, FB-12.3, FB-12.16; docs/TITLE_UPDATE_V4_BACKLOG.md What v4 adds"""
 
 [[finding]]
 group = """Game database"""
 base = """GameTunableSettings.ini, PhysicsSettings.ini, AIOpenWorld.xml"""
 v4 = """same"""
 name = """tunable settings and traffic density"""
-what = """The game's `.ini` tunables (`GameTunableSettings.ini`, `PhysicsSettings.ini`) are plain Section/Key value pairs. Free-roam traffic density comes from `AIOpenWorld.xml`; emptying it removes the traffic."""
+what = """The game's `.ini` tunables (`GameTunableSettings.ini`, `PhysicsSettings.ini`) are plain Section/Key value pairs. Free-roam traffic density comes from `AIOpenWorld.xml`; emptying it removes the traffic. Its `Density` ids are the `traffic_density` tags of the road graph (`colorado.nav`), each with a min and max scaled by a time-of-day factor, a speed in mph and optional spawn distances; `GlobalRegistry.xml` holds the `AI/Traffic` and `AI/Spawning` tunables (population caps, spawn distances and intervals, speeds, avoidance). See the world records "road graph (colorado.nav)" and "traffic population"."""
 how = """Merging edited members into the game files and driving in free roam."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md Where the code stands, NP-10.2"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md Where the code stands, NP-10.2"""
+
+[[finding]]
+group = """Game database"""
+base = """media/db/gamedb.slt"""
+name = """car physics columns resolve for every car"""
+what = """Each of the 240 distinct car models (250 merged `Data_Car` rows) resolves every physics link: one `IsStock = 1` row in each `List_Upgrade*` table it uses, and every torque-curve, spring-damper, anti-roll, tyre-compound, friction-curve and aero ID present. Stock cars: 39 single turbo, 31 twin turbo, 18 with `List_UpgradeEngineDSC` and 1 with `List_UpgradeEngineCSC`; 152 rear-wheel, 57 all-wheel and 31 front-wheel drive; every suspension type 0; no CVT; `Data_Motor` empty. Stock brakes, springs and anti-roll bars are `Level` 1, other stock parts level 0, so stock parts are found by `IsStock`."""
+how = """Read-only join over `.local/re/cars/db/merged.slt`."""
+confidence = """confirmed"""
+source = """docs/specs/CAR_PHYSICS.md"""
 
 [[finding]]
 group = """Game database"""
 base = """.str string tables, _&N in name columns"""
 v4 = """same"""
 name = """localized string tables"""
-what = """Database name columns refer to text as `_&N`, where N = (table hash << 16) | a 16-bit key in that table's `.str` (`List_CarMake` is `0x3323`); the table hash is the same 16-bit hash as a string key, taken of the table's name (Files and formats). DLC packs ship whole replacement tables rather than additions."""
-how = """Reading the database and string tables; our string override can only replace keys already in all three parts."""
+what = """Database name columns refer to text as `_&N`, where N = (table hash << 16) | a 16-bit key in that table's `.str` (`List_CarMake` is `0x3323`); the table hash is the same 16-bit hash as a string key, taken of the table's name (Files and formats). DLC packs ship whole replacement tables rather than additions. Sources load disc, then v4 `media.zip` `stringtables/<lang>/` (35 tables, 9 new), then the packages' `StringTables_pri_<q>` in ascending q; package tables are cumulative, so the highest q wins (q 2,850 or 2,650; 2,750 for `Livery_Decals`). Resolved: 4,878 of 4,878 disc references, 5,498 of 5,501 in v4 merged with the 21 official packs (all 250 `Data_Car` DisplayName and ModelShort); two `RallyWristbandLevels.Name` and one `Livery_Decals.DisplayName` resolve nowhere (negative result)."""
+how = """Reading the database and string tables; our string override can only replace keys already in all three parts; 2026-11-21 census `tools/re/stringtables.py stats`. Whole-table and per-key override give identical results on the reference install."""
 confidence = """confirmed"""
 note = """The XE mod writes plain text into 141 of 175 new `Data_Car.DisplayName` rows, so plain names probably display too (not tried here)."""
-source = """docs/REVERSE_ENGINEERING.md@fc1751fe2a38 Custom content"""
+source = """docs/REVERSE_ENGINEERING.md@fc1751fe2a38 Custom content; docs/formats/STRINGTABLES.md"""
 
 [[finding]]
 group = """Game database"""
@@ -91,12 +100,24 @@ source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Custom content"""
 
 [[finding]]
 group = """Cars"""
-base = """Autoshow make grid"""
+base = """0x8204D230, 0x8204D1C8 (make list); 0x8204BE80, 0x8204BE5C (car list)"""
+v4 = """0x8205DE90, 0x8205DE28 (make list); 0x8205C954, 0x8205C930 (car list)"""
 name = """make list query"""
-what = '''The Autoshow's make grid comes from one SQL query in the executable: makes that have a selectable, visible, non-unicorn car, sorted by name, with the logo `Manufacturer_Logos_I\L_MAN_<IconPathBase>_Logo.tga`. There is no hard-coded make list, so DLC-only makes appear once their cars are owned.'''
-how = """Executable strings."""
+what = '''The Autoshow's make grid comes from one SQL query in the executable: makes that have a selectable, visible, non-unicorn car, sorted by name, with the logo `Manufacturer_Logos_I\L_MAN_<IconPathBase>_Logo.tga`. There is no hard-coded make list, so DLC-only makes appear once their cars are owned. The make count joins `Drivable_Data_Car` to `PowerTrains` and filters `IsUnicorn=0 AND IsCarVisible(ModelId) AND IsSelectable=1`, ordering by `DisplayName COLLATE LOCALIZED_NOCASE`. On screen it is a one-row carousel: the all-affordable entry first, then the makes (57 with the 21 official packages); D-pad right moves one make. A opens the make's car list, a second query on `Drivable_Data_Car` with the same three filters but no powertrain join, ordered `ClassID, PerformanceIndex`; it is also a one-row carousel. `ModelId` equals `Id` in every row of the merged database.'''
+how = """Executable strings (the queries are split across two strings each); the SQL trace (`PINYON_SHIFT_DLC_SQL_TRACE`) of an M1 pilot route on v4 printed both queries as run; pilot routes reached American Motors at make 2, Abarth at 0 and Lancia at 30, and the third Lancia (037 Stradale) at list place 2, as predicted from the database."""
 confidence = """confirmed"""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Custom content"""
+source = """docs/formats/AUTOSHOW_REFERENCE.md Selecting a car; tools/re/car-list.py; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Custom content"""
+
+[[finding]]
+group = """Cars"""
+base = """Data_Car merged with v4 and DLC merge databases"""
+v4 = """same"""
+name = """M1 car denominator"""
+what = """With the 21 official packages on v4 the merged database has 250 car rows and 240 distinct models. 200 are in the Autoshow under 57 makes (127 base, 10 base rows sold through a DLC offer, 5 v4 Rally rows, 58 package rows); 16 are unicorns (garage only); 10 are v4 Rally event-only twins of a selectable model; 23 are base rows that are drivable but not selectable (traffic, a placeholder and four showcase variants); 1 is not entitled (Rally's Season Pass Focus SVT). v4's update `media.zip` carries no car archives: the five selectable v4 cars draw from the Rally Expansion Pack. 40 rows have model files both on the disc and in a package. A v4 database mod that clears `IsUnicorn` lists all 16 unicorns in the Autoshow at the places the stock order predicts (class, performance index, ID; Plymouth becomes a 58th make), each with a price and the normal showroom. Setting `IsSelectable` on the 23 non-selectable rows and adding an offer mapping for the Focus SVT list the rest; the showroom draws the four showcase/intro variants, the placeholder and the Focus as whole cars and the 18 traffic rows broken (stubs, a stand-in or a box), so 222 of the 240 models have a showroom reference."""
+how = """`tools/re/car-list.py` over the disc database, v4's copy and each package's merge database, merged whole rows by key in priority order; the screen of each row derived from the Autoshow queries and the offer rule; checked against the live entitlement trace of an M1 pilot run. Unicorns: one route of all 16 on a seed copy with the mod (2026-11-20); every list capture named the predicted car and every frame dump drew its model."""
+confidence = """confirmed"""
+note = """Which copy the game loads when a model exists both on the disc and in a package is not established. The community UDLC package would add 113 rows and is left out."""
+source = """docs/formats/AUTOSHOW_REFERENCE.md The cars; tools/re/car-list.py"""
 
 [[finding]]
 group = """Cars"""
@@ -118,6 +139,16 @@ how = """Archive listing of one car."""
 confidence = """confirmed"""
 issue = """#496"""
 source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems"""
+
+[[finding]]
+group = """Cars"""
+base = """sub_82BE99D0, sub_824CBC38, sub_82BE1880, sub_82BDF830, sub_82D1D980, sub_82D25BB8, sub_82D25778, sub_82D32450, sub_82D27618, sub_82D324C8, sub_82D2CC38, sub_82D2CD20, sub_82D2C718, sub_82DAB168, sub_82D969D8, 0x82006C00"""
+v4 = """sub_82BDF830 -> sub_82C9EB88, sub_82D32450 -> sub_82DF45C0, sub_82D969D8 -> sub_82E58D88"""
+name = """vehicle damage difficulty (EDamageDifficulty), List_DamageModDef, 7 mechanical zones, and 8-family detach whitelist"""
+what = """`EDamageDifficulty` (`0x82006C00`) has 3 modes: `0 = Cosmetic` (`GetMaxMechanicalDamage()` `sub_82D1D980` returns `0.0`; visual deformation/detachment still run), `1 = Limited` (`cap = 1.0`, `sub_82D25BB8` halves `ModFullDamage` toward `ModZeroDamage` via `severity_scale = 0.5`, sputter halved to `0.5/s`, no over-rev), and `2 = Simulation` (`severity_scale = 1.0`, sputter `1.0/s` with `0.08 s` cut above `0.3` engine damage in `sub_82D2CD20`, `+0.3/s` over-rev engine damage past `redline + 150 RPM` in `sub_82D2CC38`). `List_DamageModDef` (`11` rows queried by `DamageModName` via `sub_82BE99D0`; `List_UpgradeBrakes`/`SpringDamper` `DamageModDefID` columns unused) converts MPH impact thresholds via `* 0.44704` (`sub_82D25BB8`). `sub_82D27618` builds 7 axis-aligned 3D falloff boxes (`Center`, `Front`, `Rear`, `4 wheels`); `sub_82D324C8` computes `min(w_x, w_y, w_z)`, routes `Engine`/`Clutch` to Front or Rear by engine placement (`car+4096`), locks `Steering` pull sign to `impact_local.x > 0`, and updates the 21-channel mechanical damage state (`sub_82BDF830`, `sub_82D25778`, `sub_82D32450`). `DamageDiffSettings` (`sub_824CBC38`) is queried only for rollover flags (`AllowDetachWheel*` unused). `sub_82DAB168` restricts part detachment strictly to 8 part families (`bumperF`, `bumperR`, `mirrorL`, `mirrorR`, `wing`, `exhaust`, `exhaustL`, `exhaustR`); `sub_82D969D8` classifies part damage categories (including `7` side/rear glass and `8` front windshield)."""
+how = """SQLite inspection of `gamedb.slt` (`List_DamageModDef`, `DamageDiffSettings`), `PhysicsSettings.ini` (`sub_82BE1880`), `surfaceTypes.xml` (`CarDamageScalar`), and full generated PPC trace of `CCarDynamics` and `CCarPresentation` damage handlers."""
+confidence = """confirmed"""
+source = """docs/specs/VEHICLE_DAMAGE.md"""
 
 [[finding]]
 group = """Cars"""
@@ -181,6 +212,104 @@ how = """Buy-car and drive routes from pinned seeds (id 1700 cloned from the XKR
 confidence = """confirmed"""
 issue = """#496"""
 source = """tools/build-mod-archives.py collect_new_archives; docs/MODDING.md New cars from existing models"""
+[[finding]]
+group = """Cars"""
+base = """media/wheels/<MediaName>.zip, audio/cars/CarModelTuning.zip <MediaName>_CMT.xml, audio/cars/Engines/EngineTuning.zip <MediaName>_ET.xml"""
+v4 = """same"""
+name = """a car's wheels and sound tuning by media name"""
+what = """Besides `media/cars/<MediaName>.zip`, the game finds a car's wheel model archive and its two sound tuning files by media name. A clone under a new media name opened `media/wheels/<MediaName>.zip` (the donor's archive with its members renamed), and with copies of the donor's `_CMT.xml` and `_ET.xml` under its own name its engine was 4.4 dB louder: engine-only RMS 0.043 and 0.046 with them, 0.026 and 0.028 without (two runs each). Without the tuning files the engine plays at much lower default levels."""
+how = """The runtime file log of a drive route (#496, AC AMG GT3 on the Ascari KZ1R, 2026-11-06); the `fh1-free-roam-audio` route with every mix category but the engine at 0, with and without the tuning files in the mod."""
+confidence = """confirmed"""
+issue = """#496"""
+source = """branch feat/ac-car-inspect tools/ac_car_mod.py write_media_files, docs/AC_CARS.md ACC-5, ACC-6"""
+
+[[finding]]
+group = """Cars"""
+base = """Data_CarBody ModelFrontStockRideHeight, ModelRearStockRideHeight, BottomCenterWheelbasePosZ; Physics/MAXData.xml"""
+v4 = """same"""
+name = """where a car model's wheels are"""
+what = """In a car's carbins (y up, the body's floor near y = 0), the wheel centres sit at the tyre radius (from `Data_Car`'s tyre width, aspect and rim size) less the model's stock ride height (`Data_CarBody`), per axle, and the axles' midpoint is at `BottomCenterWheelbasePosZ`. These fit the cars' wheel arches (arch top 3-8 cm above the tyre on the Skyline R34, SLS and KZ1R). The ride heights and wheelbase in the car archive's `Physics/MAXData.xml` do not always match: the KZ1R's are 0.19 m and 2.57 m against 0.123 m and 2.64 m in the database, and they would put the RUF Yellowbird's tyres into its arches."""
+how = """Comparing the database values with the lowest outer-panel vertex over each axle in seven cars' `_lod0` models; an AC AMG GT3 placed on the KZ1R from the database sat on its wheels in the Autoshow and in free roam (#496, 2026-11-06)."""
+confidence = """probable"""
+issue = """#496"""
+source = """branch feat/ac-car-inspect tools/ac_car_body.py DonorGeometry, tools/ac_car_mod.py donor_geometry; docs/formats/CARS.md"""
+
+[[finding]]
+group = """Cars"""
+base = """carbin techniques taillight2S, taillightst, head_light, window"""
+v4 = """same"""
+name = """car lamp and glass techniques"""
+what = """Base cars draw their lamps and glass with their own techniques, in their own parts: brake and tail lenses with `taillight2S` or `taillightst` (in `taillightL`/`R`), headlamps with `head_light`, `hidhead`, `oldhead` or `fullbeam` (in `headlightL`/`R`), side and rear windows with `window` (tinted, see-through), lamp covers with `detail_glass_red`, `_amber` or `_clear`. A lamp drawn with `taillight2S` inside the `body` part lights up red when the car brakes, taking its colour from the atlas point it samples. Which techniques a car has varies: the KZ1R has `taillight2S` but no `taillightst`."""
+how = """Listing the parts and techniques of base cars' carbins; an AC AMG GT3 on the KZ1R braking in free roam, its brake lamps on a red atlas cell (#496, 2026-11-06)."""
+confidence = """confirmed"""
+issue = """#496"""
+source = """branch feat/ac-car-inspect tools/ac_car_body.py fh1_techniques, RED_LAMPS; docs/formats/CARS.md"""
+note = """Unlit, the same lamps look pale in daylight; the shader's unlit colour was not traced. Inside the `body` part, `black` draws a lamp texture nearly black and `window` tints a lamp cover dark, so converted headlamps are drawn as `chrome` behind `detail_glass_clear` (GT40, F40 and R34 in the Autoshow, 2026-11-06). `window` drawn in the `body` part is dark and has no reflections; in a glass part (`glassF`) it looks like the stock car's windscreen, sampling the same texel (white, alpha 0). Mid-engined cars put a `window` part flat over the engine deck: the F40 Competizione's `lexanR` and the F50's `glassR` (1,310 and 2,239 LOD0 vertices), which brighten the dark deck behind them by 6 to 15 levels in the Autoshow references (2026-11-20)."""
+
+[[finding]]
+group = """Cars"""
+base = """CarPartPositions (10 rows a car)"""
+v4 = """same"""
+name = """wheel centres in CarPartPositions"""
+what = """`CarPartPositions` rows (`ID` = car id x 1000 + n, `Ordinal` = car id, `PartId`, `PartPosX`/`Y`/`Z`) with `PartId` 5 to 8 are a car's wheel axle positions in the body frame, +Z forward like the lamp points: 5 left front, 6 right front, 7 right rear, 8 left rear (left at -x). Their z is the drawn wheel's z, negated into the model frame, within 2.6 mm. Their x and y are not the drawn centres: over the 240 cars 321 of the 960 rows are more than 1 cm off the track rule in x and 249 in y (133 cars), up to 7.4 cm; the drawn centre comes from the track and tyre size (record "wheel and tyre models in the showroom"). Rows 0 to 3 look like lamp positions and rows 4 and 9 driver or steering points. All 250 rows of the database merged with v4 and the 21 packages have the four wheel rows; the table has no unique key, so a whole-row merge leaves identical duplicates for 37 cars."""
+how = """Wheel draws of 11 Autoshow frame dumps (44 wheels) against the rows; all 240 cars' rows against the track rule (2026-11-19)."""
+confidence = """confirmed"""
+source = """docs/formats/CARS.md Wheels; shift-engine docs/SPEC_QUESTIONS.md Q9"""
+note = """Rows 0-4 and 9 are a guess. Corrects the earlier reading (+Z rear, 5 left rear), which the engine's Abarth 500 and 595 captures showed reversed."""
+
+[[finding]]
+group = """Cars"""
+base = """Data_Car stock ride heights, Data_CarBody.BottomCenterWheelbasePosY"""
+v4 = """same"""
+name = """car model pose in the showroom"""
+what = """The car model is drawn in the body frame: z mirrored, lifted by the mean of `Data_Car.FrontStockRideHeight` and `RearStockRideHeight` less `Data_CarBody.BottomCenterWheelbasePosY` (the `Data_CarBody` row is car id x 1000; all 240 cars have one), and pitched by atan((rear - front ride height) / `ModelWheelbase`)."""
+how = """The model-to-body vertex constants of 11 Autoshow frame dumps against the tables (2026-11-19)."""
+confidence = """confirmed"""
+source = """docs/formats/CARS.md Wheels"""
+
+[[finding]]
+group = """Cars"""
+base = """Data_Car.StockWheelID, List_Wheels.MediaName, media/wheels/TireA-C"""
+v4 = """same"""
+name = """wheel and tyre models in the showroom"""
+what = """`Data_Car.StockWheelID` names a `List_Wheels` row whose `MediaName` is the wheel archive (the car's own name on 172 of 176 base cars). Each wheel draw carries the axle's rim radius (`WheelDiameterIN` x 0.0254 / 2) and tyre outer radius (rim radius plus width x aspect) from `Data_Car`. Rims are never scaled radially: 160 of the 240 stock rims carry a LOD0 morph target in the damage block (140 of them a 14-inch design morphed to about 24 inches), drawn at weight (D - 14) / 10 for a D-inch wheel; the other 76 are drawn as authored. The tyre models (`TireA`-`C`, one geometry) carry two morph targets, one raising the inner radius at the same weight as the rim and one raising the outer radius at weight (outer radius - 0.2850) / 0.1301. The rim is scaled across by the axle's tyre width over its design width (two floats of the wheel model's header), the tyre by that scale times the rim's width. The wheel centre in the body frame is x = +-(the axle's `ModelFrontTrackOuter` or `ModelRearTrackOuter` - tyre width) / 2, y = tyre outer radius, z = the `CarPartPositions` row's z. Right wheels are the model turned half a turn about y, not mirrored."""
+how = """Vertex-shader constants and decoded morph targets of the wheel draws in 11 Autoshow frame dumps (15 cars, 30 axles) against `Data_Car`; a census of all 240 stock wheel models (2026-11-19)."""
+confidence = """confirmed"""
+source = """docs/formats/CARS.md Wheels; shift-engine docs/SPEC_QUESTIONS.md Q3, Q10"""
+note = """Which of `TireA`-`C` a car draws does not matter for shape (same geometry); the XKR-S drew `TireC`. `CarTrackOffsets` (54 cars), `WheelNormOffsets` and `WheelExceptions` were not on any measured car. A tyre flattening term is zero in every showroom dump. Six models have their own tyre set `Tire<A-C><MediaName>`: the SVT Raptor (disc), its LCE and HALO versions, the H1 Alpha Open Top, the Wrangler and the FJ Cruiser (DLC packages). A car with its own set draws `TireA<MediaName>`, every other car the shared tyre: the FJ Cruiser's frame dump has 24 tyre draws reading `TireATOY_FJCruiser_12`, the HPD Fit's 24 read the shared tyre; 6 of 240 models draw their own. `sub_82DA5558` (base) builds the tyre path from `tire`, a letter by level (`a` below 2, `b` at 2, `c` above) and, under a flag, the media name; that the flag is the archive's presence is inferred. A per-car tyre is sized by the shared rule (the FJ Cruiser's dump: wB 0.2, wA 0.8996, lateral scale = rim scale × rim x extent, centre at the outer radius 0.402 m); its own targets decide the shape: the FJ Cruiser's target A equals its base, so its outer radius stays at the modelled 0.401 m (2026-11-20)."""
+
+[[finding]]
+group = """Cars"""
+base = """0x82043FBC (affordable filter), 0x8204BD10 (any affordable car), 0x820179C8 (BaseCost by id)"""
+v4 = """0x820350B4, 0x8205C710, 0x8201E68C"""
+name = """Autoshow price and the affordable list"""
+what = """The Autoshow prices a car at `Data_Car.BaseCost` in credits. Discount signs do not lower it: on a v4 save with `UpgradeDiscount` 85 the XKR-S (1496) showed and confirmed "120,000 Cr or 3 Tokens", its `BaseCost`, with "Available" equal to the player's credits. The make carousel's first entry lists the listed cars whose value is at or below the credits (`CarValue <= credits`, where the Autoshow's `CarValue` is `BaseCost`); a separate query only asks whether any selectable car is that cheap, for the no-affordable-car message. Token prices came from the online service: v4's `ContentRestrictions` (with a `TokenCost` column) is empty, and a car repriced to 1,000 Cr showed 1 token."""
+how = """Captures of the v4 probe Autoshow route (showroom and buy confirmation) against the database and that route's profile, exported offline (`UpgradeDiscount` 85, 2026-11-20); executable query strings."""
+confidence = """confirmed"""
+note = """One car checked for the sign discount; the token rule is not recoverable offline and the engine shows credits only."""
+source = """docs/specs/AUTOSHOW_PAINT.md Price"""
+
+[[finding]]
+group = """Cars"""
+base = """0x8204D3B4 (tutorial list filter)"""
+v4 = """0x8205E008"""
+name = """Autoshow tutorial list"""
+what = """One Autoshow car-list query restricts the list to cars 1323 and 1009 with the usual visibility filters, sorted by class and index: the two cars the festival's opening offers as a first purchase. The reference save owns 1009 as its third garage row."""
+how = """Executable query strings; the reference save's garage."""
+confidence = """probable"""
+source = """docs/specs/AUTOSHOW_PAINT.md The tutorial list"""
+
+[[finding]]
+group = """Cars"""
+base = """0x8204D640, Rewards_ShowroomUnlocks"""
+v4 = """0x8205E3C8"""
+name = """showroom unlock rewards name no car"""
+what = """A car-list query leaves out the cars of `Rewards_ShowroomUnlocks`, but its two rows (unlocks after 24 and 10 completions) name car ids that no database defines: not the disc's, not v4's, not any of the 21 packages'. The filter removes nothing, so no Autoshow car is locked by progress through it."""
+how = """The table in the disc, v4 and merged databases against `Data_Car`; executable query strings."""
+confidence = """confirmed"""
+negative = true
+source = """docs/specs/AUTOSHOW_PAINT.md Which cars are listed"""
+
 # --- Upgrades, colours and liveries ---------------------------------------
 
 [[finding]]
@@ -192,6 +321,50 @@ what = """There are 46 part types, fixed by an enum in the code. Rims (736, 112 
 how = """Reading the database."""
 confidence = """confirmed"""
 source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Custom content"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """Combo_Colors"""
+v4 = """same"""
+name = """a car's factory colours"""
+what = """A car's factory colours are its `Combo_Colors` rows: `ID` = car id x 1000 + n, `Ordinal` = the car id, `Sequence`, `Metallic`, `RGB` (r << 16 | g << 8 | b), `BaseTexture`/`DamageTexture` and a `ColorClassId` (`List_ColorClass`). The showroom offers one swatch a row: a clone given seven rows in place of its donor's one listed seven colours."""
+how = """Read-only survey; an Autoshow route with a converted car whose rows a `db/` script replaced (#496, 2026-11-06)."""
+confidence = """confirmed"""
+issue = """#496"""
+source = """branch feat/ac-car-inspect tools/ac_car_mod.py colours_sql; docs/formats/CARS.md"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """Combo_Colors.RGB, Data_Car.CaliperRGBFront (shader constants)"""
+v4 = """same"""
+name = """paint and caliper colours in the shader"""
+what = """In the showroom the exterior techniques receive the car's colour as a pixel-shader constant equal to its `Combo_Colors` RGB, each channel / 255, converted from sRGB to linear; the constant is 0 on other techniques. The caliper draws receive `Data_Car.CaliperRGBFront` / 255 unconverted. The body technique samples atlas texels with alpha 0 at 97 % of its vertices, `black`, `frame` and `plastic2` alpha 255."""
+how = """Frame dump of the stock XKR-S in the Autoshow against its sequence-1 colour row and its caliper colour; alpha sampled at the vertices of 20 cars' LOD0 models (2026-11-19)."""
+confidence = """probable"""
+source = """docs/formats/CARS.md; tools/re/car-formats.py"""
+note = """Confirmed for one car with a non-metallic colour and equal front and rear caliper colours; metallic, two-tone and stripe terms are not traced."""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """Combo_Colors_Exceptions, Combo_Colors.BaseTexture"""
+v4 = """same"""
+name = """factory stripes and stripe-coloured parts"""
+what = """A factory stripe or decal is in the car's body atlas: texels with alpha 0 take the paint, texels with alpha 255 keep the texel colour, and where a colour row has a `Combo_Colors_Exceptions` row (`Ordinal` = car, same `Sequence`) with `HasStripe` 1, the exterior draws also receive `ColorStripe` (sRGB to linear, like the paint), which tints the white alpha-255 texels. The Abarth 500's ABARTH side stripe and its mirror caps (the cockpit model's `mirrorL`/`mirrorR` parts, technique `body`, all 524 sampled texels white at alpha 255) are such texels; its first row's stripe colour is red. A `BaseTexture` such as `nodamage_noStripe` names an atlas where the stripe texels have alpha 0, so they take the paint. `HasColor2` is never set: there is no second paint colour on factory cars. Glass draws receive no paint (the constant is 0) and do not sample the body atlas."""
+how = """Pixel-shader constants of the Abarth 500's Autoshow frame dump against its exception row; atlas texels sampled at the vertices of each technique; a diff of its two atlases; counts over the merged database (2026-11-19)."""
+confidence = """probable"""
+source = """docs/formats/CARS.md Paint"""
+note = """The stripe constant was matched on one car; the blend at intermediate alpha and the value cars without an exception receive are not traced. 674 exception rows on 61 cars (661 with `HasStripe`), 21 of the 250 merged first colour rows have a stripe; 229 colour rows on 30 cars name another atlas. A stripe can look another colour in the references: the Challenger SRT8 392's white row has a near-black `ColorStripe` (23, 25, 25) and black stripe texels, and its blue hood and roof stripes are the showroom's blue light on a dark gloss (no blue texel in its atlases; its vertical stripes stay dark; other dark cars show the same blue, 2026-11-20)."""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """0x8201A4D8, 0x82009650, 0x82071F70 (Combo_Colors query strings)"""
+v4 = """0x820213B0, 0x8200F778, 0x820811C8"""
+name = """Autoshow showroom colour"""
+what = """The Autoshow showroom shows a car in its factory colour with the lowest `Combo_Colors.Sequence`: the first swatch of the colour bar is highlighted and the body matches it (American Motors Javelin-AMX orange, Abarth 595 esseesse white, Lancia 037 Stradale red, each the car's sequence-1 row). The executable holds three colour queries: the lowest sequence of a car, five random colours, and every colour of a car by sequence with its RGB and metallic flag."""
+how = """Executable strings; three M1 pilot routes on v4 compared with each car's `Combo_Colors` rows."""
+confidence = """probable"""
+note = """Which query the showroom runs was not caught: the SQL trace of the pilot routes logged the list queries but no `Combo_Colors` query. Three cars, all with a non-metallic first colour."""
+source = """docs/formats/AUTOSHOW_REFERENCE.md Paint colour"""
 
 [[finding]]
 group = """Upgrades, colours and liveries"""
@@ -215,12 +388,32 @@ source = """src/pinyon_shift_runtime_hooks.cpp PinyonShiftRequireTyrePhysicsReco
 
 [[finding]]
 group = """Upgrades, colours and liveries"""
+base = """List_PartsStrings, List_UpgradeCarBody*.PartsStringId, List_UpgradeRearWing.PartsStringId, Shared/CarPartAttributes.xml, 0x821416AC (PartsString query string)"""
+name = """stock body parts in the showroom"""
+what = """A car's models hold every body-kit variant of a slot as separate overlapping parts named by family and letter (`bumperFa`, `bumperFp`, `skirtLj`, `wingl`, `bumperFrace`). The upgrade tables (front and rear bumper, side skirt, hood by `CarBodyID`, rear wing by car id) select one through `PartsStringId` into `List_PartsStrings` (136 strings, letters `a`-`z`, race parts, `cagerace`, `-seatL`/`-seatR`). The showroom draws only the parts the car's `IsStock` = 1 rows name and hides every other letter and race part; exhausts, which no table names, show letter `a`; a stock part the model lacks or holds only as a stand-in leaves the slot empty, no other letter takes its place. Stock rows name letter `a` on all but two of the 250 merged rows (`VW_IECorrado_95` and the v4 rally `SUB_WRXSTi_05` row 1626, which also has a stock roll cage); so the rule is per car id, not per model. `CarPartAttributes.xml` lists the same families as default parts with a `#` letter placeholder and a list of non-upgradeable parts."""
+how = """Database; part census of the 240 models; which parts 16 Autoshow frame dumps drew, by the box offset and half-extent constants of each part draw: 165 variant and seat parts agree with the rule, none disagrees; M1 reference sheets of the six cars that failed on kits and of six passing cars that change (2026-11-20)."""
+confidence = """confirmed"""
+source = """docs/formats/CARS.md Stock parts; tools/re/car-stock-parts.py"""
+note = """The first M1 build hid only letters b-h after a real earlier letter, so it drew kits after `h` over the stock part (RX-8 Mazdaspeed, Supra, Celica ST185, BRZ) and promoted the next letter when `a` was missing (FJ Cruiser and Beetle roof racks). The stock rule changes 38 rows, among them 22 reference cars that already passed, all by removing parts their references do not show. The roll cage and seat removal rows (3 each) were not in a dump; whether exhausts follow a non-`a` stock rear bumper is not decided (one row)."""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """Data_Car.HasRaceLivery, Data_Car.HasLivery, sub_82548B20 (HasLivery query), 0x8201A3D8 (HasRaceLivery query string)"""
+name = """factory liveries"""
+what = """The 15 `Data_Car` rows with `HasRaceLivery` = 1 (15 models: the HPD Fit, the LCE cars, the Transit SSV, the Radical SR8 LM, the Zonda R, the Agera, the DS3 Racing, the Viper ACR-X, the Shelby GT500 LCE, the Raptor HALO) show a factory livery that is painted into their body atlases: the RGB of the alpha-0 texels, which on other cars take the paint, holds the scheme, in the LOD0 and LOD1-5 atlases alike. No livery file exists for them. The showroom shows those texels as they are and applies no paint: the HPD Fit's red colour row still shows a white hood, and its body draw's pixel-shader boolean 134 skips the paint blend. `HasLivery` is set on 13 of the 15 and on no other row; the Shelby GT500 LCE shows its livery with only `HasRaceLivery`. `sub_82548B20` (called from `sub_82550E30`) builds the `HasLivery` query for a car id and returns a flag."""
+how = """Database; decoded atlases of three cars; M1 reference sheets of the 15 cars and of unflagged cars with coloured or dark alpha-0 texels (Veyron Super Sport, 250 GT) against their colour rows; string cross-references (2026-11-20)."""
+confidence = """probable"""
+source = """docs/formats/CARS.md Factory liveries"""
+note = """The paint is dropped by a shader branch: in frame dumps of the HPD Fit and the FJ Cruiser the body draw runs the same shaders on the same unmodified atlas and both upload their colour row to the same pixel constant, but pixel-shader boolean 134 is set on the HPD Fit only, and it skips the blend of paint and texel colour by alpha, leaving the texel colour (confirmed for one livery car, 2026-11-20). Which flag sets the boolean, and where the `HasRaceLivery` query is used, are not traced: the string has no cross-reference the analysis resolved. The Agera has seven colour rows, each naming its own atlas."""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
 base = '''Liveries\<n>.liv, Career_Garage.LiveryFileName'''
 name = """livery files"""
-what = """Each painted car has one encrypted livery file (32-byte header, size, padding, encrypted body), named in its garage row of the profile's `PlayerDatabase`. A design is layered vectors (`CLivery`, layers, groups, elements, colours), rendered onto the car through the six planes of `LiveryMasks/Masks.xml`."""
-how = """A seed save; traces of old saves; class names."""
+what = """Each painted car has one encrypted livery file (32-byte header, size, padding, encrypted body), named in its garage row of the profile's `PlayerDatabase`. A design is layered vectors (`CLivery`, layers, groups, elements, colours), rendered onto the car through the six planes of `LiveryMasks/Masks.xml`. Each valid plane (Front, Back, Top, Left, Right; Wing is invalid on the 2010 MX-5) is a box in one 1024x1024 sheet: `left`, `right`, `top` and `bottom` are pixels from the sheet's centre with rows counted from the bottom, as the TGA stores them, and the box never overlaps another. The plane's `LiveryMasks/<plane>.tga` (32-bit, RLE) is opaque white on the car's paint, white with alpha 0 in the rest of the box and transparent black outside. The car's paint (its `body` material, wheels left out) drawn into a box, stretched to the paint's bounding box in that view, matches the mask: 62 to 78 % of the pixels agree on the 2010 MX-5, the side views best; the rest is the artists' cleaner outline."""
+how = """A seed save; traces of old saves; class names. Masks: the 2010 MX-5's five TGAs compared with its LOD0 paint drawn into each box in all four mirrorings (tools/ac_car_livery.py). UVs: a paint-shop route placing a vinyl on clones that mix the donor's and the converted car's files (only the LOD0 model mattered; within it, only UV0 with its transform), then the donor's transformed paint UVs grouped by normal against the boxes."""
 confidence = """confirmed"""
-note = """Confirmed for the files; the design layout is probable."""
+note = """Confirmed for the files; the design layout and the projection through the planes are probable. The `xAxis`/`yAxis` labels come in either case (`+X` on the RUF Yellowbird) and do not give the pixel direction: the Left view's pixels run along +z although it says `-z`, so a writer takes each view's mirroring from the car's own mask. UV1 is not the livery's: it is zero on every vertex of the 2010 MX-5, and on 13 of 40 sampled base cars it holds coordinates of about 20 per metre (the XKR-S: -18 to 18 across, -46 to 48 along), a tiled detail map by its range (guess). The paint's UV0 is not a free unwrap but its place in the mask sheet: after the sub-section transform (u = t0 + t1 u, v = t2 + t3 v, counted from the top; the body atlases share the layout) the 2010 MX-5's paint vertices land in the box of the view they face (+x Right, -x Left, +y Top, -z Front, +z Back, FH1 axes). So the game draws each view's vinyls into its box and the paint reads them at its UVs: an AC body keeping AC's own paint UVs showed no vinyl at all, with drawn masks or the donor's, and showed it once the paint got UVs projected through those boxes."""
 source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Custom content"""
 
 [[finding]]
@@ -242,6 +435,39 @@ how = """Class-name strings; the XEX header; SDK source."""
 confidence = """probable"""
 source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Custom content"""
 
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """0x8201B9CC, 0x8201BB38, 0x8201BBA0 (finish file lists); Shared/ShaderSettings/Normal.xml, Metallic.xml, Matte.xml, ui.xml"""
+v4 = """0x82022A14, 0x82022B80, 0x82022BE8"""
+name = """paint finish files"""
+what = """A paint finish is a parameter overlay on the car techniques. `Shared/ShaderSettings/Normal.xml` sets 286 techniques (`body` has 39 parameters: paint colour and scale, three specular lobes, Fresnel, `Metal*` and `TwoTone*`); the executable pairs it with `Matte.xml` or `Metallic.xml`. `Metallic.xml` overrides six parameters (cube scalar, paint scale, the second and third specular lobes) of `body`, `body_2`, `body_3`, `body_simple` and `headlight_paint`; `Matte.xml` overrides Fresnel, the cube scalar, all three specular lobes and the `Metal*` terms of the four body techniques. `ui.xml` sets the minimum shadow of the body techniques in menus. No car's own `ShaderSettings.xml` (171 of 177 parse) overrides `body` or `body_2`, so a car does not alter its paint finish. `List_ColorFinish` names Normal, Metallic and CarbonFiber; no colour row uses CarbonFiber and there is no chrome paint."""
+how = """The files from the disc's `Shared` car folder (comments and parameter names); a census of the per-car files; executable strings (2026-11-20)."""
+confidence = """probable"""
+note = """Confirmed as files and strings; which overlay is applied per finish follows from the file lists and the files' comments, not from a frame dump (no metallic or matte car dump is kept)."""
+source = """docs/specs/AUTOSHOW_PAINT.md Finishes and the shader's inputs"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """0x820981A4 (IDS_NormalColors and siblings), CLiveryColorGridDataSource, CLiveryManufacturerColorsDataSource, CLiverySpecialColorsDataSource, CLiveryPreviousColorsDataSource, 0x8201BCE4 (special colour query)"""
+v4 = """0x820A8B00, 0x82022D2C"""
+name = """paint shop colour sets"""
+what = """The paint shop's colour picker has manufacturer colours (the car's `Combo_Colors`), normal, metallic and matte colours from a colour grid with hue, saturation and brightness fine tuning, special colours (`List_SpecialColors`) and previous colours. It paints the body, hood, rear wing, mirrors and aftermarket non-chrome rims and tints windows. The grids are in no data file. `List_SpecialColors` has 102 rows on the disc and v4, every one with a valid primary and secondary colour, finish 1 (Metallic) and two-tone scale, bias and power (18 distinct triples); 30 of the colours carry an extra bit 24 above the RGB; 94 rows have an empty or placeholder name. No paint table has a price."""
+how = """`Livery.str`, `Paint.str` and `List_SpecialColors.str`; RTTI class names; database census (2026-11-20)."""
+confidence = """probable"""
+note = """The grid contents, the two-tone blend and the meaning of bit 24 are open."""
+source = """docs/specs/AUTOSHOW_PAINT.md The paint shop's picker, Special colours"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """Career_Garage.DefaultManufacturerColorIndex, 0x8201B6A0 (garage colour query), 0x8201C3A8 (garage insert), 0x8201B078 (livery name update)"""
+v4 = """0x820226C0, 0x82023128, 0x82021F08"""
+name = """garage paint record"""
+what = """A garage row stores its factory colour in `DefaultManufacturerColorIndex` as the `Combo_Colors.Sequence` of the car's row, not a position: all 57 rows of the two reference trees name an existing sequence, one stores 10 on a car with exactly 10 rows, and the hero Corrado's index 2 is the red its thumbnail shows (its stock thumbnail shows the sequence-1 black). Car 1131 skips sequence 9, where the two readings differ. A paint-shop session sets the car's `LiveryFileName` and leaves the index unchanged, so paint-shop colours live in the encrypted livery file. The hero car's `Liveries/1.liv` (516 bytes) is byte-identical in all 237 copies on multivac, the reference save's included: a design written at the start of every career, not player work."""
+how = """Offline exports of the reference trees and of seed copies before and after a paint-shop session (`ac2-nd-v4-owned`, `ac2-nd-v4-painted`; garage row 7); SHA-256 of every `.liv`; disc thumbnails; executable query strings (2026-11-20)."""
+confidence = """probable"""
+note = """The garage insert's column list names the index and the livery name; that the Autoshow writes the highlighted swatch's sequence is inferred, not traced."""
+source = """docs/specs/AUTOSHOW_PAINT.md The colour bar and the stored colour"""
+
 # --- Events and career ----------------------------------------------------
 
 [[finding]]
@@ -256,13 +482,113 @@ source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Custom content"""
 
 [[finding]]
 group = """Events and career"""
+base = """Events, Races, EventRestrictions"""
+v4 = """not tested"""
+name = """solo race from a copied event"""
+what = """A copy of a festival race's `Events` and `Races` rows (new `Id` and `HorizonEventID`, `NumberOfDrivers` 0, another `TrackId`, `NumLaps` 1), with its `EventUIColors`, `Event_Music` and `EventRecommendedCars` rows and no `EventRestrictions` row, loads as a solo race on the new track: the world's car vector holds only the player. A generic activity entered through `CLoadIntoCareerRace` starts it. With no restriction row the event took a car whose class is above the copied event's ceiling (the R34 at class 5 in the seed's database). After the finish, a car under the AI keeps lapping the circuit."""
+how = """Database script and activity portal of tools/create-oracle-lap-seed.py (FR06 copied onto circuit 158). Four runs entered and finished the race; fh1.physics_trace counted one car."""
+confidence = """confirmed"""
+note = """That an event without restriction rows accepts every car was shown for one car."""
+source = """tools/create-oracle-lap-seed.py; docs/specs/CAR_PHYSICS.md#oracle-lap-for-the-m3-gate"""
+
+[[finding]]
+group = """Events and career"""
 base = """TrackRoute%03d.xml, aiopenworld.zip route_NNN.owt"""
 v4 = """same"""
 name = """routes and AI lines"""
-what = """Race routes are numbered `TrackRouteNNN.xml` files, leaving about 750 free numbers below 1000. Festival and plane routes have an `OWTM` racing line in `aiopenworld.zip` (46 files); street and Nemesis routes have no AI file."""
-how = """String scan of the executable; archive listing."""
+what = """Race routes are numbered `TrackRouteNNN.xml` files (243 in `media/tracks/colorado/Ribbon_00`), leaving about 750 free numbers below 1000; a race's number is its `Tracks.RouteId`, which differs from `Tracks.id` on 39 rows. Festival and plane routes have an `OWTM` AI line `colorado/Ribbon_00/route_NNN.owt` in `aiopenworld.zip` (46 files: 25 closed, 21 open); street and Nemesis routes have no AI file. An `OWTM` file is a 32-byte header (magic, version 1, point count at +16, closed flag at +20), 48-byte points (centre xyz, a lateral vector xyz whose length is the road's half width, 2.5 to 8.0 m, and an offset in half widths) and a 16-byte trailer repeating the magic and version. The racing line is centre + offset x lateral vector; points are about 2 m apart and carry no speed. There is no free-roam route; free-roam traffic follows the road graph in `colorado.nav`."""
+how = """String scan of the executable; archive listing; all 46 files decoded (tools/re/race.py line); the M3 oracle lap's path against route 158 (median 0.027 half widths from centre + offset x lateral) and eight AI cars on route 143 (2026-11-20)."""
 confidence = """confirmed"""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Custom content"""
+note = """The earlier record's 48-byte header counted the trailer into it. What `AILineChoices` lines 2 and 3 are is open: the disc has one line per route."""
+source = """docs/specs/RACE_AI.md#the-ai-line"""
+
+[[finding]]
+group = """Events and career"""
+base = """Events, Races, Tracks.RouteId, EventParticipants, CareerEventTypes"""
+v4 = """not tested"""
+name = """race data chain and race types"""
+what = """Each of the 119 events has one race (`NumberOfRaces` 1). `Races.TrackId` names a `Tracks` row whose `RouteId` (not its `id`) is the route file's and AI line's number; all 85 raced routes have a file. `EventParticipants` has one row per opponent; its column named `Ordinal` holds the car's `Data_Car.Id`. Race types by `CareerTypeId`: 1 festival point-to-point (27 races, ribbon 2, AI line), 2 festival circuit (42, ribbon 0 with a closed line, 5 on ribbon 2), 4 street point-to-point (30, ribbon 6, checkpoints, no line), 7 showcase single make (3), 8 showcase airborne (7, no opponents), 11 nemesis point-to-point (7, one opponent), 12 headline (1). 105 races have 7 opponents."""
+how = """Database survey (tools/re/race.py census); the eight car archives opened when the FR22 oracle race loaded are its seven participant rows' cars and the player's (file-open log, 2026-11-20)."""
+confidence = """confirmed"""
+note = """A race on a ribbon-2 route runs once to the sprint finish whatever its `NumLaps` (record "laps on an open route")."""
+source = """docs/specs/EVENTS.md#data-chain"""
+
+[[finding]]
+group = """Events and career"""
+base = """TrackRouteNNN.xml start_location_NN, start_gantry_cannon_00, Events.PlayerGridPosition"""
+v4 = """not tested"""
+name = """race grid and start line"""
+what = """A race's grid slots are the route file's `start_location_00` to `_07` (8 in 223 files), pole first; every car settles exactly on its slot (within 1 cm). `PlayerGridPosition` p from 1 to 8 puts the player on slot p - 1 (6 gave slot 05 on route 143); p = 0 puts the player on the last slot (07 of 8 on five races, 01 of 2 on `NR02`), the `PIWithPlayerLast` grid ordering of `CareerRaceModes.xml`. The start and lap line is the vertical plane through `start_gantry_cannon_00`, normal to the slots' facing: the gantry's own facing points back at the grid on 39 of its 46 files. `StartGridPositions` set 37, every track's default, does not match the slots."""
+how = """Settled poses of all eight cars on the FR22 oracle race (route 143) and FR16 (route 154); lap crossings of every car on route 143; a census of the 46 gantries (tools/re/race.py, 2026-11-20)."""
+confidence = """confirmed"""
+note = """The opponents' slot order (measured 2026-11-21, faked-PI log hook PinyonShiftAiTraceFakedPi at 0x8260B874, where 0x8260AF78 stores each participant entry's faked PI at +20): `PIWithPlayerLast` is the AI's faked PI after the auto-upgrade, highest on pole (shared target + an offset 0, +1, -2, +3, -4 seeded by the car Ordinal at entry +8; entry byte +49 forces +5), filling the slots the player does not take, so with PlayerGridPosition p the AI below p - 1 start behind the player. HEADLINE_EVENT follows it on 7 of 7 AI, FR06 on 6 of 7: the flagged Camaro ZL1 (+5) started on slot 02 behind two +1 cars (open). Ties (exactly equal PI) are neither row order nor its reverse; no entry field explains them. Order types (strings at 0x82029560-0x82029660, IDS_GridOrderingType_* at 0x8202D390-0x8202D4A0) include GridOrderingAscending, GroupByBucket and InterleaveTeams options (0x82048C0C-0x82048C44) and a CGridOrderingComponent class; no code xref to the strings was found, and the sort itself is not located. Fixed per event: the FR06 and HEADLINE_EVENT runs matched the earlier oracle grids and masses, as did two FR22 runs. Measured grids of FR01, FR06, FR22 and HEADLINE_EVENT are in EVENTS.md."""
+source = """docs/specs/EVENTS.md#grid"""
+
+[[finding]]
+group = """Events and career"""
+base = """gamemodes.zip Colorado/Cutscenes/cutscenes_default_race.xml prerace_countdown"""
+v4 = """not tested"""
+name = """race countdown and start"""
+what = """After START RACE a black frame and a white flash lead into the 8.0 s `prerace_countdown` cutscene (track variants have the same timing and events at 1.3 s and 2.75 s): 3.0 s of a close shot of the player's car, then the chase camera and race HUD. The opponents rev from 3.09 s before the start signal, which falls about 6.0 s into the cutscene ("GO!" on screen); they move 0.29 s after it. The race clock starts at the signal."""
+how = """Cutscene file; captures every 10 frames (about 0.4 s) across the start of the FR22 oracle race; the opponents' controls and the player's first gas in the physics trace (2026-11-20)."""
+confidence = """probable"""
+note = """The countdown digits fall between captures; the 6.0 s is good to about 0.4 s."""
+source = """docs/specs/EVENTS.md#race-flow"""
+
+[[finding]]
+group = """Events and career"""
+base = """FR22 oracle race (route 143)"""
+v4 = """not tested"""
+name = """circuit finish and order"""
+what = """On a circuit every car's race ends at its crossing number `NumLaps` of the start line counted from 0 (the grid stands behind the line, so crossing 0 starts lap 1). On FR22 (4 laps, Med) the eight crossings gave the order the HUD and the finish screen showed (player 3rd at 160.93 s); the seven AI finished in 157.22 to 164.79 s, mean 161.53 s, after 4,607 to 4,670 m from the grid. After the finish the player's car, under the title's AI, and the opponents keep lapping."""
+how = """Body positions of all cars every 2 frames (pinyon_shift_physics_trace) on the FR22 oracle race, crossings interpolated (tools/re/race.py run); finish-screen captures (2026-11-20)."""
+confidence = """confirmed"""
+note = """One run; the repeat spread is recorded in docs/specs/RACE_AI.md."""
+source = """docs/specs/EVENTS.md#finish-and-results"""
+
+[[finding]]
+group = """Events and career"""
+base = """FR16 oracle race (route 154)"""
+v4 = """not tested"""
+name = """sprint finish line"""
+what = """A point-to-point race ends where the car crosses the vertical plane through the midpoint of the last finish cannon pair (`end_race_cannon_left_04`/`_right_04`), normal to their facing, moved 3.5 m forward. The player's race time in the game's race record (124.775 s) matches that crossing to 0.002 s. The `end_race_cannon_trigger` plane is crossed about 1.09 s before the clock stops, so it is not the finish. `Tracks.Length` (3,767 m) does not match the 4,079 to 4,142 m the cars drove. The race record's clock runs at the host's rate from the start signal."""
+how = """Body positions of all eight cars every 2 frames on the FR16 oracle race, crossings interpolated against candidate planes, compared with the player's race record from the rally race trace bounded against the host clock (tools/re/race.py run --gate cannons, 2026-11-20)."""
+confidence = """probable"""
+note = """The 3.5 m offset is fitted on the player alone and is not a constant: the plane that matches the race record lies +4.3 m from the last pair on route 134, +10.3 m on route 111 and -14.0 m on route 155, which shares route 154's start and cannons (2026-11-20); the rule is open."""
+source = """docs/specs/EVENTS.md#sprint-finish"""
+
+[[finding]]
+group = """Events and career"""
+base = """oracle races FR22, FR33, EXHIBITION_FEST_003, HEADLINE_EVENT, FR16, FR06, FR24, FR01, STREET_PLNS_002, NR02"""
+v4 = """not tested"""
+name = """oracle races over ten events"""
+what = """Ten oracle races cover every race type (ribbon-0 circuits, the single-make showcase, the headline, ribbon-2 sprints and circuits, a multi-lap sprint, a street race and a nemesis race), each with the seven or one opponents of its event at Med and the stock R34 under the title's AI as the player. Per race: the AI race times, mean time and mean distance driven from the grid, the slots of the winner, the AI winner and the last car, and the player's slot, place and race time. The AI winner started from slot 0 on seven, 1 on one and 2 on two. The player's path by race time and the table are exported for the engine's M5 gate."""
+how = """Hidden oracle runs on private seed copies with the physics and AI traces (tools/create-oracle-lap-seed.py --grid, tools/run-fh1-render-test.py), crossings interpolated (tools/re/race.py run and export, 2026-11-20)."""
+confidence = """confirmed"""
+note = """One run per event; no repeat spread. The sprint and checkpoint finish planes are fitted to the player's race record."""
+source = """docs/specs/RACE_AI.md#oracle-races-over-ten-events"""
+
+[[finding]]
+group = """Events and career"""
+base = """TrackRouteNNN.xml route_checkpoint_NN, CareerRaceModes.xml EndConditionOptions Checkpoint"""
+v4 = """not tested"""
+name = """checkpoint races (street and nemesis)"""
+what = """Street and nemesis races (ribbon 6, 37 races) have no AI line, gantry or finish cannons; their modes end on `Checkpoint` with traffic on. `route_checkpoint_NN` are numbered from 00 without gaps on all 45 routes that have them (4 to 50 a route); street and nemesis widths are 50 m on 513 of 624, 6.5 to 48.9 m on the rest. A car passes each checkpoint in order by crossing the vertical plane through it within half its width; the race ends at the last one. The facing of 7 routes' last checkpoints points backwards (cosine below -0.9 against the line from the checkpoint before), so the crossing direction cannot come from it. The player's race record matched the last checkpoint's plane to -0.08 s (route 186) and +0.02 s (route 61), and the crossings ordered the eight finishers as the AI trace's final places did. Every route's last checkpoint has a pair of indicators (`NN`, `NNb`, tag `e`). `PlayerGridPosition` 0 put the player last on both."""
+how = """Census of the route files (45 routes, 692 checkpoints); oracle races STREET_PLNS_002 (route 186) and NR02 (route 61) with body positions every 2 frames against each checkpoint plane, compared with the race record (2026-11-20)."""
+confidence = """probable"""
+note = """No car missed a checkpoint, so the missed-checkpoint rule is open; what the narrower widths do was not run."""
+source = """docs/specs/EVENTS.md#checkpoint-races-street-and-nemesis"""
+
+[[finding]]
+group = """Events and career"""
+base = """Races.NumLaps on Tracks.RibbonConfiguration 2"""
+v4 = """not tested"""
+name = """laps on an open route"""
+what = """Seven races give more than one lap on a ribbon-2 route (open AI line): the circuits FR17, FR24 and FR25 and the sprints FR01, FR15, FR21 and FR66. The game ignores the lap count there: FR24 (circuit, 3 laps) and FR01 (sprint, 3 laps) each ran once from the grid to the sprint finish (race over at 108.77 s and 101.82 s), every car crossed the start line once, nobody turned round, the opponents stopped after finishing, and the HUD showed PROGRESS in percent instead of laps ("FINISHED 1ST PLACE" on FR24). The race's progress value is linear in the distance along the AI line from the start line."""
+how = """Oracle races FR24 (route 111) and FR01 (route 155) with body positions every 2 frames, the race record and HUD captures (2026-11-20)."""
+confidence = """probable"""
+note = """Two of the seven races run. Which field the game reads to choose laps or one run is not decoded; `Tracks.RibbonConfiguration` separates the cases on the disc. The ribbon-0 sprint FR37 (3 laps) was not run."""
+source = """docs/specs/EVENTS.md#laps-on-an-open-route-ribbon-2"""
 
 [[finding]]
 group = """Events and career"""
@@ -314,7 +640,7 @@ how = """Listing of all 2,400 extracted files; `FMV_02` played cleanly for 50 s 
 confidence = """confirmed"""
 note = """The cause of the colours is probable; FMV_02's role is a guess."""
 negative = true
-source = """docs/NATIVE_PORT_BACKLOG.md NP-2.9"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-2.9"""
 
 # --- Event restrictions --------------------------------------------------
 
@@ -323,12 +649,12 @@ group = """Event restrictions"""
 base = """EventRestrictions.Value"""
 v4 = """same"""
 name = """restriction encoding"""
-what = """One row per event (120, all `BucketId` 0). `Value` is hex: a 40-bit mask in its first five bytes, least significant byte first, then the value of each set bit in bit order. Bits 8 and 9 are the oldest and newest model year, two 32-bit values (event 71: `0x7BC` to `0x7C5`, 1980 to 1989). Bit 34 (`0x04` of the fifth byte, set in 75 of the 120 values) sets record byte +64; what that does is not known: with it clear the Gauntlet still reads OPEN and takes the same cars. The decoder's other fields are named by the `RestrictionMakeId` to `RestrictionPIMin` strings at `0x82048844`-`0x820489FC`; their bits are not mapped."""
-how = """Decoder read; event 71's value written to the Gauntlet (events 29, 43, 66) by a database mod: the ticket changed from CURRENT CAR ELIGIBLE to GARAGE CARS ELIGIBLE and car select offered only the garage's 1983 Audi Sport quattro."""
+what = """One row per event (120, all `BucketId` 0). `Value` is hex: a 40-bit mask in its first five bytes, least significant byte first, then one big-endian value for each set bit, in bit order. The disc uses 11 bits, with these widths and meanings: 8 and 9 oldest and newest model year (4 bytes each; event 71: 1980 to 1989), 11 body family (1, `List_FamilyBody`), 15 region (1, `List_Region`), 17 country (1, `List_Country`), 19 make (2, `List_CarMake`), 21 model family (2, `List_FamilyModel`), 25 drive type (1, `List_DriveType`: 3 is AWD), 34 a flag with no value, 37 and 38 lowest and highest car value in credits (4 each). Bit 34 (set in 75 of the 120 values) sets record byte +64; what that does is not known: with it clear the Gauntlet still reads OPEN and takes the same cars. The decoder names 22 fields (`RestrictionAspirationId` to `RestrictionAllowUpgrades`, strings at `0x82048844`-`0x82048A28`); the ID fields the disc uses all sit on the odd bit of a pair from bit 10 up, in the order body family, car type, region, country, make, model family, model, drive type, engine configuration, engine placement, cylinders, aspiration, so that layout is probable for the unused ones. The full rule is SPEC-EVENT-RESTRICTIONS."""
+how = """Widths: the only assignment of 0, 1, 2 or 4 bytes to the 11 bits that fits the length of all 120 values. Meanings: each event's decoded fields against its own restriction text (`Events.RestrictionDescription` in the English string table: AWD ONLY, MUST BE BMW, CAR VALUE < 15,000 Cr and so on), all matching. Decoder read; event 71's value written to the Gauntlet (events 29, 43, 66) by a database mod: the ticket changed from CURRENT CAR ELIGIBLE to GARAGE CARS ELIGIBLE and car select offered only the garage's 1983 Audi Sport quattro."""
 confidence = """confirmed"""
-note = """Confirmed for the byte order and the year bits; bit 34's effect unknown; other bits not mapped."""
+note = """Confirmed for every bit the disc uses (2026-11-19, RI-0.7); bit 34's effect and the unused bits' widths unknown."""
 issue = """#479"""
-source = """docs/FEATURE_BACKLOG.md FB-12.3; docs/REVERSE_ENGINEERING.md@fc1751fe2a38 Event restrictions"""
+source = """docs/specs/EVENT_RESTRICTIONS.md; docs/FEATURE_BACKLOG.md FB-12.3; docs/REVERSE_ENGINEERING.md@fc1751fe2a38 Event restrictions"""
 
 [[finding]]
 group = """Event restrictions"""
@@ -402,7 +728,7 @@ group = """Event restrictions"""
 base = """sub_825F6ED8, 0x825F6EE4, 0x825F6FA8, sub_82BDE490"""
 v4 = """0x8269B3B8, 0x8269B3C4, 0x8269B488, 0x82C9D7C0"""
 name = """apply the event class to its restrictions"""
-what = """Arguments: the restriction object, the class (from `Events.TargetClass`, read by `sub_82600440`) and two flags. When bucket 0 has records and the first flag is set, it converts the class to a 16-bit limit with `sub_82BDE490` (through a global object) and writes it at +4 of every bucket-0 record (76-byte stride); the second flag also writes the class byte at +0. The checks that load restrictions call it right after `sub_8260A448` with flags 1 and 0: `sub_82781968`, `sub_8283EEA0` (v4 `0x828E2278`), `sub_82842340` (twice; v4 `0x828EA000`) and `sub_825DE820`. The trainer's hook at `0x825F6EE4` jumps to the epilogue at `0x825F6FA8`, so +4 keeps the set-up value of no limit. Whether the limit is in PI or a class index is not traced."""
+what = """Arguments: the restriction object, the class (from `Events.TargetClass`, read by `sub_82600440`) and two flags. When bucket 0 has records and the first flag is set, it converts the class to a 16-bit limit with `sub_82BDE490` (through a global object) and writes it at +4 of every bucket-0 record (76-byte stride); the second flag also writes the class byte at +0. The checks that load restrictions call it right after `sub_8260A448` with flags 1 and 0: `sub_82781968`, `sub_8283EEA0` (v4 `0x828E2278`), `sub_82842340` (twice; v4 `0x828EA000`) and `sub_825DE820`. The trainer's hook at `0x825F6EE4` jumps to the epilogue at `0x825F6FA8`, so +4 keeps the set-up value of no limit. Whether the 16-bit limit is in PI or a class index is not traced; the car selector it feeds compares the raw index with the class row's `MaxPerformanceIndex` (a class-B event compiles 0.6505, record "car selector ignores the Rally upgrade flag"; docs/specs/GARAGE_UPGRADES.md)."""
 how = """Generated code; base and v4 bodies match apart from call targets and one global; the class-D route."""
 confidence = """confirmed"""
 issue = """#479"""
@@ -508,6 +834,35 @@ note = """Covers only the routes run so far."""
 negative = true
 source = """docs/TITLE_UPDATE_V4_BACKLOG.md TU-8"""
 
+[[finding]]
+group = """Downloadable content"""
+base = """<package>/Media/DLCZips/<offer>_pri_65.zip"""
+v4 = """same"""
+name = """DLC car files"""
+what = """An installed package's cars are folders in its offer ZIP, `Media/DLCZips/<offer>_pri_65.zip` (`media/cars/<MediaName>/` and `media/wheels/<name>/`, members by methods 21, 8 and 0), which `zipmount.xml` does not list; the same folder holds `<offer>_pri_65/` with loose audio and the ZIPs `zipmount.xml` mounts (cameras, string tables). The 21 official packages hold 83 car folders: 19 are byte-identical copies of disc cars, so 64 are DLC-only, and the 12 that appear in more than one package are identical in each. With the 176 disc folders that makes 240 models to show. The car rows come from `media/db/patch/<n>_merge.slt` in the same offer ZIP (15 of the 21 packages carry one); over the 250 merged rows every `MediaName` has a car folder and every `StockWheelID` a wheel folder."""
+how = """Listing of the installed packages and SHA-256 of every member (`tools/re/car-formats.py dlc-duplicates`, 2026-11-19)."""
+confidence = """confirmed"""
+source = """docs/formats/CARS.md; tools/re/car-formats.py"""
+
+[[finding]]
+group = """Downloadable content"""
+v4 = """same"""
+name = """package mounts and merge sources"""
+what = """A package's `Media/<offer>.puboffer` is a 3-byte placeholder: the offer number is its file name. Its `Media/DLCZips` holds the content archive `<offer>_pri_<p>.zip` and often a loose folder `<offer>_pri_<p>/` (UDLC's merge database, the 1000 Club's challenge files and Rally's flows, AI lines and textures are loose), both overlaying `media`; `zipmount.xml` mounts further archives or folders at stated game paths (cameras, string tables, engine, harmonic and model tuning, burbles, LOD1 banks, Rally's `ColoradoDirt` world at `Media/Tracks/ColoradoDirt/bin`); `stringtables.xml` lists the whole string tables a `StringTables_pri_<q>` archive replaces. Every official content archive uses priority 65; string archives 1,152 to 2,850; UDLC 99 and 99,729. The merge file name does not follow the offer (1300's is `55296000_merge.slt`, 1100's `13312000_merge.slt`), so a loader must look for any `media/db/patch/*_merge.slt`."""
+how = """Listing all 22 installed packages of the reference state (2026-11-20, read-only; scratch census script)."""
+confidence = """confirmed"""
+note = """That the loose folder is read is shown by UDLC, whose only merge database is loose and whose cars appear in game."""
+source = """docs/specs/V4_CONTENT.md DLC packages"""
+
+[[finding]]
+group = """Downloadable content"""
+v4 = """same"""
+name = """car-pack database contents"""
+what = """15 of the 21 official packages carry a merge database (48 to 62 tables each); the five single-car promotions and the smaller VIP package carry none. Together the 15 hold 96 `Data_Car` rows (84 distinct ids, 12 in more than one pack, 59 new to v4), 65 `ContentOffers`, 139 `ContentOffersMapping`, 71 `EventParticipants` rows over 41 disc and Rally events (DLC cars as AI opponents), 14 `Rewards_DriverLevelv3` rows in 8 packs, and no `Events` or `Races` rows; only Rally adds `Tracks` (34) and an `Environments` row. UDLC's loose merge has 113 car rows (16 replace v4 rows, 97 new) and one offer of mask 0."""
+how = """Row counts over each package's merge database and v4's `gamedb.slt` (2026-11-20)."""
+confidence = """confirmed"""
+source = """docs/specs/V4_CONTENT.md The merge"""
+
 # --- Entitlements and licences --------------------------------------------
 
 [[finding]]
@@ -524,8 +879,8 @@ source = """src/pinyon_shift_runtime_hooks.cpp TraceDlcCars; docs/TITLE_UPDATE_V
 group = """Entitlements and licences"""
 v4 = """same"""
 name = """ContentOffersMapping and licence masks"""
-what = """Car ownership follows the database's `ContentOffersMapping` and each package's licence mask, not the merged `Data_Car` rows. Rally's publication 1600 has offers for masks 1, 2 and 4: the mask-1 offer maps the Escort (1272), WRX (365), Lancer (378) and 037 (1295) among others, and the Focus SVT (346) maps to the mask-4 Season Pass offer. The Rally package's mask is `00000001`, so with Rally on 27 entitlements load and the Focus is installed but neither purchased nor visible, on base and v4 alike."""
-how = """Reading the owned database and package header; read-only queries of the live entitlement cache after the normal merge (`v4-rally-car-database`)."""
+what = """Car ownership follows the database's `ContentOffersMapping` and each package's licence mask, not the merged `Data_Car` rows. Rally's publication 1600 has offers for masks 1, 2 and 4: the mask-1 offer maps the Escort (1272), WRX (365), Lancer (378) and 037 (1295) among others, and the Focus SVT (346) maps to the mask-4 Season Pass offer. The Rally package's mask is `00000001`, so with Rally on 27 entitlements load and the Focus is installed but neither purchased nor visible, on base and v4 alike. An offer whose mask is 0 needs only its package to be installed: the Honda Challenge's offer 1800 has mask 0 and its three cars are visible. Evaluated from the files with this rule (owned when the package is installed and the offer mask is 0 or shares a bit with the package mask), visibility matches the live entitlement cache for all 84 rows the 21 official packages touch. A second mapping row is enough to change that: a v4 database mod that adds `ContentOffersMapping` row 9346 mapping car 346 to the mask-1 offer (the package's own row 1084 to the mask-4 offer stays) makes the cache report 346 purchased and visible, and the Autoshow lists and shows the Focus SVT. So one mapping to an owned offer is enough even when another points at an unowned one (one car tested; probable as a general rule), and a mod's rows survive the package merge when their keys differ."""
+how = """Reading the owned database and package header; read-only queries of the live entitlement cache after the normal merge (`v4-rally-car-database`); the M1 pilot route's DLC car trace compared with `tools/re/car-list.py`; the extra mapping row in the M1 seed `m1-autoshow-v4-hidden-db` (route DLC trace and Autoshow capture, 2026-11-20)."""
 confidence = """confirmed"""
 source = """docs/DLC_BACKLOG.md Native Rally car database and entitlement check; docs/TITLE_UPDATE_V4_BACKLOG.md TU-6"""
 
@@ -642,6 +997,57 @@ confidence = """confirmed"""
 negative = true
 source = """docs/DLC_BACKLOG.md Local inventory"""
 
+[[finding]]
+group = """Rally expansion"""
+v4 = """MultiStageSeriesEvents, MultiStageSeriesRaces, RallyScoring, RallyWristbandLevels, OptionalRallyUpgrades, RallyUpgraded"""
+name = """Rally tables in v4"""
+what = """v4's database adds nine tables the disc lacks: `CarChallenges`, `CarChallengeTitles`, `ContentRestrictions` (empty), `MultiStageSeriesEvents` (7 championships in hub order), `MultiStageSeriesRaces` (28 stages by `StageIndex`), `RallyScoring` (points for places 1 to 50, one level), `RallyWristbandLevels` (2 levels with XP thresholds), `OptionalRallyUpgrades` (23 optional rear-wing and body parts of the five Rally cars) and `RallyUpgraded` (2 labels). It also adds 36 Rally events of career type 9 (28 stages, 7 championships, `RALLY_HEATS`), each one race of one lap, all restricted by class plus the Rally-upgrade flag `0x84`, and 6 `Rewards_EventUnlock` rows chaining each championship to the next in hub order; the last championship's `UnlockPointsReq` equals the second Rally level's XP. Stage events have no `EventParticipants`; championships hold the AI rows. Career type 9 runs as race mode 10 (Mission: no traffic, laps end condition, `RallyGridOrderingMode`)."""
+how = """Reading v4's `gamedb.slt` against the disc's and v4's `careerracemodes.xml` (2026-11-20)."""
+confidence = """confirmed"""
+note = """Which result unlocks the next championship (finishing or a place) is not established; the type-to-mode offset of one is probable."""
+source = """docs/specs/V4_CONTENT.md Horizon Rally"""
+
+[[finding]]
+group = """Rally expansion"""
+v4 = """rallytracktimings.xml, rallyaidifficulty.xml, SplitPoints"""
+name = """Rally stage timing data"""
+what = """Each Rally stage track has 4 `SplitPoints` fractions of route progress (0.18 to 0.85), and `rallytracktimings.xml` holds 5 best split times for 29 tracks (the 28 stages and the heats). `rallyaidifficulty.xml` gives four (Min, Max) fractions of the best time per difficulty ("higher generates faster"), per-stage overrides for all 28 stages (7 differ from the global set) and a field of 49 AI drivers (an `AIPlayers` id and a skill 0 to 1 each, one `SkillVariance`); with the player that is 50 places, as in `RallyScoring`. Stage route files have start slots, a start gantry, route waypoints, a post-race location and `RallyCall` gates, but no checkpoints or finish cannons."""
+how = """Reading the v4 files and database and five Rally route files (2026-11-20)."""
+confidence = """confirmed"""
+note = """How the fractions turn into AI times is not traced (SPEC-V4-CONTENT gives an interim). Where a stage ends: record "Rally stage progress range". The heats (track 1137) has placeholder timings: 86.1 s in all, a first split of 1.1 % of it, and no SplitPoints rows though NumSplitPoints is 4; its road, AI line and Length are track 1132's."""
+source = """docs/specs/V4_CONTENT.md The AI field and times"""
+
+
+[[finding]]
+group = """Rally expansion"""
+id = """rally-stage-progress-range"""
+v4 = """sub_82587B40, sub_82595B60, sub_82F1A560, sub_82F1A710"""
+name = """Rally stage progress range"""
+what = """A race's progress runs over the range [StartLine, FinishLine] of its Tracks row; a stage finishes when progress reaches FinishLine, and split k sits at StartLine + (FinishLine - StartLine) x SplitPoints_k, so the last split ends with the range. All Rally tracks have 0 and 0.9821. The v4 track loader `sub_82587B40` keeps StartLine at track+496, FinishLine at +500 and the split rows from +512; `sub_82595B60` passes them to the range setter `sub_82F1A560` and adds each split through `sub_82F1A710`, which interpolates inside the range. Rally route files have no finish gantry, transform or trigger, and the AI line runs on past 0.9821."""
+how = """Reading the v4 generated code of the loader, range setter and split inserter, the v4 Tracks rows and the Rally route files (2026-11-21)."""
+confidence = """probable"""
+note = """That progress is distance along the AI line over Length is probable from festival fits (SPEC-EVENTS), not traced on a Rally stage."""
+source = """docs/specs/V4_CONTENT.md Where a stage ends"""
+[[finding]]
+group = """Rally expansion"""
+v4 = """Data_Car 1626-1635"""
+name = """Rally twins"""
+what = """Ten of Rally's 16 car rows (ids 1626 to 1635, not selectable, on the mask-1 offer) are event-only twins of other models: a WRX, a Mini Cooper S, a Sprinter, a 205 T16, a Delta S4, an RS4, an RS200, an Aventador, an Ultima GTR and an FXX, with their own physics rows. The WRX twin is `RALLY_HEATS`' player car and the RS4 twin drives one AI entry; no event references the other eight."""
+how = """Rally's merge database, v4's `Events.PlayerCarId` and the merged `EventParticipants` (2026-11-20)."""
+confidence = """confirmed"""
+note = """That the other eight are the Rally Rivals loan garage is probable (the string "You can borrow cars for Rivals from this garage")."""
+source = """docs/specs/V4_CONTENT.md Rally cars and their twins"""
+
+[[finding]]
+group = """Rally expansion"""
+v4 = """same"""
+name = """Rally progress in a v4 profile"""
+what = """On the v4 reference profile (one heats run and one stage) Rally progress is in `Main` (`NumRallies` 1, `NumRallyStages` 1, `NumRallyVictories` 0, `RallyXP` 0, `RallyWristbandLevel` 0), 2 `Career_EventResults` rows (a stage won, the heats at place 25) and 30 `CareerEventUnlocks` rows: all 28 stages, the first championship in hub order and the heats. No `Career_RaceResults` rows. A stage win added no Rally XP."""
+how = """Offline export of a private copy of the `user-modded` tree (`tools/re/profile-export.py`, 2026-11-20)."""
+confidence = """confirmed"""
+note = """One save; championship results were not present."""
+source = """docs/specs/V4_CONTENT.md Progression and rewards"""
+
 # --- Title update content -------------------------------------------------
 
 [[finding]]
@@ -681,6 +1087,24 @@ how = """Package listing; the eligible-car list showed the MX-5's challenges fro
 confidence = """confirmed"""
 source = """docs/TITLE_UPDATE_V4_BACKLOG.md TU-7"""
 
+[[finding]]
+group = """Title update content"""
+v4 = """CarChallenges, CarChallengeTitles"""
+name = """1000 Club challenge files"""
+what = """The 218 `carchallenges_<car>.xml` files hold 1,145 challenges (5 on 163 cars, 6 on 55), matching v4's `CarChallenges.Total` and `CarChallengeTitles` (`LocHash` is the 16-bit string key of each challenge's title, in file order). Each challenge is a `display` element and one root (`pass_when` 472, `group` 502 of types and/then/or 316/294/86, `a_to_b` 171) built from pass, fail and HUD nodes and 25 condition kinds (skills by type and grade, skill points and chains, smashables, speed cameras, speed, timer, jump distance, gear, air, drift, collision, named locations, event, hub, style and encounter states). `a_to_b` trips and `location` tests use the 30 named locations of v4's `carchallenges/named_transforms.xml`. 217 file ids are the merged database's 217 selectable cars; id 1686 is in no database. One file spells `max_grade` as `max_grad`."""
+how = """Parsing every file and v4's tables (2026-11-20, scratch census)."""
+confidence = """confirmed"""
+source = """docs/specs/V4_CONTENT.md Challenge grammar"""
+
+[[finding]]
+group = """Title update content"""
+name = """1000 Club medals"""
+what = """The challenge files and strings carry no credit or XP reward. Completing challenges earns medals on the car (the screen shows medals available per car; v4 has six HUD medal components); the first medal needs one completed challenge. The ten package achievements (216-225) count cars with a medal: a first medal, N different cars, and N different Fords, Ferraris, Shelbys, Lamborghinis, Nissans, BMWs, British cars and cars worth at least one million credits. The feature needs the green wristband."""
+how = """v4's `carchallenges.str`, the tutorial flow and the package's `spa.bin` texts."""
+confidence = """probable"""
+note = """One medal per completed challenge is our reading."""
+source = """docs/specs/V4_CONTENT.md Rewards"""
+
 # --- Achievements ---------------------------------------------------------
 
 [[finding]]
@@ -708,3 +1132,96 @@ what = """The festival's wristbands, numbered 1 to 7 on the bands themselves, ar
 how = """Decoding the textures; the achievement descriptions name the colours in order."""
 confidence = """confirmed"""
 source = """src/achievements/fh1_achievements.cpp; docs/ACHIEVEMENTS_UI_BACKLOG.md AC-0.3"""
+
+[[finding]]
+group = """Events and career"""
+base = """gamemodes.zip Colorado/barnfinds.xml, barnfinds.xml"""
+v4 = """same"""
+name = """barn find activity data"""
+what = """Each of the 9 `ActivityBarnFind` entries names a `TriggerZone` object (the derelict car placed in `GameObjs.xml` and the zone files, a car-specific model; radius 10 m, `maxMPH` 50, no button), a `HintRegion` (the rumour circle, an offset from the trigger and radii of 286 to 600 m), `SpawnInfo` and `DistanceDriven` values (meaning not traced), a `DoorInfo` set of four `GameObjs.xml` objects (barn with closed or open doors, `Barnfind_Barn__LOD00`, and their collision) and the `UnlockCar` row: 1219, 1040, 1277, 1105, 1386, 1154, 1301, 251 and 1155, all unicorns. The shared `barnfinds.xml` holds the discovery sequence (control off, fade, cut scenes, traffic removed and restored, the Barn This Way achievement, a micro-save) and the rumour reveal (pause, map with the barn-finds filter forced on, the region's unlock animation)."""
+how = """Reading the files; `tools/re/collectibles.py census` checks every trigger and door object is placed; the live positions logged by the map-marker cheat match the trigger objects within 0.08 m."""
+confidence = """confirmed"""
+note = """The rumour spawn rule is open: on the reference save the rumours started in the order 02, 01, 03, 04, 08, 05, 07, with gaps of 144, 49, 50, 52, 207 and 250 km of total distance."""
+source = """docs/specs/FREEROAM_COLLECTIBLES.md Barn finds"""
+
+[[finding]]
+group = """Cars"""
+base = """physics.zip PI.xml; sub_82BF3180 (loader), sub_82BF2C40 (time to index), sub_82546650 (garage stats refresh)"""
+name = """performance index from a virtual lap"""
+what = """The performance index of a car with parts is the time of a virtual lap, not a formula over the database columns (a linear fit over the five ratings or the `Sim*` columns of all 250 cars leaves 0.03 rms raw, about 20 shown points). `PI.xml` defines the lap: 15 segments of straight into a corner (radius, angle), a track width, drive-type acceleration friction factors while cornering and straight, a lap-time factor per drive type, a reference 8-gear box given by redline speeds, and `MinPITimeSeconds`/`MaxPITimeSeconds`. `sub_82BF3180` reads the file (the two times at +16 and +20 of its object); `sub_82BF2C40` clamps the lap time T to [min, max] and returns max(0, P0 + (1 - P0)(max - T)/(max - min)) with P0 a float argument. `sub_82546650` refreshes garage rows whose `PerformanceIndex` differs from `MirroredPerformanceIndex` and writes the class, index, ratings and `Sim*` values back with one UPDATE."""
+how = """Reading the file and the generated code of the conversion (the min and max loads, clamp, divide and multiply-add); xref of the UPDATE string; least-squares fits over the merged database."""
+confidence = """confirmed"""
+note = """How the lap time follows from the car (corner speed, acceleration, braking) is not decoded; the caller loops over a few evaluations (probable). P0 is probably 0. docs/specs/GARAGE_UPGRADES.md gives an interim."""
+source = """docs/specs/GARAGE_UPGRADES.md The index of a car with parts"""
+
+[[finding]]
+group = """Cars"""
+base = """Career_Garage.PerformanceIndex, ClassID; CarClasses"""
+v4 = """same"""
+name = """owned index equals the listed one for stock cars"""
+what = """On the reference save's v4-written garage (38 cars) the 15 cars with no parts (including six barn finds) store exactly `Data_Car.PerformanceIndex` (within 2e-4) and the 23 upgraded ones differ, most of them just under a class ceiling (shown 597 to 600, 699, 796, 892, 964). `ClassID` is the lowest `CarClasses` row whose `MaxPerformanceIndex` is at or above the stored index for all 38 rows and the 7 rows of the pinned seed, as for all 250 database rows."""
+how = """Profile copies decrypted with tools/re/profile-export.py; comparison with the merged database."""
+confidence = """confirmed"""
+source = """docs/specs/GARAGE_UPGRADES.md Tests"""
+
+[[finding]]
+group = """Cars"""
+base = """CShowAutoshowSellGarageCarsScreen, CAutoshowSellGarageCars; GameTunableSettings.ini CarValueScales; sale query string 0x820276B8"""
+name = """car selling values"""
+what = """The Autoshow has a SELL CAR screen (carflow strings: the sell confirmation, NO CARS TO SELL, garage full). Its car query orders garage cars by `PartsValue` plus the car value and excludes a list of car ids. The tunables hold `CarValueScales` `SellValueScale` 0.5, `TradeValueScale` 0.95, `RestockingValueScale` 0.5 and `RewardCarsValue` 100. Which scale sets the payout and which cars are excluded were not traced. When the garage is full, gift cars are paid out as their value instead; the garage size was not found."""
+how = """RTTI class names, string tables, the query string and the ini."""
+confidence = """probable"""
+note = """Interim in docs/specs/GARAGE_UPGRADES.md: payout floor(SellValueScale x (BaseCost + PartsValue)), no garage limit."""
+source = """docs/specs/GARAGE_UPGRADES.md Selling"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """Career_Garage part columns; UpgradeTypes.PartEnum; List_Upgrade* Id"""
+v4 = """same"""
+name = """upgrade part slots and tables"""
+what = """`Career_Garage` has 45 part columns, `Engine` to `WheelStyle`, and a part's `PartEnum` (in `UpgradeTypes` and `Career_PurchasedParts`) is its column's position in that order for enums 0 to 42: 0 engine, 1 drivetrain, 2 body, 3 motor, 4 brakes, 5 springs, 6-7 anti-roll bars, 8 compound, 9 rear wing, 10-11 rims, 12-23 engine parts, 24-29 induction, 30-33 drivetrain parts, 34-37 aero body parts, 38-39 tyre widths, 40 weight reduction, 41 chassis stiffness, 42 motor parts. Enum 43 is the wheel style (its purchased row names the id in the `WheelStyle` column, position 44); the `TireBrand` column has no enum and is empty on every row; enum 44 is a conversion-area entry with no column (probable: the aspiration conversion). `UpgradeTypes` has 46 rows over 43 enums (3 and 26 absent). Each slot holds the `Id` of a row in the matching `List_Upgrade*` table: every fitted part of every car on two profile copies resolves. Engine parts key by `EngineID`, drivetrain parts by `DrivetrainID`, body parts by `CarBodyID`, the rest by car. The disc has 114 engine-swap rows for 81 cars and no non-stock drivetrain row."""
+how = """Decrypted profile copies joined to the database; counts over the base and merged databases."""
+confidence = """confirmed"""
+source = """docs/specs/GARAGE_UPGRADES.md Areas, slots and tables"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """Career_PurchasedParts.PricePaid; Career_Garage.PartsValue"""
+v4 = """same"""
+name = """purchased parts and the parts value"""
+what = """`Career_PurchasedParts` keeps every part bought for a car, also after it is replaced (103 of 122 rows on the pinned seed are fitted, 19 were swapped out). `PricePaid` is the discounted price: all 60 nonzero rows equal floor((1 - s/100) x Price + 0.5) for a whole sign count s (0, 54, 70, 83 or 85). The 61 rows at 0 (the seed's `UpgradeDiscount` is 85) are the first rows of four cars, written before any paid row (20 for the hero Corrado): parts delivered with the car. `PartsValue` equals the sum of the car's `PricePaid` on every car of the pinned seed and of the reference save's base-written tree."""
+how = """Decrypted profile copies joined to the part tables."""
+confidence = """confirmed"""
+source = """docs/specs/GARAGE_UPGRADES.md Prices and the sign discount"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """Career_Garage.CurbWeight; List_UpgradeCarBodyWeight.Mass; MassDiff columns"""
+v4 = """same"""
+name = """upgraded mass"""
+what = """A car's mass with parts is the fitted `List_UpgradeCarBodyWeight` row's `Mass` plus the sum of `MassDiff` over every other fitted part, and the garage stores it in `CurbWeight` in 100 kg: exact to four decimals on six of seven cars of the pinned seed (two stock, four upgraded)."""
+how = """Decrypted profile copies joined to the part tables."""
+confidence = """confirmed"""
+note = """One upgraded Corrado is 6.7 kg lighter than the sum (one part not counted, or a stale cached row); open."""
+source = """docs/specs/GARAGE_UPGRADES.md What a part changes"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """sub_82BEC0C0, sub_82BEEF98; List_UpgradeEngine* TorqueScale; List_UpgradeCarBodyChassisStiffness.CMHeightDiff"""
+v4 = """same"""
+name = """engine part torque scales"""
+what = """The `TorqueScale` columns of the engine part tables (valves, displacement, pistons, fuel, ignition, exhaust, intake, manifold, oil cooling) combine additively: `sub_82BEC0C0` merges two records' `TorqueScale` as (a - 1) + (b - 1) + 1 (the constant 1.0 at `0x82000D28`), and the engine builder `sub_82BEEF98` calls it twice. The sum scales the fitted camshaft's torque curve. On car 1566 the increments give 1.893 (product 2.333), times the curve ratio 1.049 gives 1.987 against the game's peak torque ratio of about 1.99; a car with one multiplier part moved by exactly its scale (1.0065). Boost rows change the curve further. `CMHeightDiff` (chassis stiffness) is never named in the executable and is 1.0 on all 623 rows: unused."""
+how = """Generated code of the combine (two column reads, subtract 1, add, add 1); callers; `Data_Car.SimPeakTorque` and `List_TorqueCurve` for car 1566; stored garage torque; string search and a column census for `CMHeightDiff`."""
+confidence = """confirmed"""
+source = """docs/specs/GARAGE_UPGRADES.md What a part changes"""
+
+[[finding]]
+group = """Upgrades, colours and liveries"""
+base = """UpgradeWizardParts, UpgradeWizardPartsRemoval, UpgradeWizardPowerRemoval; GameTunableSettings.ini UpgradeWizard OptimizePIRange"""
+v4 = """same"""
+name = """Auto Upgrade tables"""
+what = """Auto Upgrade (the upgrade wizard, an asynchronous search) fits a car to a target class. `UpgradeWizardParts` lists 83 part enum and level pairs over 30 enums with a balanced sort order, `UpgradeWizardPartsRemoval` 30 enums it may remove, `UpgradeWizardPowerRemoval` 17 engine enums in removal order, and `OptimizePIRange` (0.003 raw) how close under the ceiling it aims. Results land just under a class ceiling."""
+how = """Database tables, the ini, RTTI names; Auto Upgrade results on clones and on the reference save's garage."""
+confidence = """probable"""
+note = """The search order is not traced; docs/specs/GARAGE_UPGRADES.md gives an interim."""
+source = """docs/specs/GARAGE_UPGRADES.md Auto Upgrade"""

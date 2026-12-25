@@ -69,6 +69,12 @@ ADRENOTOOLS_HOOKS = (
 # AMD's FidelityFX library for FSR 2 and 3, built from source by ShiftGlue's
 # thirdparty/fidelityfx-vk (UP-2.1); the game loads it by name when present.
 FIDELITYFX_LIBRARY = "libamd_fidelityfx_vk.so"
+# Shift Engine native ForzaTech renderer & audio libraries, loaded via dlopen
+# from the APK's native library folder when packaged.
+FORZATECH_LIBRARIES = (
+    "libshift_forzatech_render.so",
+    "libshift_forzatech_audio.so",
+)
 # TP-5 (docs/TIME_TO_PLAY_BACKLOG.md): the release's prebuilt APK shell, a
 # ShiftGlue kit for Android plus the app's Java code and resources. With it
 # the PC compiles only libmain.so and the facades, and needs neither the JDK
@@ -349,11 +355,20 @@ def share_with_app(tools: Tools, args: argparse.Namespace, *remote: str) -> None
 
 
 def preset(args: argparse.Namespace) -> str:
-    """The CMake preset: the v4 title-update build (TITLE_UPDATE_V4_BACKLOG,
-    Release only, its own generated tree) or the base disc's."""
-    if getattr(args, "title_update_v4", False):
-        return "android-arm64-v4"
+    """The CMake preset: TU4 (v4) is unified into android-arm64-<config>."""
     return f"android-arm64-{args.configuration.lower()}"
+
+
+def shift_engine_dir() -> Path | None:
+    """Locate the sibling shift-engine checkout providing Native ForzaTech."""
+    env = os.environ.get("PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR")
+    candidates = [Path(env)] if env else []
+    candidates.append(ROOT.parent / "shift-engine")
+    for candidate in candidates:
+        if (candidate / "libs" / "forzatech_render" / "include" / "shift"
+                / "forzatech_render_api.h").is_file():
+            return candidate.resolve()
+    return None
 
 
 def build_directory(args: argparse.Namespace) -> Path:
@@ -502,8 +517,9 @@ def build(args: argparse.Namespace) -> int:
     missing = tools.missing(shell=shell is not None)
     if missing:
         raise AndroidError("missing " + ", ".join(missing) + " (pinyon.py android doctor --install)")
-    generated = "generated-v4" if args.title_update_v4 else "generated"
-    if not (ROOT / ".local" / generated / "default" / "sources.cmake").is_file():
+    generated_candidates = ([ROOT / ".local" / "generated-v4", ROOT / ".local" / "generated"]
+                            if args.title_update_v4 else [ROOT / ".local" / "generated"])
+    if not any((cand / "default" / "sources.cmake").is_file() for cand in generated_candidates):
         raise AndroidError("the generated game code is missing; build the game on this PC "
                            "first (the launcher, tools/build-preview.ps1 or, for v4, "
                            "tools/build-v4.ps1)")
@@ -544,6 +560,7 @@ def build(args: argparse.Namespace) -> int:
     run(command, cwd=ROOT, env=environment)
     if not shell:
         build_fidelityfx(tools, args, environment)
+    build_forzatech(tools, args, environment)
     return package(args, tools)
 
 
@@ -641,7 +658,7 @@ def build_host_objects(args: argparse.Namespace) -> int:
     if not (shell / "kit.json").is_file():
         raise AndroidError(f"no shell in {shell} (pinyon.py android shell first)")
     environment = with_git(dict(os.environ, ANDROID_NDK_HOME=str(tools.ndk)))
-    for variant, name in (("base", "android-arm64-release"), ("v4", "android-arm64-v4")):
+    for variant, name in (("v4", "android-arm64-release"),):
         command = [sys.executable, ROOT / "tools" / "build-host-objects.py", "--kit", shell,
                    "--platform", "android-arm64", "--preset", name, "--variant", variant,
                    "--output", args.output.resolve(), "--cmake", tools.cmake,
@@ -670,12 +687,43 @@ def build_fidelityfx(tools: Tools, args: argparse.Namespace, environment: dict) 
         run([tools.cmake, "-S", source, "-B", directory, "-G", "Ninja",
              f"-DCMAKE_MAKE_PROGRAM={tools.ninja}", "-DCMAKE_BUILD_TYPE=Release",
              f"-DCMAKE_TOOLCHAIN_FILE={(tools.ndk / 'build' / 'cmake' / 'android.toolchain.cmake').as_posix()}",
-             f"-DANDROID_ABI={CONFIG['abi']}", f"-DANDROID_PLATFORM={CONFIG['min_sdk']}",
-             "-DANDROID_STL=c++_static"], cwd=ROOT, env=environment)
+             f"-DANDROID_ABI={CONFIG['abi']}", f"-DANDROID_PLATFORM=android-{CONFIG['min_sdk']}",
+             "-DANDROID_STL=c++_static",
+             "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384"], cwd=ROOT, env=environment)
     command = [tools.cmake, "--build", directory, "--target", "amd_fidelityfx_vk"]
     if args.jobs:
         command += ["-j", str(args.jobs)]
     run(command, cwd=ROOT, env=environment)
+
+
+def build_forzatech(tools: Tools, args: argparse.Namespace, environment: dict) -> None:
+    """Build Shift Engine's native ForzaTech render & audio .so libraries for Android ARM64."""
+    engine = shift_engine_dir()
+    if engine is None:
+        return
+    directory = engine / "out" / "android-arm64-forzatech"
+    if not configured(directory):
+        fc_args = []
+        deps_root = engine / "build" / "_deps"
+        if deps_root.is_dir():
+            for entry in sorted(deps_root.glob("*-src")):
+                if entry.is_dir():
+                    dep_name = entry.name[:-4].upper()
+                    fc_args.append(f"-DFETCHCONTENT_SOURCE_DIR_{dep_name}={entry.as_posix()}")
+        run([tools.cmake, "-S", engine, "-B", directory, "-G", "Ninja",
+             f"-DCMAKE_MAKE_PROGRAM={tools.ninja}", "-DCMAKE_BUILD_TYPE=Release",
+             f"-DCMAKE_TOOLCHAIN_FILE={(tools.ndk / 'build' / 'cmake' / 'android.toolchain.cmake').as_posix()}",
+             f"-DANDROID_ABI={CONFIG['abi']}", f"-DANDROID_PLATFORM=android-{CONFIG['min_sdk']}",
+             "-DANDROID_STL=c++_shared", "-DSHIFT_ANDROID_ARM64_ARCH=armv8.2-a",
+             "-DSHIFT_BUILD_CARVIEW=OFF", "-DSHIFT_BUILD_LAUNCHER=OFF",
+             "-DSHIFT_BUILD_TOOLS=OFF", "-DSHIFT_BUILD_TESTS=OFF",
+             "-DSHIFT_BUILD_FORZATECH_RENDER=ON", "-DSHIFT_BUILD_FORZATECH_AUDIO=ON",
+             *fc_args], cwd=engine, env=environment)
+    command = [tools.cmake, "--build", directory, "--target",
+               "shift_forzatech_render", "shift_forzatech_audio"]
+    if args.jobs:
+        command += ["-j", str(args.jobs)]
+    run(command, cwd=engine, env=environment)
 
 
 def _git(*command: str, cwd: Path = ROOT) -> str:
@@ -740,7 +788,7 @@ def _build_manifest(tools: Tools, version_name: str, libraries: list[Path]) -> d
 # into state/drivers and android_gpu_driver "auto" picks by GPU: the binary
 # from .local/android/drivers/<name> (not in the repository), its notice from
 # android/drivers/<name>.
-BUNDLED_DRIVERS = ["turnip-gen8-v37"]
+BUNDLED_DRIVERS = ["turnip-shift-v1", "turnip-gen8-v37"]
 
 
 def bundled_driver_files() -> list[tuple[Path, str]]:
@@ -818,6 +866,18 @@ def package(args: argparse.Namespace, tools: Tools | None = None) -> int:
                   else directory / "fidelityfx-vk" / "ffx-api") / FIDELITYFX_LIBRARY
     if fidelityfx.is_file():
         libraries.append(fidelityfx)
+    engine = shift_engine_dir()
+    ft_places = [directory]
+    if engine is not None:
+        ft_places.append(engine / "out" / "android-arm64-forzatech" / "libs")
+    for name in FORZATECH_LIBRARIES:
+        for place in ft_places:
+            if not place.is_dir():
+                continue
+            found = [path for path in place.glob(f"**/{name}") if "CMakeFiles" not in path.parts]
+            if found:
+                libraries.append(max(found, key=lambda path: path.stat().st_mtime))
+                break
     libraries.append(tools.libcxx)
 
     staging = WORK / "package"
@@ -880,7 +940,7 @@ def package(args: argparse.Namespace, tools: Tools | None = None) -> int:
     # What the package holds, for the launchers' Android panels (the same
     # record tools/build-android.ps1 writes after the build).
     (WORK / "pinyon-shift.json").write_text(json.dumps({
-        "schema_version": 1, "title_update_v4": bool(getattr(args, "title_update_v4", False)),
+        "schema_version": 1, "title_update_v4": True,
         "built_utc": datetime.now(timezone.utc).isoformat(), "bytes": size}, indent=2) + "\n",
         encoding="utf-8")
     print(json.dumps({"apk": str(output), "bytes": size, "version": version_name,

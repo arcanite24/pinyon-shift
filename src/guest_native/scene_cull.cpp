@@ -57,10 +57,13 @@
 
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
+#include "guest_native/render_profile.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "pinyon_shift_diagnostics.h"
 
-// On by default on desktop Linux, where the Deck measured it (#1071).
-REXCVAR_DEFINE_BOOL(pinyon_shift_native_scene_cull, REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID,
+// On by default across all platforms (measured on Deck #1071; speeds up Xenos
+// fallback scenes like menus, pause, livery, and compare mode on Windows too).
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_scene_cull, true,
                     "Pinyon Shift",
                     "Run the render thread's per-draw pass and procedural-model culling as "
                     "native code (#1071)")
@@ -72,6 +75,36 @@ REXCVAR_DEFINE_DOUBLE(pinyon_shift_lod_distance_scale, 1.0, "Pinyon Shift",
                       "limits. Above 1, coarser meshes come in sooner and items without a "
                       "mesh for their distance stop drawing sooner: fewer draws and vertices")
     .range(0.25, 8.0)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_DOUBLE(pinyon_shift_shadow_lod_scale, 1.0, "Pinyon Shift",
+                      "Selective LOD distance multiplier applied only to sun and local shadow "
+                      "passes (0-5, 24), leaving the main view untouched (above 1 = coarser "
+                      "shadow casters sooner)")
+    .range(0.25, 8.0)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_DOUBLE(pinyon_shift_shadow_min_radius, 0.0, "Pinyon Shift",
+                      "Skip small props with bounding radius below this value (metres) from "
+                      "casting sun shadows (0 = off; e.g. 0.75 skips sub-metre clutter)")
+    .range(0.0, 10.0)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_DOUBLE(pinyon_shift_shadow_max_distance, 0.0, "Pinyon Shift",
+                      "Clamp max sun-shadow caster distance in metres (0 = game default; "
+                      "e.g. 85 on desktop/Deck or 45 on mobile)")
+    .range(0.0, 500.0)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_DOUBLE(pinyon_shift_reflection_lod_scale, 1.0, "Pinyon Shift",
+                      "Selective LOD distance multiplier applied only to secondary/reflection "
+                      "views (passes 10-14), leaving the main view (pass 9) at 1.0x")
+    .range(0.25, 8.0)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_DOUBLE(pinyon_shift_reflection_min_radius, 0.0, "Pinyon Shift",
+                      "Skip small clutter with bounding radius below this value (metres) in "
+                      "secondary/reflection views (passes 10-14; 0 = off; e.g. 1.2)")
+    .range(0.0, 10.0)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_shadow_cascade_amortize, false, "Pinyon Shift",
+                    "Keep Near sun-shadow cascade (0) every frame and alternate Mid/Far "
+                    "cascades (1+) on even/odd frames to cut shadow caster draws")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 // Ceiling probe for an owned world renderer (docs/BEYOND_RECOMP_RESEARCH.md,
@@ -147,14 +180,55 @@ constexpr bool kV4 = pinyon_shift::fh1::kTitleUpdateV4;
 constexpr uint32_t kViewSettingsHolder = kV4 ? 0x835A1488u : 0x834ABB08u;
 constexpr uint32_t kCascadePlaneCount = kV4 ? 0x833A45CCu : 0x832B8ADCu;
 
-int SkipWorld() { return REXCVAR_GET(pinyon_shift_debug_skip_world); }
-bool Enabled() { return REXCVAR_GET(pinyon_shift_native_scene_cull) || SkipWorld() != 0; }
+bool SelectiveCullActive() {
+  return REXCVAR_GET(pinyon_shift_shadow_lod_scale) != 1.0 ||
+         REXCVAR_GET(pinyon_shift_shadow_min_radius) > 0.0 ||
+         REXCVAR_GET(pinyon_shift_shadow_max_distance) > 0.0 ||
+         REXCVAR_GET(pinyon_shift_reflection_lod_scale) != 1.0 ||
+         REXCVAR_GET(pinyon_shift_reflection_min_radius) > 0.0 ||
+         REXCVAR_GET(pinyon_shift_shadow_cascade_amortize);
+}
+int SkipWorld() {
+  int mask = REXCVAR_GET(pinyon_shift_debug_skip_world);
+  if (pinyon_shift::native_renderer::forzatech_bridge::ShouldBypassGuest3dDisplayLists()) {
+    mask |= 7;
+  }
+  return mask;
+}
+bool Enabled() {
+  return REXCVAR_GET(pinyon_shift_native_scene_cull) || SelectiveCullActive() || SkipWorld() != 0;
+}
 bool SkipAssetsEnabled() { return (SkipWorld() & 1) != 0; }
 
 // The squared LOD distance scale.
 float LodScale2() {
   const float scale = float(REXCVAR_GET(pinyon_shift_lod_distance_scale));
   return scale * scale;
+}
+float ShadowLodScale2() {
+  const float scale = float(REXCVAR_GET(pinyon_shift_lod_distance_scale) *
+                            REXCVAR_GET(pinyon_shift_shadow_lod_scale));
+  return scale * scale;
+}
+float ReflectionLodScale2() {
+  const float scale = float(REXCVAR_GET(pinyon_shift_lod_distance_scale) *
+                            REXCVAR_GET(pinyon_shift_reflection_lod_scale));
+  return scale * scale;
+}
+
+// Frame counter advanced once per main-view pass list change for cascade amortization.
+std::atomic<uint32_t> g_shadow_frame_counter{0};
+thread_local uint32_t tl_last_passes_ptr = 0;
+void TrackShadowFrame(uint32_t passes, int32_t pass) {
+  if (pass == 9 && passes != tl_last_passes_ptr) {
+    tl_last_passes_ptr = passes;
+    g_shadow_frame_counter.fetch_add(1, std::memory_order_relaxed);
+  }
+}
+bool SkipAmortizedCascade(uint32_t cascade_index) {
+  if (cascade_index == 0 || !REXCVAR_GET(pinyon_shift_shadow_cascade_amortize)) return false;
+  const uint32_t frame = g_shadow_frame_counter.load(std::memory_order_relaxed);
+  return ((frame ^ cascade_index) & 1u) != 0u;
 }
 
 // ---- guest memory -------------------------------------------------------
@@ -563,16 +637,29 @@ void LightShadowPass(const Mem& m, uint32_t renderer, uint32_t item, uint32_t pa
   const uint32_t flags = m.U32(item + 4);
   const bool sun = (flags & 0x08000004) == 0x08000004;
   const bool local = (flags & 0x04000004) == 0x04000004 && !sun;
+  const float radius = m.F32(item + 16);
+  const float min_shadow_radius = float(REXCVAR_GET(pinyon_shift_shadow_min_radius));
+  if (sun && min_shadow_radius > 0.0f && radius > 0.0f && radius < min_shadow_radius) {
+    return;
+  }
+  const float max_shadow_dist = float(REXCVAR_GET(pinyon_shift_shadow_max_distance));
   if ((flags & 0x3800) && (sun || local)) {
-    const float d2 = DistanceToBox(m, item, m.U32(passes + 152) + 144);
+    const float raw_d2 = DistanceToBox(m, item, m.U32(passes + 152) + 144);
     float limit = (m.F32(renderer + 12176) + 1.0f) * m.F32(renderer + 12160);
+    if (sun && max_shadow_dist > 0.0f && max_shadow_dist < limit) {
+      limit = max_shadow_dist;
+    }
     limit *= limit;
-    if (d2 > limit) return;
+    if (raw_d2 > limit) return;
+    const float d2 = raw_d2 * ShadowLodScale2();
     int32_t level = -1;
     if (LodCull(flags, level, d2, m.F32(passes + 164), m.F32(item + 56), m.F32(item + 60),
                 m.F32(item + 64), m.U8(passes + 173))) {
       return;
     }
+  } else if (sun && max_shadow_dist > 0.0f) {
+    const float raw_d2 = DistanceToBox(m, item, m.U32(passes + 152) + 144);
+    if (raw_d2 > max_shadow_dist * max_shadow_dist) return;
   }
   // The box in the cascades' z-flipped space.
   const V3 a = {m.F32(item + 32), m.F32(item + 36), -m.F32(item + 52)};
@@ -580,23 +667,25 @@ void LightShadowPass(const Mem& m, uint32_t renderer, uint32_t item, uint32_t pa
   const uint32_t object = m.U32(item);
   const uint32_t sphere = renderer + ((m.U32(renderer + 36) + 253) << 5);
   const V3 centre = LoadV3(m, item + 20);
-  const float radius = m.F32(item + 16);
   if (sun && SphereTest(m, sphere, centre, radius)) {
     const uint32_t count = m.U32(renderer + 12224);
     const uint32_t mask = CascadeMask(m, renderer, count, a, b);
     if (mask) {
       const uint32_t list = m.U32(renderer + 13844);
       bool ranged = false;
+      bool pushed_any = false;
       for (uint32_t j = 0; j < count; ++j) {
         if (j >= 32 || !(mask & (1u << j))) continue;
+        if (SkipAmortizedCascade(j)) continue;
         plan.AddPush(m, list, j + 24, 0, object, 0);
         const uint32_t cascade = renderer + 10288 + j * 496;
         if (m.U8(cascade + 436) == 0 && !ranged) {
           plan.AddRange(a, b, cascade, list + 2560 + j * 8);
           ranged = true;
         }
+        pushed_any = true;
       }
-      plan.added = true;
+      if (pushed_any) plan.added = true;
     }
   }
   if (local && SphereTest(m, sphere, centre, radius)) {
@@ -628,6 +717,7 @@ bool PlanCull(PPCContext& ctx, uint8_t* base, Plan& plan) {
   const uint32_t drop_passes = uint32_t(REXCVAR_GET(pinyon_shift_debug_drop_passes));
   for (int32_t i = 0; i < pass_count; ++i) {
     const int32_t pass = m.S32(pass_ids + 4 * i);
+    TrackShadowFrame(passes, pass);
     if (drop_passes) {
       static std::atomic<uint64_t> pass_items[64] = {};
       static std::atomic<uint64_t> calls{0};
@@ -675,10 +765,15 @@ bool PlanCull(PPCContext& ctx, uint8_t* base, Plan& plan) {
     bool shadow = false;
     if (pass >= 0 && pass <= 5) {
       shadow = true;
+      const float min_shadow_radius = float(REXCVAR_GET(pinyon_shift_shadow_min_radius));
+      const float item_radius = m.F32(item + 16);
+      if (min_shadow_radius > 0.0f && item_radius > 0.0f && item_radius < min_shadow_radius) {
+        keep = false;
+      }
       const float reach = m.F32(passes + 168);
       if (reach <= 0.0f) {
         keep = false;
-      } else if (!((flags >> 6) & 1)) {
+      } else if (keep && !((flags >> 6) & 1)) {
         const uint32_t pd = m.U32(passes) + pass * 192;
         const V3 c = {m.F32(pd + 160), m.F32(pd + 164), -m.F32(pd + 168)};
         const V3 lo = LoadV3(m, item + 32), hi = LoadV3(m, item + 44);
@@ -688,9 +783,19 @@ bool PlanCull(PPCContext& ctx, uint8_t* base, Plan& plan) {
         if (!(Dot(d, d) <= reach)) keep = false;
       }
     }
+    const bool secondary_view = pass >= 10 && pass <= 14;
+    if (secondary_view && keep) {
+      const float min_refl_radius = float(REXCVAR_GET(pinyon_shift_reflection_min_radius));
+      const float item_radius = m.F32(item + 16);
+      if (min_refl_radius > 0.0f && item_radius > 0.0f && item_radius < min_refl_radius) {
+        keep = false;
+      }
+    }
     int32_t level = -1;
     if ((flags & 0x3800) && keep) {
-      float d2 = DistanceToBox(m, item, m.U32(passes + 152) + pass * 16) * LodScale2();
+      const float pass_lod_scale2 =
+          shadow ? ShadowLodScale2() : (secondary_view ? ReflectionLodScale2() : LodScale2());
+      float d2 = DistanceToBox(m, item, m.U32(passes + 152) + pass * 16) * pass_lod_scale2;
       if ((shadow || light) && !(d2 >= m.F32(item + 60))) d2 = m.F32(item + 60);
       bool far = false;
       if (pass == 11) {
@@ -815,11 +920,12 @@ void Apply(const Mem& m, const Plan& plan) {
 }
 
 bool CullNative(PPCContext& ctx, uint8_t* base) {
+  GetRenderProfileCounters().cull_calls.fetch_add(1u, std::memory_order_relaxed);
   if (SkipWorld() & 4) {
     ctx.r3.u64 = 0;
     return true;
   }
-  if (!REXCVAR_GET(pinyon_shift_native_scene_cull)) return false;
+  if (!REXCVAR_GET(pinyon_shift_native_scene_cull) && !SelectiveCullActive()) return false;
   const Mem m{base};
   // FR-3b: an item of the main view hidden in the occlusion grid is dropped
   // from every pass. Shadow-only items (no view 9) are left alone.
@@ -997,7 +1103,10 @@ bool ModelInRange(const Mem& m, uint32_t model, V3 p, int32_t pass) {
   const float near = m.F32(b + 52), far = m.F32(b + 56);
   if (near == 0.0f && far == 0.0f) return false;
   if (near < 0.0f && far < 0.0f) return true;
-  const float d2 = dist2() * LodScale2();
+  const float scale2 =
+      uint32_t(pass) <= 5 ? ShadowLodScale2()
+                          : (pass >= 10 && pass <= 14 ? ReflectionLodScale2() : LodScale2());
+  const float d2 = dist2() * scale2;
   if (!(near < 0.0f) && d2 < near * near) return false;
   if (far < 0.0f) return true;
   return !(d2 > far * far);
@@ -1014,7 +1123,7 @@ uint32_t ResolveModel(PPCContext& ctx, uint8_t* base, uint32_t reference) {
 }
 
 void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int32_t pass,
-                   uint32_t passes, uint8_t sphere_flag) {
+                   uint32_t passes, uint8_t sphere_flag, bool mark_only = false) {
   PPCContext& ctx = fx.ctx;
   uint8_t* base = fx.base;
   const Mem& m = fx.m;
@@ -1022,6 +1131,10 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
   if (!model) return;
   const uint32_t shift = uint32_t(pass) & 63;
   if (shift >= 32 || !((m.U32(model + 68) >> shift) & 1)) return;
+  // Under Stage 4 Native 3D bypass, Xenos renders zero shadow/cubemap/reflection passes;
+  // skip dead pass 24 (sun/local shadows), cubemap (0..5), and reflection (10..14) marks while
+  // keeping pass 9 (main view) refcounting intact for streaming/crowd visibility.
+  if (mark_only && pass != 9) return;
   const uint32_t bounds = m.U32(model + 4);
   // The box, and the box in the z-flipped space the frustum and sphere tests
   // use; read only where the original reads it (bounds may be null).
@@ -1038,19 +1151,30 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
     if ((m.U32(model + 72) >> 24) & 1) {
       const uint32_t count = m.U32(renderer + 12224);
       for (uint32_t j = 0; j < count; ++j) fx.Mark(model, j + 24, 0);
-      const float max_distance = m.F32(renderer + 12232);
-      if (BoxSphereTest(m, sphere, fa, fb, &max_distance)) {
+      float max_distance = m.F32(renderer + 12232);
+      const float max_shadow_dist = float(REXCVAR_GET(pinyon_shift_shadow_max_distance));
+      if (max_shadow_dist > 0.0f && max_shadow_dist * max_shadow_dist < max_distance) {
+        max_distance = max_shadow_dist * max_shadow_dist;
+      }
+      const float min_shadow_radius = float(REXCVAR_GET(pinyon_shift_shadow_min_radius));
+      const V3 h_box = {(hi.x - lo.x) * 0.5f, (hi.y - lo.y) * 0.5f, (hi.z - lo.z) * 0.5f};
+      const bool too_small =
+          min_shadow_radius > 0.0f && Dot(h_box, h_box) < min_shadow_radius * min_shadow_radius;
+      if (!too_small && BoxSphereTest(m, sphere, fa, fb, &max_distance)) {
         const uint32_t mask = CascadeMask(m, renderer, count, lo, hi);
         if (mask) {
           bool ranged = false;
           for (uint32_t j = 0; j < count; ++j) {
             if (j >= 32 || !(mask & (1u << j))) continue;
-            const uint32_t list = m.U32(renderer + 13844);
-            fx.Push(list + 1920 + j * 80, reference, 0, 1);
-            const uint32_t cascade = renderer + 10288 + j * 496;
-            if (m.U8(cascade + 436) == 0 && !ranged) {
-              fx.Range(lo, hi, cascade, list + 2560 + j * 8);
-              ranged = true;
+            if (SkipAmortizedCascade(j)) continue;
+            if (!mark_only) {
+              const uint32_t list = m.U32(renderer + 13844);
+              fx.Push(list + 1920 + j * 80, reference, 0, 1);
+              const uint32_t cascade = renderer + 10288 + j * 496;
+              if (m.U8(cascade + 436) == 0 && !ranged) {
+                fx.Range(lo, hi, cascade, list + 2560 + j * 8);
+                ranged = true;
+              }
             }
             fx.Mark(model, j + 24, 1);
           }
@@ -1065,8 +1189,10 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
     for (uint32_t j = 0; j < count; ++j) {
       const uint32_t light = renderer + 12636 + j * 400;
       if (!PlanesTest(m, lo, hi, light - 204, 6)) continue;
-      fx.Push(m.U32(renderer + 13844) + 2240 + j * 80, reference, 0, 1);
-      if (m.U8(light) == 0) fx.Range(lo, hi, light - 396, ranges + j * 8);
+      if (!mark_only) {
+        fx.Push(m.U32(renderer + 13844) + 2240 + j * 80, reference, 0, 1);
+        if (m.U8(light) == 0) fx.Range(lo, hi, light - 396, ranges + j * 8);
+      }
       fx.Mark(model, j + 28, 1);
       if (j < m.U32(renderer + 13840) - 1 && Contained(m, lo, hi, light - 268, m.F32(light - 4))) {
         return;
@@ -1083,6 +1209,8 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
   const V3 at = {m.F32(pass_desc + 160), m.F32(pass_desc + 164), m.F32(pass_desc + 168)};
   if (ModelInRange(m, model, at, pass)) {
     {
+      const bool sample_v48 = (pass == 9) && ((GetRenderProfileCounters().model_p9_calls.load(std::memory_order_relaxed) & 15u) == 0u);
+      const auto v48_t0 = sample_v48 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
       GuestCall call(ctx, base);
       const uint32_t point = call.Slot();
       m.StF32(point, at.x);
@@ -1093,12 +1221,17 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
       ctx.r4.u64 = point;
       call.Indirect(m.U32(m.U32(model) + 48));
       flag = ctx.r3.u8;
+      if (sample_v48) {
+        GetRenderProfileCounters().model_v48_ns.fetch_add(
+            uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - v48_t0).count()) * 16u,
+            std::memory_order_relaxed);
+      }
     }
     load_box();
     if (flag && (!sphere_flag || !m.U8(model + 113) ||
                  BoxSphereTest(m, pass_sphere, fa, fb, nullptr))) {
       const int32_t probe_count = m.S32(renderer + 224);
-      if (pass == 9 && probe_count >= 1) {
+      if (pass == 9 && !mark_only && probe_count >= 1) {
         GuestCall call(ctx, base);
         m.St32(call.Slot(), 0);
         ctx.r3.u64 = pass_desc;
@@ -1120,11 +1253,12 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
   }
   if (!visible) {
     fx.Mark(model, pass, 0);
-    if (pass == 9) fx.Probe(model, 0);
+    if (pass == 9 && !mark_only) fx.Probe(model, 0);
     return;
   }
   fx.Mark(model, pass, 1);
-  if (pass == 9) fx.Probe(model, value);
+  if (pass == 9 && !mark_only) fx.Probe(model, value);
+  if (mark_only) return;
   const uint32_t buckets = VirtualCall(ctx, base, model, 20);
   for (uint32_t b = 0; b < 5; ++b) {
     if (!(buckets & (1u << b))) continue;
@@ -1133,10 +1267,26 @@ void ModelPassCull(ModelEffects& fx, uint32_t renderer, uint32_t reference, int3
 }
 
 bool ModelCullNative(PPCContext& ctx, uint8_t* base) {
-  if (SkipWorld() & 2) return true;
-  if (!REXCVAR_GET(pinyon_shift_native_scene_cull)) return false;
+  auto& prof = GetRenderProfileCounters();
+  prof.model_calls.fetch_add(1u, std::memory_order_relaxed);
+  if (REXCVAR_GET(pinyon_shift_debug_skip_world) & 2) return true;
+  const bool mark_only =
+      pinyon_shift::native_renderer::forzatech_bridge::ShouldBypassGuest3dDisplayLists();
+  // Fast-return before ResolveModel() on bypassed non-main passes (0..8, 10..14, 24).
+  if (mark_only && ctx.r5.s32 != 9) return true;
+  if (!mark_only && !REXCVAR_GET(pinyon_shift_native_scene_cull) && !SelectiveCullActive()) {
+    return false;
+  }
+  const uint64_t p9_idx = prof.model_p9_calls.fetch_add(1u, std::memory_order_relaxed);
+  const bool sample = ((p9_idx & 15u) == 0u);
+  const auto t0 = sample ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   ModelEffects fx{ctx, base, Mem{base}, nullptr};
-  ModelPassCull(fx, ctx.r3.u32, ctx.r4.u32, ctx.r5.s32, ctx.r6.u32, ctx.r7.u8);
+  ModelPassCull(fx, ctx.r3.u32, ctx.r4.u32, ctx.r5.s32, ctx.r6.u32, ctx.r7.u8, mark_only);
+  if (sample) {
+    prof.model_tot_ns.fetch_add(
+        uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()) * 16u,
+        std::memory_order_relaxed);
+  }
   return true;
 }
 
@@ -1461,3 +1611,142 @@ PINYON_GUEST_NATIVE(8243EE58, 8246EF60, ::pinyon_shift::guest_native::model_cull
 PINYON_GUEST_NATIVE(824414E8, 824715F0, ::pinyon_shift::guest_native::model_push_recorder)
 PINYON_GUEST_NATIVE(8243EE18, 8246EF20, ::pinyon_shift::guest_native::mark_recorder)
 PINYON_GUEST_NATIVE(82B52C18, 82EEC158, ::pinyon_shift::guest_native::probe_recorder)
+
+// Upstream render-thread scene-walk entry (TU4 0x82470E00, called directly via
+// __imp__sub_82470E00): keep Phase 1 procedural .pgeo visibility refcounting
+// (sub_8246F4B8 + renderer+13860 -> ModelCullNative in mark-only mode, zero
+// Xenos draw buckets) alive during Native 3D bypass while Phase 2 sector cull
+// (sub_824701B8 -> CullNative) returns 0 immediately via SkipWorld() & 4.
+bool PinyonShiftSceneWalkEarlyReturn() {
+  return (REXCVAR_GET(pinyon_shift_debug_skip_world) & 6) == 6;
+}
+
+#if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4
+// Thin TU4 lifecycle observers for CParticleManagerComponent / CParticleSystemManagerNew:
+// record the live guest particle manager address on update/creation and clear on destruction.
+extern "C" REX_FUNC(__imp__sub_82DCDA80);
+extern "C" REX_FUNC(sub_82DCDA80) {
+  pinyon_shift::native_renderer::forzatech_bridge::ObserveParticleSystemManager(ctx.r4.u32);
+  __imp__sub_82DCDA80(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__sub_82EAC430);
+extern "C" REX_FUNC(sub_82EAC430) {
+  __imp__sub_82EAC430(ctx, base);
+  if (ctx.r3.u32 != 0u) {
+    pinyon_shift::native_renderer::forzatech_bridge::ObserveParticleSystemManager(ctx.r3.u32 + 16u);
+  }
+}
+
+extern "C" REX_FUNC(__imp__sub_82EABD18);
+extern "C" REX_FUNC(sub_82EABD18) {
+  if (ctx.r3.u32 != 0u) {
+    pinyon_shift::native_renderer::forzatech_bridge::ClearParticleSystemManager(ctx.r3.u32 + 16u);
+  }
+  __imp__sub_82EABD18(ctx, base);
+}
+
+// TU4 main-thread procedural scene update (0x8246E078): during Native 3D bypass,
+// render-thread draw buckets (sub_8246BE48) do not drain, so trigger TU4's own
+// lazy route-tag filter (sub_82E41818) for newly activated switchable .pgeo tiles
+// (pgeo+52 != 0, pgeo+112 == 0, hdr+88 != 0) immediately after sub_8246E078 runs.
+extern "C" REX_FUNC(__imp__sub_8246E078);
+extern "C" REX_FUNC(__imp__sub_82E41818);
+extern "C" REX_FUNC(sub_8246E078) {
+  using ::pinyon_shift::guest_native::GuestCall;
+  using ::pinyon_shift::guest_native::Mem;
+  const uint32_t scene_ctx = ctx.r3.u32;
+  const auto e078_t0 = std::chrono::steady_clock::now();
+  __imp__sub_8246E078(ctx, base);
+  ::pinyon_shift::guest_native::GetRenderProfileCounters().e078_ns.fetch_add(
+      uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - e078_t0).count()),
+      std::memory_order_relaxed);
+  if (!pinyon_shift::native_renderer::forzatech_bridge::ShouldBypassGuest3dDisplayLists() ||
+      scene_ctx < 0x10000u) {
+    return;
+  }
+  const Mem m{base};
+  const uint32_t g_pvs = m.U32(0x83539DB0u);
+  if (g_pvs < 0x10000u || m.U32(scene_ctx + 44044u) != g_pvs) return;
+  const uint32_t beg = m.U32(scene_ctx + 2876u);
+  const uint32_t end = m.U32(scene_ctx + 2880u);
+  const uint32_t dhead = m.U32(scene_ctx + 2916u);
+  const uint32_t dnode0 = dhead >= 0x10000u ? m.U32(dhead) : 0u;
+  // Skip full 4096-entry + 512-node scan when scene container headers are unchanged;
+  // re-scan every 16th frame to catch any in-place pgeo+112 / ent+10 activation.
+  static uint32_t s_last_ctx = 0u, s_last_beg = 0u, s_last_end = 0u, s_last_dhead = 0u,
+                  s_last_dnode0 = 0u, s_skip_frames = 0u;
+  const bool header_same = (scene_ctx == s_last_ctx && beg == s_last_beg && end == s_last_end &&
+                            dhead == s_last_dhead && dnode0 == s_last_dnode0);
+  if (header_same && s_skip_frames < 15u) {
+    ++s_skip_frames;
+    return;
+  }
+  s_last_ctx = scene_ctx;
+  s_last_beg = beg;
+  s_last_end = end;
+  s_last_dhead = dhead;
+  s_last_dnode0 = dnode0;
+  s_skip_frames = 0u;
+  const uint64_t saved_r3 = ctx.r3.u64;
+  auto run_lazy_route_filter = [&](uint32_t pgeo) {
+    if (pgeo < 0x10000u) return;
+    if (m.U8(pgeo + 52u) == 0u || m.U8(pgeo + 112u) != 0u) return;
+    const uint32_t hdr = m.U32(pgeo + 4u);
+    if (hdr < 0x10000u || m.U32(hdr + 88u) == 0u) return;
+    const uint32_t cb_arg = m.U32(pgeo + 120u);
+    if (cb_arg < 0x10000u || m.U32(cb_arg + 8u) != pgeo) return;
+    m.St8(pgeo + 112u, 1u);
+    GuestCall call(ctx, base);
+    ctx.r3.u64 = scene_ctx + 3008u;
+    ctx.r4.u64 = scene_ctx;
+    ctx.r5.u64 = cb_arg;
+    __imp__sub_82E41818(ctx, base);
+  };
+  if (beg >= 0x10000u && end > beg && (end - beg) <= 4096u * 20u) {
+    const uint32_t count = (end - beg) / 20u;
+    for (uint32_t i = 0u; i < count; ++i) {
+      const uint32_t ent = beg + i * 20u;
+      if (m.U8(ent + 10u) == 0u) continue;
+      run_lazy_route_filter(m.U32(ent + 16u));
+    }
+  }
+  if (dhead >= 0x10000u) {
+    uint32_t dnode = dnode0;
+    for (uint32_t dguard = 0u; dnode >= 0x10000u && dnode != dhead && dguard < 512u; ++dguard) {
+      const uint32_t ao_h = m.U32(dnode + 8u);
+      if (ao_h >= 0x10000u && m.U8(ao_h + 92u) == 0u) {
+        const uint32_t hwrap = m.U32(ao_h + 88u);
+        if (hwrap >= 0x10000u) run_lazy_route_filter(m.U32(hwrap + 8u));
+      }
+      dnode = m.U32(dnode);
+    }
+  }
+  ctx.r3.u64 = saved_r3;
+}
+
+// TU4 render-pass submit entry (0x82469B18): snapshot live main-view CDrawContext
+// (self + 59712) immediately on pass_id == 9 && sub_pass == 0 (after sub_82443D50
+// populates it and before later cubemap/shadow/mirror passes reuse self + 59712)
+// so Native 3D consumes exact TU4 lighting, fog, sun-scatter, and emissive thresholds.
+extern "C" REX_FUNC(__imp__sub_82469B18);
+extern "C" REX_FUNC(sub_82469B18) {
+  const uint32_t self = ctx.r3.u32;
+  const uint32_t pass_id = ctx.r5.u32;
+  const uint32_t sub_pass = ctx.r6.u32;
+  const auto t0 = std::chrono::steady_clock::now();
+  __imp__sub_82469B18(ctx, base);
+  const uint64_t dt_ns = uint64_t(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+  auto& prof = ::pinyon_shift::guest_native::GetRenderProfileCounters();
+  prof.pass9b18_calls.fetch_add(1u, std::memory_order_relaxed);
+  if (pass_id == 9u) {
+    prof.pass9b18_p9_ns.fetch_add(dt_ns, std::memory_order_relaxed);
+  } else {
+    prof.pass9b18_other_ns.fetch_add(dt_ns, std::memory_order_relaxed);
+  }
+  if (pass_id == 9u && sub_pass == 0u && self >= 0x10000u) {
+    pinyon_shift::native_renderer::forzatech_bridge::ObserveWorldDrawContext(self + 59712u);
+  }
+}
+#endif

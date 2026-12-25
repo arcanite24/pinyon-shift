@@ -22,7 +22,7 @@ what = """About 42 guest threads are live in a race. The busy ones are the main 
 how = """Thread sampler over all guest threads for 15 s of the `fh1-race-sync` route; v4 entries from per-thread `simpleperf` on the Astra, matched by their hot functions and CPU shares."""
 confidence = """confirmed"""
 note = """Shares are of recompiled code on a Ryzen 7 5800X, not console timings. The v4 entries are probable."""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-3.8; docs/PERFORMANCE_BACKLOG.md Budget; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Hot guest CPU functions; docs/RECOMP_OPTIMIZATION_SURVEY.md"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-3.8; docs/archive/PERFORMANCE_BACKLOG.md Budget; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Hot guest CPU functions; docs/RECOMP_OPTIMIZATION_SURVEY.md"""
 
 [[finding]]
 group = """Thread map"""
@@ -44,7 +44,7 @@ what = """The render thread (entry `825A6320`) calls its frame function `sub_825
 how = """Thread sampler and `simpleperf --call-graph fp` call chains."""
 confidence = """confirmed"""
 note = """Costs are of recompiled code on a Ryzen 7 5800X."""
-source = """docs/PERFORMANCE_BACKLOG.md Where the frame stands; docs/DESKTOP_RENDERER_BACKLOG.md DR-0.2; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Hot guest CPU functions"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md Where the frame stands; docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-0.2; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Hot guest CPU functions"""
 
 [[finding]]
 group = """Thread map"""
@@ -56,7 +56,7 @@ what = """`sub_82FB4AF8` is FMOD Ex's thread wrapper, and four guest threads sta
 how = """Indirect targets of `0x82FB4B60` and loop counts from the probe build on `fh1-race-sustained` (NL-2.3); FMOD's thread-name strings in the functions that create each loop; four thread starts at `82FB4AF8` in the Odin runtime log; thread sampler; per-thread `simpleperf stat` on the Odin (run `xa2`, base image) and on the Astra (v4)."""
 confidence = """confirmed"""
 note = """The mixer, file and nonblocking roles are confirmed by their strings; the stream role of `sub_82F8F118` is probable (its thread is created in FMOD's init, which names the stream thread). The v4 address is the wrapper's; the update functions are not mapped. An earlier version of this record said the thread produced the title's XMA output."""
-source = """docs/NEAR_NATIVE_RESEARCH.md Where the overhead is, NN-4.4; docs/NATIVE_PORT_BACKLOG.md NP-3.8; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Hot guest CPU functions; docs/PERFORMANCE_BACKLOG.md PB-3.11"""
+source = """docs/NEAR_NATIVE_RESEARCH.md Where the overhead is, NN-4.4; docs/archive/NATIVE_PORT_BACKLOG.md NP-3.8; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Hot guest CPU functions; docs/archive/PERFORMANCE_BACKLOG.md PB-3.11"""
 
 [[finding]]
 group = """Thread map"""
@@ -111,7 +111,7 @@ what = """The main thread runs the simulation loop `sub_823ED888` and also submi
 how = """Thread sampler and WPR profiles mapped to guest functions; a midasm hook on the frame site, with telemetry recording the two frame-root fields every 200 ms."""
 confidence = """confirmed"""
 note = """Step costs are of recompiled code on a Ryzen 7 5800X. The meaning of the route-state values is not established."""
-source = """docs/PERFORMANCE_BACKLOG.md Where the frame stands; config/mod/fh1-symbols.toml frame.tick; docs/NATIVE_PORT_BACKLOG.md NP-3.8; src/pinyon_shift_runtime_hooks.cpp PinyonShiftTraceFrameTelemetry; config/rexglue/analysis/main-xex.toml midasm_hook 0x823EDA10"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md Where the frame stands; config/mod/fh1-symbols.toml frame.tick; docs/archive/NATIVE_PORT_BACKLOG.md NP-3.8; src/pinyon_shift_runtime_hooks.cpp PinyonShiftTraceFrameTelemetry; config/rexglue/analysis/main-xex.toml midasm_hook 0x823EDA10"""
 
 [[finding]]
 group = """Main loop"""
@@ -131,7 +131,7 @@ name = """other constant-step updaters"""
 what = """Further per-update constant steps that run faster at higher frame rates: the showroom idle orbit `sub_82653300` (0.1 degree per update at `0x8265354C`), `CAnimatedModelPresentation::Update` `sub_82DD2B78` (1/60 s at `0x82DD2B84`) and the radio popup timer `sub_82801218` (1/30 s at `0x82801384`)."""
 how = """Static pass over the generated code; not hooked because no route reaches them."""
 confidence = """probable"""
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-1.5"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-1.5"""
 
 [[finding]]
 group = """Main loop"""
@@ -143,7 +143,7 @@ what = """At 3x and 4x internal scale the simulation at times speeds up as if ca
 how = """Play-test observation (2026-09-30) of frames longer than the title's step."""
 confidence = """guess"""
 note = """Not traced in code."""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-4.10"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-4.10"""
 
 [[finding]]
 group = """Main loop"""
@@ -175,7 +175,7 @@ name = """simulation steps on the vblank"""
 what = """The simulation steps on its own vblank callback `sub_8247C678`, not on the swap. The callback counts guest vblanks and raises the simulation event every second vblank under the title switch `mainthread30fps` (decision at `0x8247C6F0`), so the simulation ticks once per two vblanks whatever the frame rate: the console ran at 30 fps on a 60 Hz vblank, with a present interval of ONE. When a frame spans more vblanks, the next frame runs extra steps. With a vblank ticking at 1 kHz the title ran 500 steps a second, and on screens where a step is expensive (race central's paused screens) each frame spanned ever more vblanks. With a correct vblank and frame-rate limits of 30, 60 and 120, free roam ran at 30.1, 59.4 and 117.5 fps with a simulation-to-wall ratio of 1.01. The count of vblanks since the last raise is the word at `0x832E126C`; a raise sets the event whose handle is at `0x832E1260` (through `sub_8247AF78`, a wrapper of `NtSetEvent`) and zeroes the count. Setting that event and zeroing the count from host code raises a step exactly as the callback does (the #381 step gate does this at a swap)."""
 how = """Reading the generated code; the step gate's raise from the swap, which the main loop answers with one step; simulation ticks per frame in performance logs (2.3 steps per 18 ms frame at a 240 Hz vblank); a play-test log (50-80 steps in a 110 ms frame against 1-4 normally); a render-test route counting vblanks and steps per frame (10 and 5 before the vblank fix, 2.3 and 1.15 after); free-roam medians per limit."""
 confidence = """confirmed"""
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-5.2; docs/PERFORMANCE_BACKLOG.md Where the frame stands, PB-4; docs/NATIVE_PORT_BACKLOG.md NP-1.8, NP-4.5"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-5.2; docs/archive/PERFORMANCE_BACKLOG.md Where the frame stands, PB-4; docs/archive/NATIVE_PORT_BACKLOG.md NP-1.8, NP-4.5"""
 
 [[finding]]
 group = """Frame pacing"""
@@ -187,7 +187,7 @@ how = """Reading the generated code; a hook reading `f31` every frame, and rewri
 confidence = """confirmed"""
 note = """FB-0.3 gives the snap as 1/60 s."""
 issue = """#381"""
-source = """docs/PERFORMANCE_BACKLOG.md PB-4, PB-4.2; config/mod/fh1-symbols.toml simulation.delta_store; docs/NATIVE_PORT_BACKLOG.md NP-8.1; src/pinyon_shift_runtime_hooks.cpp PinyonShiftObserveSimulationDelta; docs/FEATURE_BACKLOG.md FB-0.3"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md PB-4, PB-4.2; config/mod/fh1-symbols.toml simulation.delta_store; docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1; src/pinyon_shift_runtime_hooks.cpp PinyonShiftObserveSimulationDelta; docs/FEATURE_BACKLOG.md FB-0.3"""
 
 [[finding]]
 group = """Frame pacing"""
@@ -219,7 +219,17 @@ name = """render job queue backpressure"""
 what = """When the render job queue is over its threshold, the producer `sub_823F4B30` waits in a loop that yields each iteration, up to twice the threshold ahead, with a counter at `84(r1)` running down from 1000; after 1000 yields it posts anyway. On the console that escape implied a real stall. On a fast host the producer can overfill the render thread's 12 slots, ending in an access violation in `sub_82416A00` or a hang."""
 how = """Midasm hook before each yield at `0x823F4F60`; the overflow reproduced 7 of 7 runs on the 8 Elite (hang or crash about 30 s in)."""
 confidence = """confirmed"""
-source = """config/rexglue/analysis/main-xex.toml midasm_hook 0x823F4F60; src/pinyon_shift_runtime_hooks.cpp PinyonShiftThrottleRenderJobs; docs/ANDROID_PORT_BACKLOG.md"""
+source = """config/rexglue/analysis/main-xex.toml midasm_hook 0x823F4F60; src/pinyon_shift_runtime_hooks.cpp PinyonShiftThrottleRenderJobs; docs/archive/ANDROID_PORT_BACKLOG.md"""
+
+[[finding]]
+group = """Frame pacing"""
+v4 = """sub_826164D0, sub_82424B38, sub_82CC9430, sub_82CC9440, sub_82CCCB50, sub_8247F818, sub_824A3EF0"""
+name = """render frame queue and pipeline mode"""
+what = """In TU4 the renderer owns a 3-deep frame queue at `r31 + 2520` (`r24`), configured to capacity `3` by `sub_82CC9440(r24, 3)` (`+132`). The simulation thread appends jobs to the staging list at `+52` (`sub_82424B80`) and commits completed frames to the ready FIFO at `+28` (`+32` count) via `sub_82CCCB50`, mirroring the ready count into `+128` and incrementing the commit counter at `+120` (`sub_82CC9430`) even on empty commits. The render thread pops frames into `+56` (active cursor at `+60`), drains them through `sub_8247F818` and `sub_824A3EF0`, and stores the last rendered frame sequence at `r31 + 2380`. `sub_82424B38(r24)` returns `1` when `+60` is non-zero or `+128` otherwise. Pipeline mode at `r31 + 3248` (`2` for multithreaded simulation and render, passed to engine config property `376`) gates the idle wait in `sub_826164D0` on `sub_82424B38(r24) > 0`; because `+120` advances on empty commits, `r22 > last_rendered` remains true and the ready-frame count at `+128` is the effective wait condition. Critical section `r31 + 2488` is held only on the render thread, so TU4 does not serialize simulation and rendering itself. On the host, the `#381` step-gate timeout previously reset lead to `1` before releasing a step (becoming `2` immediately when the step started), latching a permanent +1 ping-pong hold until `VdSwap` and serializing the two threads (`sleep = 3.02-3.59 ms` in unlocked 4K runs). Resetting timeout lead to `0` and realigning on empty-queue (`sub_82424B38 == 0`) holds restored full overlap."""
+how = """Generated TU4 C++ inspection across `sub_826164D0`, `sub_82CCCB50`, `sub_82424B80`, `sub_82424B38`, `sub_82CC9430`, `sub_82CC9440`, `sub_8247F818`, `sub_824A3EF0` and `sub_824ABBD8`; `RenderThreadProfile` counters (`r22`, `b38`, `wake`, `q`, `gate`) across unlocked 4K Drive and Race captures; `simulation.step_gate` logs in session `20261222T234810Z-p23388`."""
+confidence = """confirmed"""
+issue = """#381"""
+source = """src/guest_native/title_waits.cpp; src/guest_native/render_profile.h; src/pinyon_shift_runtime_hooks.cpp PinyonShiftGateSimulationStep, PinyonShiftNoteTitleSwap, OnRenderQueueEmpty"""
 
 # -------------------------------------------------------- Present and fences
 
@@ -231,7 +241,7 @@ name = """vblank and swap interrupts"""
 what = """The D3D vblank handler `sub_829EEC48` bumps the vblank counter, completes queued swaps whose target vblank has arrived and sets an event. The swap interrupt `sub_829EED78` moves a swap to the next vblank when it arrives more than 20 % of a display period after the latest one, so frames land on whole vblanks: at `0x829EEE44` it compares the lateness (r7, percent of a display period) with the threshold (r27), with r8 the previous swap's target vblank and r10 the current count. With the guest vblank at twice the render limit, a late frame waits for the next one. Immediate flips do not update the title's last-flip time at `+16964`, which its video player reads."""
 how = """Reading the generated code; a timing trace (DR-5.2); a midasm hook at `0x829EEE44` that reports late swaps as on time, releasing a swap when two vblanks have passed."""
 confidence = """confirmed"""
-source = """docs/DESKTOP_RENDERER_BACKLOG.md DR-5.2; docs/PERFORMANCE_BACKLOG.md PB-4; config/rexglue/analysis/main-xex.toml midasm_hook 0x829EEE44; src/pinyon_shift_runtime_hooks.cpp PinyonShiftReleaseLateSwap"""
+source = """docs/archive/DESKTOP_RENDERER_BACKLOG.md DR-5.2; docs/archive/PERFORMANCE_BACKLOG.md PB-4; config/rexglue/analysis/main-xex.toml midasm_hook 0x829EEE44; src/pinyon_shift_runtime_hooks.cpp PinyonShiftReleaseLateSwap"""
 
 [[finding]]
 group = """Present and fences"""
@@ -241,7 +251,7 @@ name = """GPU fence-wait predicate"""
 what = """Seven D3D fence-wait loops (`sub_823E91F0` among them) call `sub_829F04A8` while the fence word at `0xFFCA4000` in the `0xE0000000` physical view has not reached their target. The wait record (r3) holds the device at `+0` and the last fence value at `+8`; the device keeps the fence-word pointer at `+11024` (written by the GPU's `EVENT_WRITE_SHD`) and a lost-device flag in bit 1 of byte `+11069`. The predicate busy-polls briefly and has its own no-progress timeout and kick logic. It ran about a billion times per `fh1-race-sync` run: the title spends about two thirds of its time busy-polling, about 9.9 ms per race frame. The render thread's fences were at physical `0x1FCA5002`/`0x1FCA5006`."""
 how = """Midasm hook at the entry that blocks until the next GPU write (about 100,000 waits per run, 88 % ended by the signal, process CPU 15 % lower); a trace of every fence wait loop; race frame cost breakdowns (5.4-9.9 ms of a race frame on our renderer)."""
 confidence = """confirmed"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-3.2, NP-2.0; config/mod/fh1-symbols.toml gpu.fence_wait_predicate; config/rexglue/analysis/main-xex.toml midasm_hook 0x829F04A8; src/native_renderer/graphics_hooks.cpp; docs/PERFORMANCE_BACKLOG.md PB-6.4"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-3.2, NP-2.0; config/mod/fh1-symbols.toml gpu.fence_wait_predicate; config/rexglue/analysis/main-xex.toml midasm_hook 0x829F04A8; src/native_renderer/graphics_hooks.cpp; docs/archive/PERFORMANCE_BACKLOG.md PB-6.4"""
 
 [[finding]]
 group = """Present and fences"""
@@ -249,7 +259,7 @@ name = """command-stream synchronization through memory"""
 what = """The title's GPU command stream uses `WAIT_REG_MEM` packets that poll memory the title writes, and `EVENT_WRITE_SHD` stores that the title polls, so the CPU and GPU sides are ordered through words in guest memory."""
 how = """Profiling of the GPU command thread and the design study for moving packet decoding off it."""
 confidence = """probable"""
-source = """docs/NATIVE_PORT_BACKLOG.md NP-9.3"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-9.3"""
 
 [[finding]]
 group = """Present and fences"""
@@ -260,7 +270,7 @@ how = """Reading the generated code during the search for frame-rate-dependent s
 confidence = """probable"""
 note = """NP-3.7 listed it, with the consumers of the main-loop delta at `owner+448`, as a candidate for a per-frame-stepped NPC or title-UI animation; PB-4.3 found it only fills the parameters, but it remains the first candidate for a refresh-derived step."""
 negative = true
-source = """docs/PERFORMANCE_BACKLOG.md PB-4.3; docs/NATIVE_PORT_BACKLOG.md NP-3.7"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md PB-4.3; docs/archive/NATIVE_PORT_BACKLOG.md NP-3.7"""
 
 # ------------------------------------------------------------- Hot functions
 
@@ -398,7 +408,7 @@ name = """other hot leaves"""
 what = """No guest function is a dominant hot spot in a race. The next largest leaves are `sub_82526248` (per-object matrix math, 2.3-2.9 % of the simulation thread), the render job producer `sub_823F4B30` (2.3 % of the simulation thread on a slow 4-core part) and `sub_824168B0` (2.0 % of the render thread). In v4 the render thread's top leaf is `sub_824701B8`, a branchy draw-state routine (5.4 %)."""
 how = """Thread sampler and WPR profiles on desktop and simulated low-spec runs; `simpleperf` on the 8 Elite for v4."""
 confidence = """confirmed"""
-source = """docs/PERFORMANCE_BACKLOG.md PB-3.1, PB-3.12 candidates"""
+source = """docs/archive/PERFORMANCE_BACKLOG.md PB-3.1, PB-3.12 candidates"""
 
 [[finding]]
 group = """Hot functions"""

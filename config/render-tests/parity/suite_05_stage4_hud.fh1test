@@ -1,0 +1,33 @@
+pinyon-shift-fh1-render-test-v1
+# clock-hz 60
+# Global Parity Suite 05: Stage 4 Native HUD vs Xenos HUD Lockstep Battery (compare_mode=5).
+# Captures parked HUD, driving + RadioStation toast HUD, and Dak's Garage activation prompt HUD.
+input 0 0000 0 0 0 0 0 0
+input 360 1000 0 0 0 0 0 0
+input 366 0000 0 0 0 0 0 0
+input 480 1000 0 0 0 0 0 0
+input 486 0000 0 0 0 0 0 0
+input 600 1000 0 0 0 0 0 0
+input 606 0000 0 0 0 0 0 0
+input 720 1000 0 0 0 0 0 0
+input 726 0000 0 0 0 0 0 0
+wait 960 3600 freeroam
+# 1. Parked Free Roam HUD (speedo 0, gear 1, circular minimap)
+capture 1260 hud_freeroam_parked
+# 2. Accelerate + press D-Pad Right (0008) to show RadioStation toast + speedo RPM/speed needle
+input 1320 0000 0 255 0 0 0 0
+input 1500 0008 0 255 0 0 0 0
+input 1508 0000 0 255 0 0 0 0
+capture 1560 hud_drive_radio
+input 1620 0000 0 0 0 0 0 0
+# 3. Fast-travel to Dak's Garage to capture DAK'S GARAGE / ENTER NOW [X] prompt + hub minimap icons
+input 1740 0020 0 0 0 0 0 0
+input 1746 0000 0 0 0 0 0 0
+input 1960 0000 0 0 -32767 -16384 0 0
+input 2002 0000 0 0 0 0 0 0
+input 2260 4000 0 0 0 0 0 0
+input 2266 0000 0 0 0 0 0 0
+input 2460 1000 0 0 0 0 0 0
+input 2466 0000 0 0 0 0 0 0
+capture 3360 hud_festival_prompt
+stop 3450

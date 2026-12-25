@@ -1,0 +1,46 @@
+pinyon-shift-fh1-render-test-v1
+# Fixed wall-time route for Main Horizon Festival Hub & Fairground 4K performance & hitch benchmarking.
+# Requires --pinyon_shift_cheats=true. Teleports to the Main Festival Hub (Dak's Garage plaza:
+# 2,200+ spectators, Bose Mainstage, 220+ animated objects), settles for steady-state measurement,
+# then teleports to the Festival Fairground road (-1040,0,-620) and drives cleanly past the
+# animated fairground rides (Ferris Wheel, Booster, Fan, Zipper, Roundup, NoFear).
+# clock-hz 60
+input 0 0000 0 0 0 0 0 0
+input 360 1000 0 0 0 0 0 0
+input 366 0000 0 0 0 0 0 0
+input 480 1000 0 0 0 0 0 0
+input 486 0000 0 0 0 0 0 0
+input 600 1000 0 0 0 0 0 0
+input 606 0000 0 0 0 0 0 0
+input 720 1000 0 0 0 0 0 0
+input 726 0000 0 0 0 0 0 0
+wait 1400 3000 vehicle
+
+# Segment 1: Main Horizon Festival Hub (Dak's Garage / Main Plaza, peak crowds & Bose Mainstage)
+cvar 1500 cheat_time_of_day 12
+input 1560 0020 0 0 0 0 0 0
+input 1590 0000 0 0 0 0 0 0
+cvar 1740 cheat_teleport_destination -1032,-7,-142
+input 1920 1000 0 0 0 0 0 0
+input 1950 0000 0 0 0 0 0 0
+
+# Steady-state Festival Hub measurement window (~12s at 60Hz wall clock, capture-free until end)
+capture 2760 festival-hub-plaza
+
+# Segment 2: Festival Fairground road (Ferris Wheel, Booster, Fan, Zipper, Roundup, NoFear)
+input 2820 0020 0 0 0 0 0 0
+input 2850 0000 0 0 0 0 0 0
+cvar 2970 cheat_teleport_destination -1040,0,-620
+input 3120 1000 0 0 0 0 0 0
+input 3150 0000 0 0 0 0 0 0
+
+# Capture fairground rides (look back via RS down) and road view, then turn left onto the Festival loop road
+input 3480 0000 0 0 0 0 0 -30000
+capture 3540 festival-hub-fairground-rides
+input 3560 0000 0 0 0 0 0 0
+input 3600 0000 0 160 -12000 0 0 0
+input 3840 0000 0 180 -6000 0 0 0
+input 4020 0000 0 160 0 0 0 0
+input 4140 0000 0 0 0 0 0 0
+capture 4200 festival-hub-fairground-end
+stop 4260

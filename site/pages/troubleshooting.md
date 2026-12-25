@@ -27,7 +27,7 @@ On Windows, setup clones ShiftGlue with its own Git, which checks certificates a
 
 ## The build fails
 
-Restart Windows after a Build Tools install, free the space the error lists for each drive (about 30 GB on the install drive, plus 3 GB on the Windows drive, or 11 GB there while the Build Tools are missing; see [Install location](install.md#install-location)), and close any running game before trying again. When a step fails, the launcher shows which one, its exit code and the first real compiler, CMake or file-copy error, with a hint for common causes: a full disk, low memory, antivirus, a file in use. The same report is saved in `.local/logs/setup-error.json`. Attach it to a bug report; the final "build failed" line alone can't identify the cause.
+Restart Windows after a Build Tools install, free the space the error lists for each drive (about 30 GB on the install drive, plus 3 GB on the Windows drive, or 11 GB there while the Build Tools are missing; see [Portable layout](install.md#portable-layout)), and close any running game before trying again. When a step fails, the launcher shows which one, its exit code and the first real compiler, CMake or file-copy error, with a hint for common causes: a full disk, low memory, antivirus, a file in use. The same report is saved in `.local/logs/setup-error.json`. Attach it to a bug report; the final "build failed" line alone can't identify the cause.
 
 When the Visual Studio Installer stops, the error gives its exit code and, for the common ones, the reason: the installer or Visual Studio is already open, or another installation is running. The installer's own logs, the `dd_*.log` files in `%TEMP%`, explain the other codes. Exit code 87 with `Option 'wait' is unknown` in those logs came from Visual Studio Installer 4.12 (Visual Studio 18), which no longer accepts an option setup passed when updating an existing Visual Studio; setup leaves it out from 0.9.3. With Visual Studio 18.12 or newer, setup could stop at the C++23 check with `STL1000: Unexpected compiler version, expected Clang 22 or newer`: its C++ library (MSVC 14.52) wants a newer Clang than the one setup pins. From 0.9.4 setup builds with the newest installed MSVC toolset that takes the pinned Clang, and adds the MSVC 14.44 toolset to Visual Studio 18 when none does. The launcher copies the ones from the failed attempt to `.local/logs/build-tools-installer`; attach them with `setup-error.json`. If the installer keeps failing, open **Visual Studio Installer** from the Start menu, repair or remove an incomplete Build Tools install, and restart Windows. Or install the Build Tools yourself with **Desktop development with C++**; the launcher uses an existing install.
 
@@ -39,10 +39,10 @@ When the Visual Studio Installer stops, the error gives its exit code and, for t
 
 On 0.9.0 to 0.9.2 the Android game can close about a second after Play, before the title screen, on devices that use the system's own Adreno or Mali Vulkan driver (reported on an AYN Odin 2 and an Anbernic RG557: [#1101](https://github.com/arcanite24/pinyon-shift/issues/1101), [#1107](https://github.com/arcanite24/pinyon-shift/issues/1107)). Since the frame generation work, the window's drawing pass started without the colour it clears to, and those drivers read the missing colour as a null pointer. The Mesa Turnip driver the app picks on some Snapdragon devices did not mind, which is why our Odin 2 Portal never showed it. 0.9.3 passes the colour again. On 0.9.0 to 0.9.2, add the line `present_render_pass_clear = false` to `state/config/pinyon_shift.toml` in the app's folder (`Android/data/studio.deimos.pinyonshift/files`); it only skips clearing the window before each frame, which the game's picture covers anyway.
 
-## A portable install can't start or build
+## A portable install can't start
 
 - **"Portable folder is not writable"**: move the folder somewhere you own, such as `D:\Games\PinyonShift`, or delete `portable.txt`.
-- **"Portable folder path is too long"**: the build creates files about 185 characters below `data`. Keep the `data` folder's path at 70 characters or fewer.
+- Binary releases do not compile on-device, so there is no 70-character compiler path limit for `data/`.
 
 ## The game doesn't start
 
@@ -128,7 +128,7 @@ Xenia saves are signed with the Xenia profile's XUID. Import them with `tools/im
 
 ## A Xenia save says the title update is too low
 
-The save was made with title update v4, which the base build can't load. Import your own title update v4 in the launcher's DLC panel (**Import update**), turn on **Use v4**, and play again. The launcher stops before starting the base build with such a save and says the same. See [Title update v4](dlc.md#title-update-v4).
+The save was made with Title Update 4 (`v4`). Make sure you imported a verified `tu00000001_00000000` into `data/title-update-v4/` during setup (**Import & Verify**). Title Update 4 is required for Pinyon Shift. See [Title update v4](dlc.md#title-update-v4).
 
 ## The game crashes
 
@@ -146,4 +146,4 @@ Memory dumps in `.local/preview/crashes` can hold fragments of process memory, s
 
 ## Start over
 
-Close the launcher and delete `.local` and `out` from the source folder under `%LOCALAPPDATA%\PinyonShift` (or under `data\source` for a portable install). Your ISO is outside these folders and is never deleted.
+Close the launcher and delete `data/game`, `data/title-update-v4`, and `data/cache` inside your Pinyon Shift folder (keep `data/user` to preserve your saves). Your ISO and TU4 files outside the folder are never deleted.

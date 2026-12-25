@@ -12,8 +12,10 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using PinyonShift.Launcher.Setup;
 using PinyonShift.Launcher.Sharing;
 using PinyonShift.Launcher.Updates;
+using PinyonShift.Launcher.Wheel.Bindings;
 
 namespace PinyonShift.Launcher;
 
@@ -21,11 +23,10 @@ public partial class MainWindow : Window
 {
     private readonly ObservableCollection<RouteStep> _steps =
     [
-        new("VERIFY", "Verify game", "", "1"),
-        new("TOOLS", "Get build tools", "", "2"),
-        new("EXTRACT", "Extract game", "", "3"),
-        new("BUILD", "Build", "", "4"),
-        new("PLAY", "Play", "", "5")
+        new("VERIFY", "Verify disc", "", "1"),
+        new("EXTRACT", "Extract game", "", "2"),
+        new("TU4", "Verify TU4", "", "3"),
+        new("READY", "Play", "", "4")
     ];
 
     // The content area shows one of these at a time.
@@ -33,8 +34,11 @@ public partial class MainWindow : Window
 
     private CancellationTokenSource? _cancellation;
     private string? _repositoryRoot;
+    private string? _configDir;
     private string? _stateRoot;
     private string? _gameExecutable;
+    private string? _archiveExtractor;
+    private InstallStatus? _installStatus;
     private StreamWriter? _sessionLog;
     private CrashReport? _pendingReport;
     private bool _busy;
@@ -47,7 +51,6 @@ public partial class MainWindow : Window
     private View _panel = View.Setup;
     private View _panelBeforeGraphics = View.Setup;
     private View _panelBeforeDlc = View.Ready;
-    private TitleUpdateStatus? _titleUpdate;
     private XeStatus? _xe;
     private string _headlineBeforeDlc = "Ready to drive";
 
@@ -121,46 +124,6 @@ public partial class MainWindow : Window
         if (await RunWheelSelfTestIfAskedAsync()) return;
         await InitializeSourceAsync();
         ReportUpdateAndCleanUp();
-        // Started by Windows after the restart that setup asked for: continue
-        // with the same game source.
-        var arguments = Environment.GetCommandLineArgs();
-        var resume = Array.IndexOf(arguments, ResumeSetupArgument);
-        if (resume > 0 && resume + 1 < arguments.Length && _gameExecutable is null &&
-            (File.Exists(arguments[resume + 1]) || Directory.Exists(arguments[resume + 1])))
-        {
-            SelectDiscImage(arguments[resume + 1]);
-            OwnershipCheckBox.IsChecked = true;
-            AppendLog("Continuing setup after the restart.");
-            PrimaryButton_Click(PrimaryButton, new RoutedEventArgs());
-        }
-    }
-
-    // W-4 (#393): a Build Tools install that needs a restart before the
-    // build environment works. The launcher restarts Windows when the player
-    // asks, and Windows starts it again once, after sign-in, to continue.
-    private const string ResumeSetupArgument = "--resume-setup";
-    private bool _restartRequired;
-    private string? _lastFailureKind;
-
-    private void RestartAndResumeSetup()
-    {
-        if (MessageBox.Show(this,
-                "Windows will restart now to finish installing the Microsoft C++ Build Tools. Save your work " +
-                "in other apps first.\n\n" + (_portableRoot is null
-                    ? "Pinyon Shift opens again after you sign in and continues setup."
-                    : "Open Pinyon Shift again after you sign in and choose Build to continue."),
-                "Restart required", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK)
-            return;
-        var launcher = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "PinyonShiftLauncher.exe");
-        // A portable install leaves nothing outside its folder, so it is not
-        // started again by Windows.
-        if (_portableRoot is null)
-        using (var runOnce = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce"))
-            runOnce.SetValue("PinyonShiftResumeSetup",
-                $"\"{launcher}\" {ResumeSetupArgument} \"{IsoPathTextBox.Text}\"");
-        AppendLog("Restarting Windows; setup continues after sign-in.");
-        Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 5 /d p:4:2") { UseShellExecute = false, CreateNoWindow = true });
-        Close();
     }
 
     private async Task InitializeSourceAsync(string? installRoot = null)
@@ -169,29 +132,54 @@ public partial class MainWindow : Window
         IsEnabled = false;
         try
         {
-            var repositoryRoot = await ResolveRepositoryRootAsync(installRoot);
-            var stateRoot = ResolveStateRoot(repositoryRoot);
-            if (installRoot is not null)
+            var launcherDir = AppContext.BaseDirectory;
+            _configDir = GameInstaller.FindConfigDirectory(launcherDir)
+                ?? throw new FileNotFoundException(
+                    "Keep the config/ folder (supported-dumps.json, supported-title-updates.json) beside the launcher.");
+            _repositoryRoot = GameInstaller.FindCheckoutRoot(launcherDir) ?? Path.GetFullPath(launcherDir);
+            _archiveExtractor = GameInstaller.FindArchiveExtractor(launcherDir);
+
+            string? preferred = installRoot;
+            if (_portableRequested)
+            {
+                var portableRoot = PortableMode.DataRoot(launcherDir);
+                _canChooseInstallRoot = false;
+                PortableMode.EnsureWritable(portableRoot);
+                foreach (var ignored in PortableMode.ApplyToEnvironment(portableRoot))
+                    _portableNotes.Add($"Portable mode ignores {ignored}.");
+                _portableRoot = portableRoot;
+                preferred = portableRoot;
+            }
+            else
+            {
+                var hasEnv = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PINYON_SHIFT_STATE_ROOT"))
+                             || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PINYON_SHIFT_INSTALL_ROOT"));
+                _canChooseInstallRoot = !hasEnv && GameInstaller.FindCheckoutRoot(launcherDir) is null;
+                if (_canChooseInstallRoot && preferred is null && File.Exists(InstallRootPreference))
+                    preferred = (await File.ReadAllTextAsync(InstallRootPreference)).Trim();
+            }
+
+            var stateRoot = GameInstaller.ResolveDataRoot(launcherDir, _portableRequested, preferred);
+            Directory.CreateDirectory(stateRoot);
+            if (installRoot is not null && !_portableRequested)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(InstallRootPreference)!);
-                await File.WriteAllTextAsync(InstallRootPreference, installRoot);
+                await File.WriteAllTextAsync(InstallRootPreference, Path.GetFullPath(installRoot));
             }
+            _installRoot = stateRoot;
+            _stateRoot = stateRoot;
+
             _sessionLog?.Dispose();
             _sessionLog = null;
-            ResetRoute();
-            SetReadyState();
-            _repositoryRoot = repositoryRoot;
-            _stateRoot = stateRoot;
-            StartSessionLog(_repositoryRoot);
+            StartSessionLog(stateRoot);
             ShowReleaseVersion();
             GraphicsSettingsButton.Visibility = Visibility.Visible;
             ShowBuildLocation();
             foreach (var note in _portableNotes) AppendLog(note);
             _portableNotes.Clear();
-            AppendLog($"Release source: {_repositoryRoot}");
-            AppendLog($"Preview state: {_stateRoot}");
-            StageControllerMappings();
-            DetectExistingBuild();
+            AppendLog($"Launcher directory: {launcherDir}");
+            AppendLog($"Data folder: {_stateRoot}");
+            RefreshInstallState();
             DetectPendingReport();
             UpdatePrimaryButton();
             _ = CheckForUpdateAsync();
@@ -202,7 +190,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetFailure("Release files missing", ex.Message);
+            SetFailure("Launcher files missing", ex.Message);
         }
         finally
         {
@@ -212,20 +200,19 @@ public partial class MainWindow : Window
         }
     }
 
-    // "Portable: <data folder>" for a portable install, otherwise where the saves are.
     private void ShowBuildLocation()
     {
-        BuildLocationPrefixRun.Text = _portableRoot is null ? "Installs to " : "Portable: ";
+        BuildLocationPrefixRun.Text = _portableRoot is null ? "Data folder " : "Portable: ";
         BuildLocationRun.Text = _portableRoot ?? _stateRoot ?? BuildLocationRun.Text;
         ChooseInstallRootButton.Visibility = _portableRoot is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ShowReleaseVersion()
     {
-        if (_repositoryRoot is null) return;
+        if (ReleaseJson is not { } json || !File.Exists(json)) return;
         try
         {
-            using var release = JsonDocument.Parse(File.ReadAllText(Path.Combine(_repositoryRoot, "config", "release.json")));
+            using var release = JsonDocument.Parse(File.ReadAllText(json));
             var version = release.RootElement.GetProperty("version").GetString();
             if (!string.IsNullOrWhiteSpace(version))
                 VersionRun.Text = $"Pinyon Shift {version}";
@@ -249,50 +236,118 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Choose your Forza Horizon disc image",
+            Title = "Choose your Forza Horizon (USA, MS-2505) disc image",
             Filter = "Xbox 360 disc image (*.iso)|*.iso|All files (*.*)|*.*",
             CheckFileExists = true,
             Multiselect = false,
-            // A portable install leaves no trace in the user's recent files.
             AddToRecent = _portableRoot is null
         };
         if (dialog.ShowDialog(this) == true)
-            SelectDiscImage(dialog.FileName);
-        UpdatePrimaryButton();
+            ApplyDiscSource(dialog.FileName);
+    }
+
+    private void BrowseTuButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Choose Forza Horizon Title Update 4 (tu00000001_00000000 or ZIP)",
+            Filter = "Title Update 4 or ZIP (tu00000001_00000000;*.zip)|tu00000001_00000000;*.zip|All files (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false,
+            AddToRecent = _portableRoot is null
+        };
+        if (dialog.ShowDialog(this) == true)
+            ApplyTitleUpdateSource(dialog.FileName);
     }
 
     private void BrowseFolderButton_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog
         {
-            Title = "Choose your extracted Forza Horizon game folder",
+            Title = "Choose a folder containing your FH1 ISO/disc and Title Update 4",
             Multiselect = false,
             AddToRecent = _portableRoot is null
         };
         if (dialog.ShowDialog(this) == true)
-            SelectDiscImage(dialog.FolderName);
-        UpdatePrimaryButton();
+            ScanAndApplyFolder(dialog.FolderName);
     }
 
-    private void SelectDiscImage(string path)
+    private void ApplyDiscSource(string path)
     {
         IsoPathTextBox.Text = path;
-        DropHintText.Text = Path.GetFileName(path);
+        DiscSourceText.Text = Path.GetFileName(path);
+        // Auto-detect sibling TU4 when the user picks an ISO directly.
+        if (string.IsNullOrWhiteSpace(TuPathTextBox.Text) && _configDir is not null &&
+            Path.GetDirectoryName(path) is { } parent)
+        {
+            var scan = GameInstaller.ScanFolder(parent, _configDir);
+            if (scan.TitleUpdateSource is not null)
+                ApplyTitleUpdateSource(scan.TitleUpdateSource, resetView: false);
+        }
+        UpdateDropHint();
         ResetRoute();
         SetReadyState();
         ShowPanel(View.Setup);
         UpdatePrimaryButton();
     }
 
-    // Dragging a disc image or extracted folder selects the game source.
-    private bool CanAcceptDrop(DragEventArgs e, out string? path)
+    private void ApplyTitleUpdateSource(string path, bool resetView = true)
     {
-        path = null;
+        TuPathTextBox.Text = path;
+        TuSourceText.Text = Path.GetFileName(path);
+        UpdateDropHint();
+        if (resetView)
+        {
+            ResetRoute();
+            SetReadyState();
+            ShowPanel(View.Setup);
+            UpdatePrimaryButton();
+        }
+    }
+
+    private void ScanAndApplyFolder(string folder)
+    {
+        if (_configDir is null) return;
+        var scan = GameInstaller.ScanFolder(folder, _configDir);
+        if (scan.DiscSource is not null)
+        {
+            IsoPathTextBox.Text = scan.DiscSource;
+            DiscSourceText.Text = Path.GetFileName(scan.DiscSource);
+        }
+        if (scan.TitleUpdateSource is not null)
+        {
+            TuPathTextBox.Text = scan.TitleUpdateSource;
+            TuSourceText.Text = Path.GetFileName(scan.TitleUpdateSource);
+        }
+        foreach (var note in scan.Notes) AppendLog(note);
+        UpdateDropHint();
+        ResetRoute();
+        SetReadyState();
+        ShowPanel(View.Setup);
+        UpdatePrimaryButton();
+    }
+
+    private void UpdateDropHint()
+    {
+        var hasDisc = !string.IsNullOrWhiteSpace(IsoPathTextBox.Text) || _installStatus?.BaseGameReady == true;
+        var hasTu = !string.IsNullOrWhiteSpace(TuPathTextBox.Text) || _installStatus?.TitleUpdateReady == true;
+        DropHintText.Text = (hasDisc, hasTu) switch
+        {
+            (true, true) => "Ready to verify and import Forza Horizon + TU4",
+            (true, false) => "Now add Title Update 4 (tu00000001_00000000)",
+            (false, true) => "Now add your Forza Horizon (USA, MS-2505) ISO or folder",
+            _ => "Drop your FH1 ISO, Title Update 4, or a folder containing both"
+        };
+    }
+
+    private bool CanAcceptDrop(DragEventArgs e, out string[]? paths)
+    {
+        paths = null;
         if (_busy || _gameExecutable is not null || _pendingReport is not null ||
             !e.Data.GetDataPresent(DataFormats.FileDrop)) return false;
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } files) return false;
-        path = files[0];
-        return File.Exists(path) || Directory.Exists(path);
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return false;
+        paths = files.Where(p => File.Exists(p) || Directory.Exists(p)).ToArray();
+        return paths.Length > 0;
     }
 
     private void Window_DragOver(object sender, DragEventArgs e)
@@ -312,8 +367,19 @@ public partial class MainWindow : Window
     private void Window_Drop(object sender, DragEventArgs e)
     {
         DropOverlay.Visibility = Visibility.Collapsed;
-        if (CanAcceptDrop(e, out var path) && path is not null)
-            SelectDiscImage(path);
+        if (CanAcceptDrop(e, out var files) && files is not null)
+        {
+            foreach (var file in files)
+            {
+                if (Directory.Exists(file))
+                {
+                    if (GameInstaller.LooksLikeExtractedDisc(file)) ApplyDiscSource(file);
+                    else ScanAndApplyFolder(file);
+                }
+                else if (GameInstaller.IsTitleUpdateFile(file)) ApplyTitleUpdateSource(file);
+                else ApplyDiscSource(file);
+            }
+        }
         e.Handled = true;
     }
 
@@ -321,130 +387,78 @@ public partial class MainWindow : Window
 
     private async void PrimaryButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_restartRequired)
-        {
-            RestartAndResumeSetup();
-            return;
-        }
         if (_pendingReport is not null)
         {
             ReportCrash();
             return;
         }
-        if (_gameExecutable is not null && File.Exists(_gameExecutable))
+        if (_gameExecutable is not null && File.Exists(_gameExecutable) && _installStatus?.Ready == true)
         {
             await LaunchGameAsync();
             return;
         }
 
-        if (_busy || _repositoryRoot is null)
-            return;
-        if (_portableRoot is not null && PortableMode.PathLengthProblem(_portableRoot) is { } pathTooLong)
-        {
-            SetFailure("Portable folder path is too long", pathTooLong);
-            return;
-        }
-        if (_portableRoot is null && _installRoot is not null &&
-            PortableMode.PathLengthProblem(_installRoot, "install") is { } installTooLong)
-        {
-            SetFailure("Install folder path is too long", installTooLong);
-            return;
-        }
-        if (!ConfirmGraphicsDriverBeforeBuild())
-            return;
+        if (_busy || _configDir is null || _stateRoot is null) return;
 
         _busy = true;
         ChooseInstallRootButton.IsEnabled = false;
         GraphicsSettingsButton.IsEnabled = false;
         AndroidButton.IsEnabled = false;
-        _cancellation = new CancellationTokenSource();
         BrowseButton.IsEnabled = false;
+        BrowseTuButton.IsEnabled = false;
         BrowseFolderButton.IsEnabled = false;
         OwnershipCheckBox.IsEnabled = false;
-        MicrosoftLicenseCheckBox.IsEnabled = false;
         PrimaryButton.IsEnabled = false;
-        SetPrimaryText("Building…");
-        ShowPanel(View.Log);
-        SetProgress(0, "Starting local setup.");
-        HeadlineText.Text = "Building";
-        SetSubhead("The first build takes 20 to 60 minutes. You can leave it running.");
-        AppendLog("Starting local setup. The first build can take a while.");
+        _cancellation = new CancellationTokenSource();
 
-        var setupStartedUtc = DateTime.UtcNow;
-        _setupFailurePrinted = false;
+        SetPrimaryText("Importing…");
+        ShowPanel(View.Log);
+        SetProgress(0, "Checking disc image and Title Update 4…");
+        HeadlineText.Text = "Importing Forza Horizon";
+        SetSubhead("Verifying game files locally. Nothing is compiled or uploaded.");
+
         try
         {
-            var script = Path.Combine(_repositoryRoot, "tools", "setup-preview.ps1");
-            if (!File.Exists(script))
-                throw new FileNotFoundException("The setup workflow is missing from the release payload.", script);
-
-            var startInfo = new ProcessStartInfo
+            var progress = new Progress<InstallProgress>(p =>
             {
-                FileName = PowerShellExecutable(),
-                WorkingDirectory = _repositoryRoot,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            startInfo.ArgumentList.Add("-NoLogo");
-            startInfo.ArgumentList.Add("-NoProfile");
-            startInfo.ArgumentList.Add("-ExecutionPolicy");
-            startInfo.ArgumentList.Add("Bypass");
-            startInfo.ArgumentList.Add("-File");
-            startInfo.ArgumentList.Add(script);
-            startInfo.ArgumentList.Add(Directory.Exists(IsoPathTextBox.Text) ? "-ExtractedPath" : "-IsoPath");
-            startInfo.ArgumentList.Add(IsoPathTextBox.Text);
-            startInfo.ArgumentList.Add("-JsonEvents");
-            if (MicrosoftLicenseCheckBox.IsChecked == true)
-                startInfo.Environment["PINYON_SHIFT_ACCEPT_MICROSOFT_LICENSE"] = "1";
-
-            using var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
-            process.OutputDataReceived += (_, args) => Dispatcher.Invoke(() => HandleOutput(args.Data));
-            process.ErrorDataReceived += (_, args) => Dispatcher.Invoke(() =>
-            {
-                if (!string.IsNullOrWhiteSpace(args.Data)) AppendLog(args.Data);
+                var idx = Array.FindIndex(RouteStep.StageOrder,
+                    x => string.Equals(x, p.Stage, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0)
+                {
+                    for (var i = 0; i < _steps.Count; i++)
+                        _steps[i].SetState(
+                            i < idx ? StepState.Complete : i == idx ? StepState.Active : StepState.Waiting,
+                            WaitingBrush, ActiveBrush, CompleteBrush, FailedBrush);
+                }
+                SetProgress(Math.Clamp(p.Percent, 0, 100), p.Message);
+                AppendLog(p.Message);
             });
-            if (!process.Start())
-                throw new InvalidOperationException("Windows could not start the setup process.");
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
 
-            using var registration = _cancellation.Token.Register(() =>
-            {
-                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
-            });
-            await process.WaitForExitAsync(_cancellation.Token);
-            if (process.ExitCode != 0)
-                throw new InvalidOperationException(DescribeSetupFailure(process.ExitCode, setupStartedUtc));
-
-            DetectExistingBuild();
-            if (_gameExecutable is null)
-                throw new InvalidOperationException("Setup completed without producing the expected game executable.");
+            var disc = string.IsNullOrWhiteSpace(IsoPathTextBox.Text) ? null : IsoPathTextBox.Text;
+            var tu = string.IsNullOrWhiteSpace(TuPathTextBox.Text) ? null : TuPathTextBox.Text;
+            _installStatus = await GameInstaller.InstallAsync(
+                disc, tu, _configDir, _stateRoot, _archiveExtractor, progress, _cancellation.Token);
+            RefreshInstallState();
+            if (_installStatus?.Ready != true)
+                throw new InvalidOperationException("Import finished without verified base game and Title Update 4 files.");
             SetComplete();
         }
         catch (OperationCanceledException)
         {
-            SetFailure("Build cancelled", "Nothing was uploaded. Start the build again to resume where it stopped.");
+            SetFailure("Import cancelled", "Select your ISO and Title Update 4 to resume.");
         }
         catch (Exception ex)
         {
-            SetFailure("Setup stopped", ex.Message);
-            if (_lastFailureKind == "reboot-required")
-            {
-                _restartRequired = true;
-                HeadlineText.Text = "Restart required";
-                SetPrimaryText("Restart now");
-            }
+            SetFailure("Import stopped", ex.Message);
         }
         finally
         {
             _busy = false;
             GraphicsSettingsButton.IsEnabled = true;
             BrowseButton.IsEnabled = true;
+            BrowseTuButton.IsEnabled = true;
             BrowseFolderButton.IsEnabled = true;
             OwnershipCheckBox.IsEnabled = true;
-            MicrosoftLicenseCheckBox.IsEnabled = true;
             UpdatePrimaryButton();
         }
     }
@@ -569,71 +583,77 @@ public partial class MainWindow : Window
             ProgressMessageText.Text = message;
     }
 
-    private int ConfiguredResolutionScale()
+    private string ConfiguredSetting(string key, string fallback)
     {
-        if (_stateRoot is null) return 1;
+        if (_stateRoot is null) return fallback;
         var config = Path.Combine(_stateRoot, "config", "pinyon_shift.toml");
+        if (!File.Exists(config)) return fallback;
         try
         {
-            var match = File.Exists(config)
-                ? Regex.Match(File.ReadAllText(config), @"(?m)^\s*draw_resolution_scale_x\s*=\s*([0-9]+)")
-                : Match.Empty;
-            return match.Success ? Math.Clamp(int.Parse(match.Groups[1].Value), 1, 4) : 1;
+            var values = GameConfig.Read(config);
+            return values.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
         }
-        catch (IOException) { return 1; }
+        catch (IOException) { return fallback; }
     }
 
     // What the next start uses, in one line under the headline.
     private void UpdateSummary()
     {
-        var scale = ConfiguredResolutionScale();
-        SetSubhead("Vulkan · " +
-                   $"{scale}× ({1280 * scale} × {720 * scale}) · F6 opens settings in game" + SyncSummary());
+        var renderer = ConfiguredSetting("pinyon_shift_native_renderer", "native");
+        var quality = ConfiguredSetting("pinyon_shift_native_renderer_quality", "4");
+        var mode = ConfiguredSetting("display_mode", "borderless");
+        var qualityLabel = quality switch
+        {
+            "0" => "Low", "1" => "Medium", "2" => "High", "3" => "Ultra", "4" => "Retail Pure", "5" => "Custom", _ => "Retail Pure"
+        };
+        var rendererLabel = string.Equals(renderer, "xenos", StringComparison.OrdinalIgnoreCase)
+            ? "Xenos" : $"Native ForzaTech ({qualityLabel})";
+        var modeLabel = mode switch { "fullscreen" => "Fullscreen", "windowed" => "Windowed", _ => "Borderless" };
+        SetSubhead($"TU4 · {rendererLabel} · {modeLabel} · F6 opens settings in game" + SyncSummary());
     }
 
-    private void DetectExistingBuild()
+    private void RefreshInstallState()
     {
-        _gameExecutable = null;
-        if (_repositoryRoot is null) return;
-        var candidate = Path.Combine(_repositoryRoot, "out", "build", "win-amd64-release", "pinyon_shift.exe");
-        if (File.Exists(candidate))
+        _gameExecutable = GameInstaller.FindGameExecutable(AppContext.BaseDirectory);
+        _installStatus = _configDir is not null && _stateRoot is not null
+            ? GameInstaller.GetStatus(_stateRoot, _configDir) : null;
+
+        if (_installStatus is not null)
         {
-            if (!File.Exists(Path.Combine(_repositoryRoot, ".local", "game", "base", "default.xex")))
-            {
-                HeadlineText.Text = "Restore your game files";
-                SetSubhead("Choose your disc image to run setup again. Your save stays in place.");
-                AppendLog("Select your disc image and run setup to restore the missing game files. Your save stays in place.");
-                return;
-            }
-            var payloadMarker = Path.Combine(_repositoryRoot, ".pinyon-source-sha256");
-            if (File.Exists(payloadMarker))
-            {
-                var matchesRelease = false;
-                try
-                {
-                    using var build = JsonDocument.Parse(File.ReadAllText(Path.Combine(_repositoryRoot, ".local", "build.json")));
-                    matchesRelease = build.RootElement.TryGetProperty("pinyon_shift_source_payload_sha256", out var hash)
-                        && string.Equals(hash.GetString(), File.ReadAllText(payloadMarker).Trim(), StringComparison.OrdinalIgnoreCase);
-                }
-                catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException) { }
-                if (!matchesRelease)
-                {
-                    HeadlineText.Text = "Update your build";
-                    SetSubhead("This release changed the game code. Choose your disc image to rebuild; your save stays in place.");
-                    AppendLog("Select your disc image and run setup to build this release. Existing game files and your save are preserved.");
-                    return;
-                }
-            }
-            _gameExecutable = candidate;
-            SetComplete();
+            DiscSourceText.Text = _installStatus.BaseGameReady
+                ? "Verified ✓"
+                : (string.IsNullOrWhiteSpace(IsoPathTextBox.Text) ? "Not selected" : Path.GetFileName(IsoPathTextBox.Text));
+            TuSourceText.Text = _installStatus.TitleUpdateReady
+                ? "Verified ✓"
+                : (string.IsNullOrWhiteSpace(TuPathTextBox.Text) ? "Not selected" : Path.GetFileName(TuPathTextBox.Text));
+            TitleUpdateClubCheckBox.IsEnabled = _installStatus.TitleUpdateReady;
+            TitleUpdateClubCheckBox.IsChecked = _installStatus.OfflineClubEnabled;
+            TitleUpdateStatusText.Text = _installStatus.TitleUpdateReady
+                ? "Verified and active. TU4 is required for Pinyon Shift."
+                : "Not installed yet. Import tu00000001_00000000 (or its ZIP/folder).";
         }
+
+        if (_gameExecutable is null)
+        {
+            SetFailure("Game binary missing",
+                "Keep pinyon_shift.exe and its DLLs beside the launcher (or build the release preset in a checkout).");
+            return;
+        }
+        if (_installStatus?.Ready == true)
+        {
+            SetComplete();
+            return;
+        }
+        UpdateDropHint();
+        ResetRoute();
+        SetReadyState();
     }
+
+    private void DetectExistingBuild() => RefreshInstallState();
 
     private async Task LaunchGameAsync()
     {
-        if (_repositoryRoot is null || _stateRoot is null || _gameExecutable is null) return;
-        if (_busy) return;
-
+        if (_stateRoot is null || _configDir is null || _gameExecutable is null || _busy) return;
         _busy = true;
         ChooseInstallRootButton.IsEnabled = false;
         GraphicsSettingsButton.IsEnabled = false;
@@ -643,139 +663,40 @@ public partial class MainWindow : Window
         HeadlineText.Text = "Starting";
         SetSubhead("The game opens in its own window.");
         ShowPanel(View.Log);
-        SetProgress(0, "Checking graphics for this computer.");
+        SetProgress(50, "Launching Pinyon Shift (Forza Horizon TU4)…");
         ReportProblemButton.IsEnabled = false;
-        AppendLog("Checking graphics for this computer. Missing or outdated shaders are prepared automatically.");
-        AppendLog("Controls: use controller A, Space, or left click for the selected Xbox menu item; press Enter for Start.");
 
         try
         {
             _cancellation?.Dispose();
             _cancellation = new CancellationTokenSource();
-            var launcher = Path.Combine(_repositoryRoot, "tools", "launch-preview.ps1");
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = PowerShellExecutable(),
-                WorkingDirectory = _repositoryRoot,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            foreach (var argument in new[]
-            {
-                "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launcher,
-                "-Configuration", "Release", "-StateRoot", _stateRoot, "-Json", "-JsonEvents"
-            }) startInfo.ArgumentList.Add(argument);
-            // The optional v4 title update runs its own build; base stays the default.
-            TitleUpdateStatus? titleUpdate = null;
-            if (File.Exists(Path.Combine(_repositoryRoot, "tools", "manage-title-update.ps1")))
-            {
-                try { titleUpdate = await RunTitleUpdateToolAsync("status"); }
-                catch (Exception ex) { AppendLog($"Title update status unavailable, starting the base disc: {ex.Message}"); }
-            }
-            // XE is made for the base disc; it wins over a chosen v4.
-            XeStatus? xe = null;
-            if (File.Exists(Path.Combine(_repositoryRoot, "tools", "manage-xe.ps1")))
-            {
-                try { xe = await RunXeToolAsync("status"); }
-                catch (Exception ex) { AppendLog($"XE mod status unavailable: {ex.Message}"); }
-            }
-            if (xe is { Enabled: true })
-                AppendLog(titleUpdate is { Use: true }
-                    ? "Starting the XE mod on the base disc; title update v4 is not used while XE is on."
-                    : "Starting the XE mod. It plays its own save; your base save is untouched.");
-            if (titleUpdate is { Use: true } && xe is not { Enabled: true })
-            {
-                if (!titleUpdate.Built)
-                {
-                    SetProgress(0, "Building the FH1 v4 title update. This takes a while the first time.");
-                    AppendLog("Building the FH1 v4 title update from your disc and your verified update.");
-                    await RunStreamingToolAsync("build-v4.ps1", ["-StateRoot", _stateRoot], _cancellation.Token);
-                }
-                AppendLog("Starting the FH1 v4 title update. Your profile was backed up before its first v4 save.");
-                startInfo.ArgumentList.Add("-TitleUpdateV4");
-            }
+            var status = GameInstaller.GetStatus(_stateRoot, _configDir);
+            var startInfo = GameInstaller.CreateGameStartInfo(
+                _gameExecutable, _stateRoot, status.GameRoot, status.OfflineClubEnabled);
+            StageControllerMappings();
+            AppendLog($"Launching {startInfo.FileName}");
+            using var game = Process.Start(startInfo)
+                ?? throw new InvalidOperationException("Windows could not start pinyon_shift.exe.");
+            SetProgress(100, "Game running.");
+            HeadlineText.Text = "Driving";
+            SetSubhead("Controller A, Space, or left click. Enter is Start, F6 opens settings.");
+            SetPrimaryText("Game running");
+            await game.WaitForExitAsync(_cancellation.Token);
 
-            using var watcher = new Process { StartInfo = startInfo };
-            var output = new System.Text.StringBuilder();
-            var errors = new System.Text.StringBuilder();
-            watcher.OutputDataReceived += (_, args) => Dispatcher.Invoke(() =>
-            {
-                if (args.Data is null) return;
-                if (args.Data.StartsWith('{')) output.AppendLine(args.Data);
-                else HandleOutput(args.Data);
-            });
-            watcher.ErrorDataReceived += (_, args) => Dispatcher.Invoke(() =>
-            {
-                if (args.Data is null) return;
-                errors.AppendLine(args.Data);
-                AppendLog(args.Data);
-            });
-            if (!watcher.Start()) throw new InvalidOperationException("Windows could not start the preview watcher.");
-            watcher.BeginOutputReadLine();
-            watcher.BeginErrorReadLine();
-            using var registration = _cancellation.Token.Register(() =>
-            {
-                try { if (!watcher.HasExited) watcher.Kill(entireProcessTree: true); } catch { }
-            });
-            await watcher.WaitForExitAsync(_cancellation.Token);
-            var error = errors.ToString();
-
-            var result = ParseLaunchResult(output.ToString());
-            if (watcher.ExitCode == 0 && string.Equals(result?.Result, "normal-exit", StringComparison.OrdinalIgnoreCase))
+            if (game.ExitCode == 0)
             {
                 AppendLog("The game closed normally.");
                 SetComplete();
                 return;
             }
-
-            if (string.Equals(result?.Result, "saved-content-unavailable", StringComparison.OrdinalIgnoreCase))
-            {
-                SetFailure("Restore your saved car's DLC",
-                    "Re-enable its DLC in the DLC panel, or import the missing content again, then retry. " +
-                    "Your saved car and purchased parts have been preserved.");
-                return;
-            }
-
-            if (string.Equals(result?.Result, "graphics-unavailable", StringComparison.OrdinalIgnoreCase))
-            {
-                SetFailure("Update the graphics driver",
-                    "The game could not start the graphics device. It needs a GPU whose driver supports " +
-                    "Vulkan 1.3; install the newest driver from AMD, Intel or NVIDIA, then retry. " +
-                    "Older integrated graphics, such as Intel HD Graphics before the 6th generation, " +
-                    "cannot run the game.");
-                return;
-            }
-
-            if (string.Equals(result?.Result, "config-unavailable", StringComparison.OrdinalIgnoreCase))
-            {
-                SetFailure("The settings file could not be read",
-                    "The game could not read or write its settings file" +
-                    (string.IsNullOrWhiteSpace(result?.Config) ? "" : $" ({result.Config})") +
-                    ". Close other copies of the game, and check that the folder is not read-only " +
-                    "or held by a sync app. To start from default settings, rename the file, then retry.");
-                return;
-            }
-
             DetectPendingReport();
-            if (_pendingReport is null && result is not null &&
-                !string.IsNullOrWhiteSpace(result.CrashId) &&
-                !string.IsNullOrWhiteSpace(result.Bundle) &&
-                !string.IsNullOrWhiteSpace(result.IssueUrl))
-            {
-                SetPendingReport(new CrashReport(result.CrashId, result.Bundle, result.IssueUrl,
-                    $"0x{unchecked((uint)result.ExitCode):X8}", result.GraphicsDriver, result.GraphicsMemory,
-                    result.DiscReadError, result.MissingFile));
-            }
             if (_pendingReport is null)
-                throw new InvalidOperationException(string.IsNullOrWhiteSpace(error)
-                    ? "The game exited unexpectedly, but its diagnostic report could not be prepared."
-                    : error.Trim());
+                SetFailure("The game stopped",
+                    $"pinyon_shift.exe exited with code {game.ExitCode} (0x{unchecked((uint)game.ExitCode):X8}). Logs has the details.");
         }
         catch (OperationCanceledException)
         {
-            SetFailure("Preparation cancelled", "Play again to finish preparing graphics.");
+            SetFailure("Launch cancelled", "Click Play to start again.");
         }
         catch (Exception ex)
         {
@@ -921,114 +842,15 @@ public partial class MainWindow : Window
         SetPrimaryText("Open GitHub again");
     }
 
-    private async Task<string> ResolveRepositoryRootAsync(string? selectedInstallRoot = null)
-    {
-        static bool IsRoot(string path) => File.Exists(Path.Combine(path, "config", "supported-dumps.json"))
-            && File.Exists(Path.Combine(path, "tools", "setup-preview.ps1"))
-            && File.Exists(Path.Combine(path, "CMakeLists.txt"))
-            && File.Exists(Path.Combine(path, "src", "main.cpp"));
-
-        var directory = AppContext.BaseDirectory;
-        for (var i = 0; i < 8; i++)
-        {
-            if (IsRoot(directory) && !File.Exists(Path.Combine(directory, ".pinyon-source-sha256")))
-            {
-                _canChooseInstallRoot = false;
-                _portableRoot = null;
-                if (_portableRequested)
-                    _portableNotes.Add("Portable mode does not apply to a repository checkout; using the checkout.");
-                return directory;
-            }
-            var parent = Directory.GetParent(directory);
-            if (parent is null) break;
-            directory = parent.FullName;
-        }
-
-        var payload = Path.Combine(AppContext.BaseDirectory, "pinyon-shift-source.zip");
-        if (!File.Exists(payload))
-            throw new FileNotFoundException("Keep pinyon-shift-source.zip beside the launcher, or run the launcher from a repository checkout.");
-
-        var version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "dev";
-        string? installRoot;
-        if (_portableRequested)
-        {
-            // Everything beside the launcher, derived again at every start so the folder can move;
-            // no preference file and no environment override.
-            installRoot = PortableMode.DataRoot(AppContext.BaseDirectory);
-            _canChooseInstallRoot = false;
-            PortableMode.EnsureWritable(installRoot);
-            foreach (var ignored in PortableMode.ApplyToEnvironment(installRoot))
-                _portableNotes.Add($"Portable mode ignores {ignored}.");
-            if (PortableMode.PathLengthProblem(installRoot) is { } pathTooLong)
-                _portableNotes.Add(pathTooLong);
-            _portableRoot = installRoot;
-        }
-        else
-        {
-            installRoot = Environment.GetEnvironmentVariable("PINYON_SHIFT_INSTALL_ROOT");
-            _canChooseInstallRoot = string.IsNullOrWhiteSpace(installRoot);
-            if (_canChooseInstallRoot)
-                installRoot = selectedInstallRoot ?? (File.Exists(InstallRootPreference)
-                    ? (await File.ReadAllTextAsync(InstallRootPreference)).Trim() : null);
-            if (string.IsNullOrWhiteSpace(installRoot))
-                installRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PinyonShift");
-            _installRoot = Path.GetFullPath(installRoot);
-        }
-        var destination = Path.Combine(Path.GetFullPath(installRoot), "source", version);
-        var payloadHash = await Task.Run(async () =>
-        {
-            await using var stream = File.OpenRead(payload);
-            return Convert.ToHexString(await SHA256.HashDataAsync(stream));
-        });
-        var payloadMarker = Path.Combine(destination, ".pinyon-source-sha256");
-        var installedHash = File.Exists(payloadMarker)
-            ? (await File.ReadAllTextAsync(payloadMarker)).Trim()
-            : string.Empty;
-        // A matching ZIP hash does not mean its extracted files are still present.
-        // Check only payload-owned files; .local contains game data, settings and saves.
-        using var archive = ZipFile.OpenRead(payload);
-        var entries = PayloadManifest.Entries(archive);
-        bool HasPayloadFiles() => archive.Entries.Where(entry => !string.IsNullOrEmpty(entry.Name))
-            .All(entry => File.Exists(Path.Combine(destination, entry.FullName))
-                && new FileInfo(Path.Combine(destination, entry.FullName)).Length == entry.Length);
-        if (!IsRoot(destination) || !HasPayloadFiles() || !string.Equals(installedHash, payloadHash,
-                StringComparison.OrdinalIgnoreCase))
-        {
-            Directory.CreateDirectory(destination);
-            // Files an earlier release had and this one dropped; never .local.
-            foreach (var stale in PayloadManifest.RemoveStale(destination, entries))
-                _portableNotes.Add($"Removed {stale}, which this release no longer has.");
-            await Task.Run(() => PayloadExtractor.Extract(payload, destination));
-            if (!IsRoot(destination) || !HasPayloadFiles())
-                throw new InvalidDataException("The release source payload is incomplete. Extract a fresh launcher release and retry.");
-            await File.WriteAllTextAsync(payloadMarker, payloadHash + Environment.NewLine);
-            PayloadManifest.Write(destination, entries);
-        }
-        else if (!File.Exists(Path.Combine(destination, PayloadManifest.FileName)))
-            PayloadManifest.Write(destination, entries);
-        if (!IsRoot(destination))
-            throw new InvalidDataException("The release source payload is incomplete.");
-        return destination;
-    }
-
-    private static string ResolveStateRoot(string repositoryRoot)
-    {
-        var configured = Environment.GetEnvironmentVariable("PINYON_SHIFT_STATE_ROOT");
-        return Path.GetFullPath(string.IsNullOrWhiteSpace(configured)
-            ? Path.Combine(repositoryRoot, ".local", "preview")
-            : configured);
-    }
-
     private void StageControllerMappings()
     {
-        if (_repositoryRoot is null) return;
-        var source = Path.Combine(_repositoryRoot, "config", "gamecontrollerdb.txt");
-        var executable = Path.Combine(_repositoryRoot, "out", "build", "win-amd64-release",
-            "pinyon_shift.exe");
-        if (!File.Exists(source) || !File.Exists(executable)) return;
-        var destination = Path.Combine(Path.GetDirectoryName(executable)!, "gamecontrollerdb.txt");
-        File.Copy(source, destination, overwrite: true);
-        AppendLog("Controller compatibility mappings are current.");
+        if (_configDir is null || _gameExecutable is null) return;
+        var source = Path.Combine(_configDir, "gamecontrollerdb.txt");
+        if (!File.Exists(source)) return;
+        var destination = Path.Combine(Path.GetDirectoryName(_gameExecutable)!, "gamecontrollerdb.txt");
+        try { if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
+            File.Copy(source, destination, overwrite: true); }
+        catch (IOException) { }
     }
 
     private void ShowPanel(View panel)
@@ -1080,8 +902,8 @@ public partial class MainWindow : Window
 
     private void SetReadyState()
     {
-        HeadlineText.Text = "Build your preview";
-        SetSubhead("Verified, extracted and compiled on this PC. Nothing is uploaded.");
+        HeadlineText.Text = "Import Forza Horizon";
+        SetSubhead("Add your USA disc image and Title Update 4 to start playing immediately. No compiler installs.");
     }
 
     private void SetComplete()
@@ -1117,12 +939,10 @@ public partial class MainWindow : Window
 
     private void ResetRoute()
     {
-        _gameExecutable = null;
         _pendingReport = null;
-        _restartRequired = false;
         foreach (var step in _steps)
             step.SetState(StepState.Waiting, WaitingBrush, ActiveBrush, CompleteBrush, FailedBrush);
-        SetPrimaryText("Verify and build");
+        SetPrimaryText("Import & Play");
         ShowPanel(View.Setup);
         ReportProblemButton.Visibility = Visibility.Visible;
         OwnershipCheckBox.Visibility = Visibility.Visible;
@@ -1132,13 +952,17 @@ public partial class MainWindow : Window
     {
         ChooseInstallRootButton.IsEnabled = !_busy && _canChooseInstallRoot &&
             _panel is not (View.Graphics or View.Dlc or View.Android or View.Radio or View.Mods);
-        PrimaryButton.IsEnabled = !_busy && _panel is not (View.Dlc or View.Android or View.Radio or View.Mods) && (_pendingReport is not null || _gameExecutable is not null ||
-            (_repositoryRoot is not null && (File.Exists(IsoPathTextBox.Text) || Directory.Exists(IsoPathTextBox.Text)) && OwnershipCheckBox.IsChecked == true));
-        // The Android package is made from the game this PC built.
-        AndroidButton.Visibility = _gameExecutable is not null && _pendingReport is null
+        var isReadyToPlay = _installStatus?.Ready == true && _gameExecutable is not null && File.Exists(_gameExecutable);
+        var hasDisc = _installStatus?.BaseGameReady == true || File.Exists(IsoPathTextBox.Text) || Directory.Exists(IsoPathTextBox.Text);
+        var hasTu = _installStatus?.TitleUpdateReady == true || File.Exists(TuPathTextBox.Text) || Directory.Exists(TuPathTextBox.Text);
+        PrimaryButton.IsEnabled = !_busy && _panel is not (View.Dlc or View.Android or View.Radio or View.Mods) &&
+            (_pendingReport is not null || isReadyToPlay ||
+             (_configDir is not null && _gameExecutable is not null && hasDisc && hasTu && OwnershipCheckBox.IsChecked == true));
+        AndroidButton.Visibility = isReadyToPlay && _pendingReport is null && _repositoryRoot is not null &&
+            File.Exists(Path.Combine(_repositoryRoot, "tools", "build-android.ps1"))
             ? Visibility.Visible : Visibility.Collapsed;
         AndroidButton.IsEnabled = !_busy && _panel is not (View.Dlc or View.Radio or View.Mods);
-        DlcButton.Visibility = _gameExecutable is not null && _pendingReport is null
+        DlcButton.Visibility = isReadyToPlay && _pendingReport is null
             ? Visibility.Visible : Visibility.Collapsed;
         DlcButton.IsEnabled = !_busy;
         RadioButton.Visibility = DlcButton.Visibility;
@@ -1171,17 +995,14 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is IOException or JsonException) { return null; }
     }
 
-    // Whether the player plays the v4 title update on the PC, so the Android
-    // package is built from it and the update is copied to the device.
-    private bool WantsTitleUpdateV4 => _titleUpdate is { Use: true, Built: true };
+    // TU4 is always required on Pinyon Shift.
+    private bool WantsTitleUpdateV4 => true;
 
     private async void AndroidButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _repositoryRoot is null || _gameExecutable is null) return;
         if (_panel is not (View.Android or View.Dlc or View.Radio or View.Mods)) _panelBeforeDlc = _panel;
         ShowPanel(View.Android);
-        RefreshAndroidPanel();
-        try { _titleUpdate = await RunTitleUpdateToolAsync("status"); } catch (Exception) { }
         RefreshAndroidPanel();
         await DetectAdbDeviceAsync();
     }
@@ -1312,7 +1133,7 @@ public partial class MainWindow : Window
         var share = new AndroidShare(apk, groups, new
         {
             title_update_v4 = record?.TitleUpdateV4 == true,
-            club = record?.TitleUpdateV4 == true && _titleUpdate?.Club == true,
+            club = record?.TitleUpdateV4 == true && _installStatus?.OfflineClubEnabled == true,
             // The PC's enabled mods the share carries, in load order.
             mods_enabled = content.ModsEnabled
         });
@@ -1593,25 +1414,19 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo("explorer.exe", logs) { UseShellExecute = true });
     }
 
-    private void StartSessionLog(string repositoryRoot)
+    private void StartSessionLog(string stateRoot)
     {
         try
         {
-            var logs = Path.Combine(repositoryRoot, ".local", "logs");
+            var logs = Path.Combine(stateRoot, "logs");
             Directory.CreateDirectory(logs);
             _sessionLog = new StreamWriter(Path.Combine(logs, "launcher.log"), append: false)
             {
                 AutoFlush = true
             };
         }
-        catch (IOException)
-        {
-            _sessionLog = null;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            _sessionLog = null;
-        }
+        catch (IOException) { _sessionLog = null; }
+        catch (UnauthorizedAccessException) { _sessionLog = null; }
     }
 
     private void ReportProblemButton_Click(object sender, RoutedEventArgs e) =>
@@ -1621,11 +1436,6 @@ public partial class MainWindow : Window
 
     private static void OpenUrl(string url) =>
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-
-    // The license the Visual Studio installer itself presents for the Build
-    // Tools; xwin fetches the same packages (config/release-toolchain.json).
-    private void MicrosoftLicenseLink_Click(object sender, RoutedEventArgs e) =>
-        OpenUrl("https://go.microsoft.com/fwlink/?LinkId=2179911");
 
     private void ProjectButton_Click(object sender, RoutedEventArgs e) =>
         Process.Start(new ProcessStartInfo("https://github.com/arcanite24/pinyon-shift") { UseShellExecute = true });
@@ -1653,44 +1463,17 @@ public partial class MainWindow : Window
 
     private async void GraphicsSettingsButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_repositoryRoot is null || _busy || _pendingReport is not null) return;
+        if (_stateRoot is null || _busy || _pendingReport is not null) return;
         if (_panel != View.Graphics) _panelBeforeGraphics = _panel;
         ShowPanel(View.Graphics);
         ChooseInstallRootButton.IsEnabled = false;
         GraphicsStatusText.Text = InGameHint;
-        try
-        {
-            ApplyGraphicsResult(await RunGraphicsSettingsToolAsync("Get"));
-        }
-        catch (Exception ex)
-        {
-            GraphicsStatusText.Text = $"Settings could not be loaded: {ex.Message}";
-        }
+        LoadGraphicsSettingsDirect();
         await ShowHardwareCheckAsync();
     }
 
     private string? _installRoot;
-
-    // A build takes 20 to 60 minutes, and the game cannot start without a
-    // Vulkan 1.3 driver, so a missing or old driver is raised before it, with
-    // the vendor's driver page (#393). The player may build anyway.
-    private bool ConfirmGraphicsDriverBeforeBuild()
-    {
-        try { _hardware ??= HardwareCheck.Probe(DisplayRefresh(_graphicsSettings?.Monitor ?? 0)); }
-        catch (Exception) { return true; }
-        if (HardwareCheck.Recommend(_hardware).Warning is not { } warning)
-            return true;
-        // The game starts on Direct3D 11 there; the hardware line says so.
-        if (_hardware.UsesDirect3D11)
-            return true;
-        var answer = MessageBox.Show(this,
-            $"{warning}\n\nThe build takes 20 to 60 minutes and the game will not start without a Vulkan 1.3 " +
-            "driver.\n\nYes: build anyway. No: open the driver download page. Cancel: do nothing.",
-            "Graphics driver", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
-        if (answer == MessageBoxResult.No)
-            OpenUrl(HardwareCheck.DriverPage(_hardware.Gpu));
-        return answer == MessageBoxResult.Yes;
-    }
+    private string? _lastFailureKind;
 
     // LS-1.7: the GPU, its memory and Vulkan version, the CPU and the display,
     // once per launcher run, with the in-game preset that suits them.
@@ -1718,24 +1501,24 @@ public partial class MainWindow : Window
     private void UpdateRecommendationText()
     {
         if (_recommendation is not { } recommendation) return;
-        var inUse = string.Equals(_graphicsSettings?.GamePreset, recommendation.Preset, StringComparison.Ordinal);
+        var currentQuality = (NativeQualityComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "4";
+        var inUse = string.Equals(currentQuality, recommendation.Preset, StringComparison.Ordinal);
         RecommendationText.Text = $"Recommended: {recommendation.Label}. {recommendation.Reason}" +
             (inUse ? " In use." : string.Empty) +
             (recommendation.Warning is { } warning ? $" {warning}" : string.Empty);
         UseRecommendedButton.Content = $"Use {recommendation.Label}";
         UseRecommendedButton.IsEnabled = !inUse && !_busy;
         AutomationProperties.SetHelpText(UseRecommendedButton,
-            $"Set the in-game graphics preset to {recommendation.Label}.");
+            $"Set Native ForzaTech quality preset to {recommendation.Label}.");
     }
 
-    private async void UseRecommendedButton_Click(object sender, RoutedEventArgs e)
+    private void UseRecommendedButton_Click(object sender, RoutedEventArgs e)
     {
         if (_recommendation is not { } recommendation) return;
-        if (await ChangeGraphicsSettingsAsync("Apply", $"{recommendation.Label} saved. Applies at the next start.",
-                gamePreset: recommendation.Preset))
-        {
-            UpdateRecommendationText();
-        }
+        SelectTag(RendererComboBox, "native");
+        SelectTag(NativeQualityComboBox, recommendation.Preset);
+        SaveGraphicsSettingsDirect($"{recommendation.Label} saved. Applies at the next start.");
+        UpdateRecommendationText();
     }
 
     private async void DlcButton_Click(object sender, RoutedEventArgs e)
@@ -1744,97 +1527,47 @@ public partial class MainWindow : Window
         if (_panel is not (View.Dlc or View.Android or View.Radio or View.Mods)) _panelBeforeDlc = _panel;
         ShowPanel(View.Dlc);
         await ChangeDlcAsync("list", success: "Changes apply the next time you start the game.");
-        await RefreshTitleUpdateAsync();
+        RefreshTitleUpdateStatus();
         await RefreshXeAsync();
     }
 
-    private async Task RefreshTitleUpdateAsync(string? message = null)
+    private void RefreshTitleUpdateStatus(string? message = null)
     {
-        try { ApplyTitleUpdate(await RunTitleUpdateToolAsync("status"), message); }
-        catch (Exception ex) { TitleUpdateStatusText.Text = ex.Message; }
-    }
-
-    private void ApplyTitleUpdate(TitleUpdateStatus status, string? message = null)
-    {
-        _titleUpdate = status;
-        TitleUpdateToggleButton.IsEnabled = status.Installed;
-        TitleUpdateClubCheckBox.IsEnabled = status.Installed;
-        TitleUpdateClubCheckBox.IsChecked = status.Club;
-        TitleUpdateToggleButton.Content = status.Use ? "Use base disc" : "Use v4";
-        AutomationProperties.SetName(TitleUpdateToggleButton,
-            status.Use ? "Use the base disc instead of title update v4" : "Use title update v4");
-        TitleUpdateStatusText.Text = message ?? (!status.Installed
-            ? "Not installed. Import your own update; it is checked against your disc."
-            : status.Use
-                ? "On. v4 saves cannot go back to the base disc; your profile is backed up first."
-                : "Verified and off. The game runs the base disc.");
+        if (_stateRoot is null || _configDir is null) return;
+        _installStatus = GameInstaller.GetStatus(_stateRoot, _configDir);
+        TitleUpdateClubCheckBox.IsEnabled = _installStatus.TitleUpdateReady;
+        TitleUpdateClubCheckBox.IsChecked = _installStatus.OfflineClubEnabled;
+        TitleUpdateStatusText.Text = message ?? (_installStatus.TitleUpdateReady
+            ? "Verified and active. TU4 is required for Pinyon Shift."
+            : "Not installed yet. Import tu00000001_00000000 (or its ZIP/folder).");
     }
 
     private async void ImportTitleUpdateButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
-        var file = new OpenFileDialog { Title = "Choose your FH1 title update package or ZIP", Filter = "Title updates and ZIPs|*.*" };
+        if (_busy || _configDir is null || _stateRoot is null) return;
+        var file = new OpenFileDialog { Title = "Choose FH1 Title Update 4 (tu00000001_00000000 or ZIP)", Filter = "Title Update 4 or ZIP|*.*" };
         string? source = null;
         if (file.ShowDialog(this) == true) source = file.FileName;
         else
         {
-            var folder = new OpenFolderDialog { Title = "Or choose the folder with your FH1 title update" };
+            var folder = new OpenFolderDialog { Title = "Or choose the folder containing tu00000001_00000000" };
             if (folder.ShowDialog(this) == true) source = folder.FolderName;
         }
         if (source is null) return;
-        await ChangeTitleUpdateAsync("import", source, "Title update verified against your disc. Choose Use v4 to play it.");
-    }
 
-    private async void TitleUpdateClubCheckBox_Click(object sender, RoutedEventArgs e)
-    {
-        if (_busy || _titleUpdate is null) return;
-        var on = TitleUpdateClubCheckBox.IsChecked == true;
-        await ChangeTitleUpdateAsync(on ? "club-on" : "club-off", null,
-            on ? "1000 Club runs offline the next time you start v4." : "1000 Club needs the Forza server again (offline play is off).");
-    }
-
-    private async void TitleUpdateToggleButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_busy || _titleUpdate is null) return;
-        if (!_titleUpdate.Use)
-        {
-            var answer = MessageBox.Show(this,
-                "Title update v4 runs the original Rally and 1000 Club code.\n\n" +
-                "Saves it writes cannot be loaded by the base disc. Your current profile is backed up " +
-                "before the first v4 start, and you can restore it when you switch back.\n\nUse v4?",
-                "FH1 title update v4", MessageBoxButton.YesNo, MessageBoxImage.Information);
-            if (answer == MessageBoxResult.Yes)
-                await ChangeTitleUpdateAsync("enable", null, "v4 is on. It is built the next time you start, if needed.");
-            return;
-        }
-        await ChangeTitleUpdateAsync("disable", null, "The base disc is on.");
-        if (_titleUpdate is { } status && status.Profiles.ContainsValue("v4"))
-        {
-            if (status.PreV4Backups.Count == 0)
-            {
-                TitleUpdateStatusText.Text = "The base disc is on, but your profile was saved by v4 and no pre-v4 backup exists. The base disc cannot load it.";
-                return;
-            }
-            var restore = MessageBox.Show(this,
-                "Your profile was saved by v4, which the base disc cannot load.\n\n" +
-                "Restore the profile backed up before v4? Your v4 saves are kept in the backups folder.",
-                "FH1 title update v4", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (restore == MessageBoxResult.Yes)
-                await ChangeTitleUpdateAsync("restore", null, "Restored the profile from before v4. Your v4 saves are kept in backups.");
-        }
-    }
-
-    private async Task ChangeTitleUpdateAsync(string action, string? source, string success)
-    {
         _busy = true;
         TitleUpdateControls.IsEnabled = false;
-        UpdatePrimaryButton();
-        TitleUpdateStatusText.Text = action == "import" ? "Verifying the title update against your disc…" : "Updating…";
-        try { ApplyTitleUpdate(await RunTitleUpdateToolAsync(action, source), success); }
+        TitleUpdateStatusText.Text = "Verifying Title Update 4…";
+        try
+        {
+            await GameInstaller.InstallAsync(null, source, _configDir, _stateRoot, _archiveExtractor, null, CancellationToken.None);
+            RefreshTitleUpdateStatus("Title Update 4 verified and installed.");
+            RefreshInstallState();
+        }
         catch (Exception ex)
         {
-            await RefreshTitleUpdateAsync(ex.Message);
-            AppendLog($"Title update: {ex.Message}");
+            RefreshTitleUpdateStatus(ex.Message);
+            AppendLog($"Title Update 4: {ex.Message}");
         }
         finally
         {
@@ -1844,31 +1577,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<TitleUpdateStatus> RunTitleUpdateToolAsync(string action, string? source = null)
+    private void TitleUpdateClubCheckBox_Click(object sender, RoutedEventArgs e)
     {
-        if (_repositoryRoot is null || _stateRoot is null)
-            throw new InvalidOperationException("Release source is not ready.");
-        var start = new ProcessStartInfo
-        {
-            FileName = PowerShellExecutable(), WorkingDirectory = _repositoryRoot,
-            UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true
-        };
-        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-            Path.Combine(_repositoryRoot, "tools", "manage-title-update.ps1"), "-Action", action, "-StateRoot", _stateRoot })
-            start.ArgumentList.Add(argument);
-        if (source is not null) { start.ArgumentList.Add("-InputPath"); start.ArgumentList.Add(source); }
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Windows could not start title-update management.");
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var stdout = (await output).Trim();
-        var stderr = (await error).Trim();
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? "Title-update management stopped." : stderr);
-        var json = stdout[(stdout.LastIndexOf('\n') + 1)..];
-        return JsonSerializer.Deserialize<TitleUpdateStatus>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-            ?? throw new InvalidDataException("Title-update management returned an invalid result.");
+        if (_busy || _stateRoot is null) return;
+        var on = TitleUpdateClubCheckBox.IsChecked == true;
+        GameInstaller.WriteOfflineClub(_stateRoot, on);
+        RefreshTitleUpdateStatus(on
+            ? "1000 Club runs offline the next time you start the game."
+            : "1000 Club offline mode is off.");
     }
 
     private async Task RunStreamingToolAsync(string script, string[] arguments, CancellationToken cancellation)
@@ -2517,46 +2233,79 @@ public partial class MainWindow : Window
 
     private const string InGameHint = "Everything else is in the game: press F6 while playing.";
 
-    private async void SaveGraphicsButton_Click(object sender, RoutedEventArgs e)
+    private string? HostConfigFile => _stateRoot is null ? null : Path.Combine(_stateRoot, "config", "pinyon_shift.toml");
+
+    private void LoadGraphicsSettingsDirect()
     {
-        if (!await ChangeGraphicsSettingsAsync("Apply", "Saved. Applies at the next start.")) return;
-        // Refresh the displayed resolution after saving.
-        if (_gameExecutable is not null && !_busy) DetectExistingBuild();
-        CloseGraphicsButton_Click(sender, e);
+        var path = HostConfigFile;
+        var values = path is not null && File.Exists(path)
+            ? GameConfig.Read(path)
+            : new Dictionary<string, string>(StringComparer.Ordinal);
+        string Get(string key, string fallback) =>
+            values.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : fallback;
+
+        SelectTag(RendererComboBox, Get("pinyon_shift_native_renderer", "native"));
+        SelectTag(NativeQualityComboBox, Get("pinyon_shift_native_renderer_quality", "4"));
+        var tw = Get("pinyon_shift_native_target_width", "0");
+        var th = Get("pinyon_shift_native_target_height", "0");
+        SelectTag(TargetResolutionComboBox, $"{tw}x{th}");
+        if (TargetResolutionComboBox.SelectedItem is null) TargetResolutionComboBox.SelectedIndex = 0;
+        SelectTag(DisplayModeComboBox, Get("display_mode", "borderless"));
+        SelectTag(VsyncModeComboBox, Get("present_vsync_mode", "auto"));
+        SelectTag(OutputScalingComboBox, Get("present_effect", "bilinear"));
+        SelectTag(FpsLimitComboBox, Get("host_present_fps_limit", "0"));
+        if (FpsLimitComboBox.SelectedItem is null) FpsLimitComboBox.SelectedIndex = 0;
+        NativeAudioCheckBox.IsChecked = !string.Equals(Get("pinyon_shift_native_audio", "true"), "false", StringComparison.OrdinalIgnoreCase);
+        TreasureMapCheckBox.IsChecked = !string.Equals(Get("pinyon_shift_dlc_treasure_map", "true"), "false", StringComparison.OrdinalIgnoreCase);
+        UpdateResolutionLine();
+        UpdateRecommendationText();
     }
 
-    private async void ResetGraphicsButton_Click(object sender, RoutedEventArgs e)
+    private bool SaveGraphicsSettingsDirect(string success)
     {
-        if (MessageBox.Show(this,
-                "Reset only the Pinyon Shift runtime settings? Your current pinyon_shift.toml will be backed up first.",
-                "Reset runtime settings", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
-            return;
-        await ChangeGraphicsSettingsAsync("Reset", "Reset to defaults. Applies at the next start.",
-            revealBackup: true);
-    }
-
-    private async void RestoreGraphicsButton_Click(object sender, RoutedEventArgs e) =>
-        await ChangeGraphicsSettingsAsync("Restore", "Backup restored. Applies at the next start.");
-
-    private async Task<bool> ChangeGraphicsSettingsAsync(string action, string success, bool revealBackup = false,
-        string? gamePreset = null)
-    {
+        var path = HostConfigFile;
+        if (path is null) return false;
         SetGraphicsControlsEnabled(false);
-        GraphicsStatusText.Text = action == "Apply" ? "Saving…" : "Updating…";
         try
         {
-            var result = await RunGraphicsSettingsToolAsync(action, gamePreset);
-            ApplyGraphicsResult(result);
-            GraphicsStatusText.Text = success;
-            if (revealBackup && !string.IsNullOrWhiteSpace(result.BackupPath) && File.Exists(result.BackupPath))
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (!File.Exists(path)) File.WriteAllText(path, "# Pinyon Shift host configuration\n");
+
+            var renderer = SelectedTag(RendererComboBox);
+            var quality = SelectedTag(NativeQualityComboBox);
+            var resParts = SelectedTag(TargetResolutionComboBox).Split('x');
+            var tw = resParts.Length == 2 ? resParts[0] : "0";
+            var th = resParts.Length == 2 ? resParts[1] : "0";
+            var displayMode = SelectedTag(DisplayModeComboBox);
+            var vsyncMode = SelectedTag(VsyncModeComboBox);
+            var upscaler = SelectedTag(OutputScalingComboBox);
+            var fpsLimit = SelectedTag(FpsLimitComboBox);
+            var nativeAudio = NativeAudioCheckBox.IsChecked == true ? "true" : "false";
+            var treasureMap = TreasureMapCheckBox.IsChecked == true ? "true" : "false";
+
+            var updates = new List<(string Key, string Value)>
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "explorer.exe",
-                    UseShellExecute = true,
-                    Arguments = $"/select,\"{result.BackupPath}\""
-                });
-            }
+                ("gpu_backend", "\"vulkan\""),
+                ("pinyon_shift_native_renderer", $"\"{renderer}\""),
+                ("pinyon_shift_native_renderer_quality", quality),
+                ("pinyon_shift_native_renderer_bypass_stage", "4"),
+                ("pinyon_shift_native_target_width", tw),
+                ("pinyon_shift_native_target_height", th),
+                ("display_mode", $"\"{displayMode}\""),
+                ("fullscreen", displayMode == "windowed" ? "false" : "true"),
+                ("present_vsync_mode", $"\"{vsyncMode}\""),
+                ("present_effect", $"\"{upscaler}\""),
+                ("host_present_fps_limit", fpsLimit),
+                ("pinyon_shift_native_audio", nativeAudio),
+                ("pinyon_shift_dlc_treasure_map", treasureMap),
+            };
+            if (vsyncMode is "off" or "adaptive") updates.Add(("vsync", "false"));
+            else if (vsyncMode is "on" or "mailbox") updates.Add(("vsync", "true"));
+
+            BackupHostConfig(path);
+            GameConfig.Update(path, updates, backup: false);
+            GraphicsStatusText.Text = success;
+            UpdateSummary();
             return true;
         }
         catch (Exception ex)
@@ -2570,53 +2319,61 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<GraphicsResult> RunGraphicsSettingsToolAsync(string action, string? gamePreset = null)
+    private static void BackupHostConfig(string path)
     {
-        if (_repositoryRoot is null || _stateRoot is null)
-            throw new InvalidOperationException("Release source is not ready.");
-        var script = Path.Combine(_repositoryRoot, "tools", "set-graphics-experiment.ps1");
-        if (!File.Exists(script)) throw new FileNotFoundException("The graphics settings tool is missing.", script);
-        var startInfo = new ProcessStartInfo
+        if (!File.Exists(path)) return;
+        var dir = Path.Combine(Path.GetDirectoryName(path)!, "backups");
+        Directory.CreateDirectory(dir);
+        var stamp = DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ");
+        File.Copy(path, Path.Combine(dir, $"pinyon_shift-{stamp}.toml"), overwrite: true);
+    }
+
+    private void SaveGraphicsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!SaveGraphicsSettingsDirect("Saved. Applies at the next start.")) return;
+        CloseGraphicsButton_Click(sender, e);
+    }
+
+    private void ResetGraphicsButton_Click(object sender, RoutedEventArgs e)
+    {
+        var path = HostConfigFile;
+        if (path is null) return;
+        if (MessageBox.Show(this,
+                "Reset graphics settings to Native ForzaTech defaults? Your current pinyon_shift.toml will be backed up first.",
+                "Reset runtime settings", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
+            return;
+        BackupHostConfig(path);
+        SelectTag(RendererComboBox, "native");
+        SelectTag(NativeQualityComboBox, "4");
+        SelectTag(TargetResolutionComboBox, "0x0");
+        SelectTag(DisplayModeComboBox, "borderless");
+        SelectTag(VsyncModeComboBox, "auto");
+        SelectTag(OutputScalingComboBox, "bilinear");
+        SelectTag(FpsLimitComboBox, "0");
+        NativeAudioCheckBox.IsChecked = true;
+        TreasureMapCheckBox.IsChecked = true;
+        SaveGraphicsSettingsDirect("Reset to Native ForzaTech defaults.");
+    }
+
+    private void RestoreGraphicsButton_Click(object sender, RoutedEventArgs e)
+    {
+        var path = HostConfigFile;
+        if (path is null) return;
+        var backupDir = Path.Combine(Path.GetDirectoryName(path)!, "backups");
+        var newest = Directory.Exists(backupDir)
+            ? Directory.EnumerateFiles(backupDir, "pinyon_shift-*.toml")
+                .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
+            : null;
+        if (newest is null)
         {
-            FileName = PowerShellExecutable(),
-            WorkingDirectory = _repositoryRoot,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        foreach (var argument in new[]
-        {
-            "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
-            "-Action", action, "-StateRoot", _stateRoot,
-            // Only the choices in this panel: the rest is set in game and must
-            // not be overwritten.
-            "-ResolutionScale", SelectedTag(ResolutionComboBox),
-            "-GraphicsApi", "vulkan",
-            "-OutputScaling", SelectedTag(OutputScalingComboBox),
-            "-TreasureMap", TreasureMapCheckBox.IsChecked == true ? "true" : "false",
-            "-Json"
-        }) startInfo.ArgumentList.Add(argument);
-        // An in-game preset applies over the panel's choices (LS-1.7).
-        if (gamePreset is not null)
-        {
-            startInfo.ArgumentList.Add("-GamePreset");
-            startInfo.ArgumentList.Add(gamePreset);
+            GraphicsStatusText.Text = "No settings backup is available.";
+            return;
         }
-        using var process = Process.Start(startInfo) ??
-            throw new InvalidOperationException("Windows could not start the graphics settings tool.");
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorTask = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var output = await outputTask;
-        var error = await errorTask;
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? "The settings tool stopped." : error.Trim());
-        var result = JsonSerializer.Deserialize<GraphicsResult>(output.Trim(), new JsonSerializerOptions
-        {
-            PropertyNameCaseInsensitive = true
-        });
-        return result ?? throw new InvalidDataException("The settings tool returned an invalid result.");
+        BackupHostConfig(path);
+        File.Copy(newest, path, overwrite: true);
+        LoadGraphicsSettingsDirect();
+        GraphicsStatusText.Text = "Backup restored. Applies at the next start.";
+        UpdateSummary();
     }
 
     private static string SelectedTag(ComboBox comboBox) =>
@@ -2625,7 +2382,6 @@ public partial class MainWindow : Window
     private void ApplyGraphicsResult(GraphicsResult result)
     {
         _graphicsSettings = result.Settings;
-        SelectTag(ResolutionComboBox, result.Settings.ResolutionScale.ToString());
         SelectTag(OutputScalingComboBox, string.IsNullOrWhiteSpace(result.Settings.OutputScaling)
             ? "bilinear" : result.Settings.OutputScaling);
         TreasureMapCheckBox.IsChecked = result.Settings.TreasureMap;
@@ -2655,23 +2411,16 @@ public partial class MainWindow : Window
     // display (or the window) with the chosen output scaling.
     private void UpdateResolutionLine()
     {
-        if (ResolutionLineText is null) return;
-        var scale = int.TryParse((ResolutionComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var value)
-            ? value : 1;
-        var (renderWidth, renderHeight) = (1280 * scale, 720 * scale);
-        var line = $"Renders {renderWidth} × {renderHeight}";
-        var output = OutputSize(_graphicsSettings);
-        if (output is not var (outputWidth, outputHeight))
-        {
-            ResolutionLineText.Text = line + ".";
-            return;
-        }
-        var scaling = (OutputScalingComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
-        ResolutionLineText.Text = (long)outputWidth * outputHeight == (long)renderWidth * renderHeight
-            ? $"{line}, the size of your screen."
-            : (long)outputWidth * outputHeight > (long)renderWidth * renderHeight
-                ? $"{line}, {UpscalerVerb(scaling)} to {outputWidth} × {outputHeight}."
-                : $"{line}, downscaled to {outputWidth} × {outputHeight}.";
+        if (ResolutionLineText is null || RendererComboBox is null || TargetResolutionComboBox is null) return;
+        var renderer = (RendererComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "native";
+        var resTag = (TargetResolutionComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "0x0";
+        var resText = resTag == "0x0" ? "Desktop resolution" : resTag.Replace("x", " × ");
+        var scaling = (OutputScalingComboBox?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "bilinear";
+        var rendererDesc = string.Equals(renderer, "xenos", StringComparison.OrdinalIgnoreCase)
+            ? "Xenos (Xbox 360 legacy renderer)"
+            : $"Native ForzaTech Vulkan 1.3 ({(NativeQualityComboBox?.SelectedItem as ComboBoxItem)?.Content ?? "Retail Pure"})";
+        ResolutionLineText.Text = $"{rendererDesc} · {resText} · Output scaling: {UpscalerVerb(scaling)}.";
+        UpdateRecommendationText();
     }
 
     private (int Width, int Height)? OutputSize(GraphicsSettings? settings)
@@ -2789,8 +2538,14 @@ public partial class MainWindow : Window
 
     private void SetGraphicsControlsEnabled(bool enabled)
     {
-        ResolutionComboBox.IsEnabled = enabled;
+        RendererComboBox.IsEnabled = enabled;
+        NativeQualityComboBox.IsEnabled = enabled;
+        TargetResolutionComboBox.IsEnabled = enabled;
+        DisplayModeComboBox.IsEnabled = enabled;
+        VsyncModeComboBox.IsEnabled = enabled;
         OutputScalingComboBox.IsEnabled = enabled;
+        FpsLimitComboBox.IsEnabled = enabled;
+        NativeAudioCheckBox.IsEnabled = enabled;
         TreasureMapCheckBox.IsEnabled = enabled;
         SaveGraphicsButton.IsEnabled = enabled;
         ResetGraphicsButton.IsEnabled = enabled;

@@ -16,7 +16,11 @@
 // frame would once it passed. The loading screen still appears and fades as
 // before; it leaves when loading is done.
 
+#include <atomic>
 #include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <utility>
 
 #include <rex/cvar.h>
 #include <rex/memory.h>
@@ -25,14 +29,22 @@
 
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
+#include "guest_native/loading_screen.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 
 REXCVAR_DEFINE_BOOL(pinyon_shift_loading_screen_minimum, false, "Pinyon Shift",
                     "Keep the console's minimum time on screen for loading screens (1 s from "
                     "the title, 3 s into events) even when loading finished sooner")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
+REXCVAR_DEFINE_BOOL(pinyon_shift_skip_copyright_screen, true, "Pinyon Shift",
+                    "Skip the boot copyright and legal disclaimer screen (P_STA_Disclaimer.xds)")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
 extern "C" REX_FUNC(PINYON_GUEST_NATIVE_JOIN(__imp__sub_, PINYON_GUEST_NATIVE_PICK(825A2CB8,
                                                                                   8261A100)));
+extern "C" REX_FUNC(PINYON_GUEST_NATIVE_JOIN(__imp__sub_, PINYON_GUEST_NATIVE_PICK(82593488,
+                                                                                  8260A010)));
 
 namespace pinyon_shift::guest_native {
 namespace {
@@ -40,12 +52,50 @@ namespace {
 constexpr uint32_t kDeadlineOffset = 2088;
 // -1.0 as a double: the render frame's "no deadline" value.
 constexpr uint64_t kNoDeadline = 0xBFF0000000000000ull;
+// CLoadingScreen::m_bShowBootDisclaimer (read by sub_82614678, cleared by
+// sub_8260A010 when the disclaimer path at 0x8330C7E4 is empty).
+constexpr uint32_t kDisclaimerActiveOffset = 3292;
+
+std::atomic<bool> g_loading_screen_active{false};
+std::atomic<uint64_t> g_loading_screen_seq{0};
+std::mutex g_loading_cb_mutex;
+std::function<void()> g_loading_shown_callback;
+
+void NotifyLoadingScreenShown() {
+  g_loading_screen_seq.fetch_add(1, std::memory_order_acq_rel);
+  g_loading_screen_active.store(true, std::memory_order_release);
+  std::function<void()> cb;
+  {
+    std::lock_guard lock(g_loading_cb_mutex);
+    cb = g_loading_shown_callback;
+  }
+  if (cb) cb();
+}
 
 bool SkipMinimum() { return !REXCVAR_GET(pinyon_shift_loading_screen_minimum); }
 
 bool ShowWithoutMinimum(PPCContext& ctx, uint8_t* base) {
   const uint32_t renderer = ctx.r3.u32;
   PINYON_GUEST_NATIVE_JOIN(__imp__sub_, PINYON_GUEST_NATIVE_PICK(825A2CB8, 8261A100))(ctx, base);
+  NotifyLoadingScreenShown();
+  if (pinyon_shift::native_renderer::forzatech_bridge::ShouldHoldLoadingScreenForPriming()) {
+    // Extend the title->freeroam deadline by +14.0 s (15.0 s total, matching outer_cap) so
+    // cold ForzaTech init + world priming (including Android/handhelds and save-spawn teleports)
+    // finishes completely behind the retail loading screen; MaybeReleaseHeldLoadingScreen clears
+    // kDeadlineOffset to -1.0 immediately on the frame scene_primed_ is confirmed.
+    auto* deadline_ptr = rex::memory::GuestPtr<rex::be_u64*>(base, renderer + kDeadlineOffset);
+    const uint64_t raw = *deadline_ptr;
+    double d = 0.0;
+    std::memcpy(&d, &raw, sizeof(d));
+    if (d > 0.0 && d < 1e9) {
+      d += 14.0;
+      uint64_t ext = 0;
+      std::memcpy(&ext, &d, sizeof(ext));
+      *deadline_ptr = ext;
+    }
+    pinyon_shift::native_renderer::forzatech_bridge::RegisterLoadingScreenDeadline(renderer);
+    return true;
+  }
   *rex::memory::GuestPtr<rex::be_u64*>(base, renderer + kDeadlineOffset) = kNoDeadline;
   return true;
 }
@@ -62,7 +112,50 @@ Replacement show_replacement = {
     .written = nullptr,
 };
 
+bool SkipCopyrightScreenEnabled() {
+  return REXCVAR_GET(pinyon_shift_skip_copyright_screen);
+}
+
+// Mirrors sub_8260A010's own empty-path early-out: clear the disclaimer active
+// flag at renderer +3292 without loading P_STA_Disclaimer.xds.
+bool SkipBootDisclaimer(PPCContext& ctx, uint8_t* base) {
+  if (ctx.r3.u32 != 0u) {
+    *rex::memory::GuestPtr<uint8_t*>(base, ctx.r3.u32 + kDisclaimerActiveOffset) = 0u;
+  }
+  return true;
+}
+
+Replacement boot_disclaimer_replacement = {
+    .name = "render.boot_disclaimer",
+    .guest_address = pinyon_shift::fh1::kTitleUpdateV4 ? 0x8260A010u : 0x82593488u,
+    .guest_code_size = 44,
+    .guest_code_fnv1a = 0xAC5A2BCF85AFFAD2ull,
+    .returns = kReturnNone,
+    .enabled = SkipCopyrightScreenEnabled,
+    .native = SkipBootDisclaimer,
+    .written = nullptr,
+};
+
 }  // namespace
+
+bool IsLoadingScreenActive() {
+  return g_loading_screen_active.load(std::memory_order_acquire);
+}
+
+uint64_t LoadingScreenShownSeq() {
+  return g_loading_screen_seq.load(std::memory_order_acquire);
+}
+
+void ClearLoadingScreenActive() {
+  g_loading_screen_active.store(false, std::memory_order_release);
+}
+
+void SetLoadingScreenShownCallback(std::function<void()> callback) {
+  std::lock_guard lock(g_loading_cb_mutex);
+  g_loading_shown_callback = std::move(callback);
+}
+
 }  // namespace pinyon_shift::guest_native
 
 PINYON_GUEST_NATIVE(825A2CB8, 8261A100, ::pinyon_shift::guest_native::show_replacement)
+PINYON_GUEST_NATIVE(82593488, 8260A010, ::pinyon_shift::guest_native::boot_disclaimer_replacement)

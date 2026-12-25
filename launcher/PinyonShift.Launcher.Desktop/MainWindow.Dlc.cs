@@ -245,28 +245,24 @@ public partial class MainWindow
     private async Task RefreshTitleUpdateAsync(string? message = null)
     {
         if (_installation is null) return;
-        var status = await _installation.RunJsonAsync(new[] { "title-update", "status" }.Concat(GameArguments()));
-        if (status.Succeeded) ApplyTitleUpdate(status.Json!.Value, message);
-        else TitleUpdateStatusText.Text = message ?? status.Error("Title-update management");
+        var st = _installation.Status();
+        TitleUpdateClubCheck.IsEnabled = st.TitleUpdateReady;
+        TitleUpdateClubCheck.IsChecked = st.OfflineClubEnabled;
+        TitleUpdateStatusText.Text = message ?? (st.TitleUpdateReady
+            ? "Verified and installed. Title Update 4 is required for Pinyon Shift."
+            : "Required. Import your own Forza Horizon Title Update 4 (tu00000001_00000000) to play.");
+        await Task.CompletedTask;
     }
 
     private void ApplyTitleUpdate(JsonElement status, string? message = null)
     {
         _titleUpdate = status;
         var installed = Bool(status, "installed");
-        var use = Bool(status, "use");
-        TitleUpdateToggleButton.IsEnabled = installed;
         TitleUpdateClubCheck.IsEnabled = installed;
         TitleUpdateClubCheck.IsChecked = Bool(status, "club");
-        TitleUpdateToggleButton.Content = use ? "Use base disc" : "Use v4";
-        Avalonia.Automation.AutomationProperties.SetName(TitleUpdateToggleButton,
-            use ? "Use the base disc instead of title update v4" : "Use title update v4");
         TitleUpdateStatusText.Text = message ?? (!installed
-            ? "Not installed. Import your own update; it is checked against your disc."
-            : use
-                ? "On. v4 saves cannot go back to the base disc; your profile is backed up first."
-                  + (Bool(status, "built") && !Bool(status, "stale") ? "" : " It is built the next time you play.")
-                : "Verified and off. The game runs the base disc.");
+            ? "Required. Import your own Forza Horizon Title Update 4 (tu00000001_00000000) to play."
+            : "Verified and installed. Title Update 4 is required for Pinyon Shift.");
     }
 
     private async Task<bool> ChangeTitleUpdateAsync(string[] action, string success)
@@ -293,54 +289,55 @@ public partial class MainWindow
     private async void ImportTitleUpdate_Click(object? sender, RoutedEventArgs e)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-            { Title = "Choose your FH1 title update package or ZIP", AllowMultiple = false });
+            { Title = "Choose your FH1 Title Update 4 package or ZIP", AllowMultiple = false });
         if (files.Count > 0 && files[0].TryGetLocalPath() is { } path)
-            await ChangeTitleUpdateAsync(["import", path], "Title update verified against your disc. Choose Use v4 to play it.");
+            await ImportTu4FromDlcPanelAsync(path);
     }
 
     private async void ImportTitleUpdateFolder_Click(object? sender, RoutedEventArgs e)
     {
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-            { Title = "Choose the folder with your FH1 title update", AllowMultiple = false });
+            { Title = "Choose the folder with your FH1 Title Update 4", AllowMultiple = false });
         if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path)
-            await ChangeTitleUpdateAsync(["import", path], "Title update verified against your disc. Choose Use v4 to play it.");
+            await ImportTu4FromDlcPanelAsync(path);
     }
 
     private async void TitleUpdateClub_Click(object? sender, RoutedEventArgs e)
     {
-        if (_titleUpdate is null) return;
+        if (_installation is null) return;
         var on = TitleUpdateClubCheck.IsChecked == true;
-        await ChangeTitleUpdateAsync([on ? "club-on" : "club-off"],
-            on ? "1000 Club runs offline the next time you start v4." : "1000 Club needs the Forza server again (offline play is off).");
+        PinyonShift.Launcher.Setup.GameInstaller.WriteOfflineClub(_installation.StateRoot, on);
+        TitleUpdateStatusText.Text = on
+            ? "1000 Club runs offline the next time you start."
+            : "1000 Club needs the Forza server again (offline play is off).";
+        await Task.CompletedTask;
     }
 
-    private async void TitleUpdateToggle_Click(object? sender, RoutedEventArgs e)
+    private async Task ImportTu4FromDlcPanelAsync(string path)
     {
-        if (_titleUpdate is not { } current) return;
-        if (!Bool(current, "use"))
+        if (_installation is null) return;
+        SetBusy(true);
+        TitleUpdateControls.IsEnabled = false;
+        TitleUpdateClubCheck.IsEnabled = false;
+        TitleUpdateStatusText.Text = "Verifying Title Update 4…";
+        try
         {
-            if (await Dialog.AskAsync(this, "FH1 title update v4",
-                    "Title update v4 runs the original Rally and 1000 Club code.\n\n" +
-                    "Saves it writes cannot be loaded by the base disc. Your current profile is backed up " +
-                    "before the first v4 start, and you can restore it when you switch back.\n\nUse v4?",
-                    "Use v4", "Cancel") == "Use v4")
-                await ChangeTitleUpdateAsync(["enable"], "v4 is on. It is built the next time you start, if needed.");
-            return;
+            await PinyonShift.Launcher.Setup.GameInstaller.InstallAsync(
+                null, path, _installation.ConfigDir, _installation.StateRoot, _installation.Extractor,
+                new Progress<PinyonShift.Launcher.Setup.InstallProgress>(p => TitleUpdateStatusText.Text = p.Message),
+                CancellationToken.None);
+            await RefreshTitleUpdateAsync("Title Update 4 verified and installed.");
         }
-        if (!await ChangeTitleUpdateAsync(["disable"], "The base disc is on.") || _titleUpdate is not { } status) return;
-        var savedByV4 = status.TryGetProperty("profiles", out var profiles) &&
-            profiles.EnumerateObject().Any(profile => profile.Value.GetString() == "v4");
-        if (!savedByV4) return;
-        if (!status.TryGetProperty("pre_v4_backups", out var backups) || backups.GetArrayLength() == 0)
+        catch (Exception error)
         {
-            TitleUpdateStatusText.Text = "The base disc is on, but your profile was saved by v4 and no pre-v4 backup exists. The base disc cannot load it.";
-            return;
+            AppendLog($"Title Update 4: {error.Message}");
+            await RefreshTitleUpdateAsync(error.Message);
         }
-        if (await Dialog.AskAsync(this, "FH1 title update v4",
-                "Your profile was saved by v4, which the base disc cannot load.\n\n" +
-                "Restore the profile backed up before v4? Your v4 saves are kept in the backups folder.",
-                "Restore", "Keep v4 profile") == "Restore")
-            await ChangeTitleUpdateAsync(["restore"], "Restored the profile from before v4. Your v4 saves are kept in backups.");
+        finally
+        {
+            TitleUpdateControls.IsEnabled = true;
+            SetBusy(false);
+        }
     }
 
     // ---- The Forza Horizon XE mod (pinyon.py xe) --------------------------------

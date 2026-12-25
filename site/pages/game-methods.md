@@ -64,6 +64,16 @@ Ghidra rejects a project path with an element that starts with a dot, so on Wind
 claude mcp add ghidra -s local -- python tools/re/ghidra-mcp.py
 ```
 
+### Zword workspace and MCP
+
+[Zword](https://github.com/sai2fast/zword) is available alongside Ghidra as a second local decompiler and MCP server for comparison. Because Zword's PowerPC loader reads ELF rather than Xbox 360 PE (`0x01F2`) or XEX directly, `tools/re/zword-workspace.py` wraps the unpacked PE (`base.bin` or TU4 `default.bin`) in a 64-bit big-endian PowerPC ELF (`EM_PPC64`, ELFv2) carrying the same ShiftGlue function starts, `kb.py symbols` names and `classes.json` vtables, and imports it into a private store under `%USERPROFILE%\PinyonZword\fh1` (an owner-private directory outside `AppData`, matching Zword's Windows ACL check). Like Ghidra's stock PowerPC language, Zword decodes standard PowerPC64 and VMX (AltiVec) but not Xbox 360 VMX128 extensions, marking unrecognized vector instructions as `partial`.
+
+```sh
+python -I tools/re/zword-workspace.py
+python -I tools/re/zword-workspace.py --tu4
+claude mcp add zword -s local -- python tools/re/zword-mcp.py
+```
+
 ### Who issues a draw
 
 The guest stack can't name callers: the generated code keeps saved registers and the return address in host locals, so the return-address slots of guest frames are never written. Two methods work instead.
@@ -198,7 +208,7 @@ The runner copies the seed into a private directory for each run, takes captures
 
 On a phone, thermal drift makes two separate runs hard to compare, so a toggle is flipped every few hundred frames inside one run instead.
 
-A change meant to keep behaviour rather than pixels, such as a native replacement of the car physics, is compared by how the cars drive. `--pinyon_shift_physics_trace=6` records every car's speed, engine, gear and controls, and `tools/physics-behaviour.py compare` checks the player's 0-100 km/h time, a race's or Rally stage's time, and the AI field's mean distance. Two runs of the same build are not identical: in a sustained race, single AI cars moved by up to 4 % and swapped places, while the 0-100 time held within 0.5 % and the AI's Rally stage time within 0.05 s. So the gates are those aggregates, at 2 % and 3 %, and single cars are only listed ([FH1_RENDER_TEST_AUTOMATION.md](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/native-renderer/FH1_RENDER_TEST_AUTOMATION.md#physics-behaviour-harness)).
+A change meant to keep behaviour rather than pixels, such as a native replacement of the car physics, is compared by how the cars drive. `--pinyon_shift_physics_trace=6` records every car's speed, engine, gear and controls, and `tools/physics-behaviour.py compare` checks the player's 0-100 km/h time, a race's or Rally stage's time, and the AI field's mean distance. Two runs of the same build are not identical: in a sustained race, single AI cars moved by up to 4 % and swapped places, while the 0-100 time held within 0.5 % and the AI's Rally stage time within 0.05 s. So the gates are those aggregates, at 2 % and 3 %, and single cars are only listed. The times are on the route's frame clock, which is wall time: in hidden free-roam launches from the Colorado spawn the game's sim time per frame drifted by up to 2 %, and the frame-clock 0-100 spread from 5.68 to 5.82 s over four runs, while the same launches timed in sim time from the body trace (`pinyon_shift_physics_oracle`) repeated within 0.3 %. A comparison against another simulation therefore uses sim time ([FH1_RENDER_TEST_AUTOMATION.md](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/native-renderer/FH1_RENDER_TEST_AUTOMATION.md#physics-behaviour-harness)). For a whole lap, the title's own AI drives the player's car through a solo one-lap circuit race, which makes the driver repeatable: two runs of the 1.16 km festival circuit took 38.784 and 38.798 s. The body trace of such a run gives the line, the pedals and the lap time that a reimplementation is gated on (CAR_PHYSICS.md, "Oracle lap for the M3 gate").
 
 ## Mapping base addresses to the title update
 
@@ -234,7 +244,7 @@ confidence = "confirmed"               # confirmed | probable | guess
 note = ""                              # qualifies the confidence, optional
 negative = false                       # true when the finding is that something does NOT work
 issue = "#448"
-source = "docs/NATIVE_PORT_BACKLOG.md NP-8.1"  # where the full reasoning is
+source = "docs/archive/NATIVE_PORT_BACKLOG.md NP-8.1"  # where the full reasoning is
 ```
 
 `site/build.py` rejects a record with an unknown key, a missing name, an unknown confidence or a duplicate id, and the address index picks up every address in `base` automatically. `tools/re/kb.py` reads the same records as one address table: `lint` refuses text that reads like a disassembly listing or a hex dump ([Legal](legal.md)), `check` verifies that every `sub_XXXXXXXX` a record names is the start of a generated function (in the v4 tree too, when it exists), and `symbols` writes a JSON table whose `names` map labels `sub_` functions in profiles (`tools/summarize-thread-samples.py --symbols`). `tools/tests/test_re_kb.py` runs the lint and the check. Build and check the site:

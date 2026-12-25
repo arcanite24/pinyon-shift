@@ -14,4 +14,7 @@ void GrantProfileUnlocks(uint8_t* body, size_t size);
 // Fast Travel Anywhere into the live profile (once per loaded profile).
 void UpdateTokenUnlocks();
 
+// Invalidates cached granted-profile state after a profile decrypt/load.
+void InvalidateTokenUnlocks();
+
 }  // namespace pinyon_shift::dlc

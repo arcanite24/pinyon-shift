@@ -42,7 +42,10 @@ api->set_ui_string("PauseMenu.str", KEY, "RESUME DRIVING");
 
 ## Scene files
 
-The scene format was worked out from the readers named below and checked against the retail pause scene with `tools/fh1-ui-fbf.py` ([Files and formats](game-files.md) covers the archives they come in).
+The scene format was worked out from the readers named below and checked against all 230 retail scenes with `tools/fh1-ui-fbf.py` and `tools/re/uiscenes.py` ([Files and formats](game-files.md) covers the archives they come in; full clean-room specification in [UI_SCENES.md](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/formats/UI_SCENES.md)).
+
+- **Layout and cropping**: `SUPER_STACKER` (`CSuperStackerCtrl`) and `SUPER_STACKER_LINKAGE` run in C++ to reflow horizontal text deltas across up to 20 elements and resize up to 10 background scalers (Mode 0 geometry scale, Mode 1 `UVMAGIC` U-offset crop, Mode 2 proportional scale + U), while `CMenuCtrl` drives vertical list heights via `"SIZE%u"` events. `BigPane01` is a plain 18-vertex unit quad (not a 9-slice mesh) cropped horizontally in local space by a two-texture `CLAMP`/`WRAP` pass and vertically against `BIGPANE01.TGA`'s transparent rim, positioned using BGF node `position`/`pivot` overrides over stale BSG transforms.
+- **Slides and projection**: BGF slide `flags` encode 2-bit `loop_count`, `paused` (bit 2, `+0x3C`), `ping_pong` (bit 3, `+0x38`, which reverses odd cycles and suppresses completion so `flags = 9` plays once and holds at end), and `play_through` (bit 4, `+0x38`, triggering `COMMAND_GOTONEXTSLIDE`). `GotoSlide` snapshots dynamic curves, applies Master Slide 0 (`active` -> flag `0x2000`), applies the target slide on top, and resets time to `0`; newly activated components always enter slide `1`. Of 296 retail BGF cameras, 263 are orthographic (center origin, Y up, Z negated, D3D9 half-pixel offset) and 33 are perspective (`fov = 60°`).
 
 {{findings:ui/Scene files}}
 

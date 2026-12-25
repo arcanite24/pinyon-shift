@@ -6,21 +6,9 @@
 #include <string_view>
 namespace rex::runtime { class FunctionDispatcher; }
 
-// Private base-disc Rally series adapter, installed before the guest starts.
-void PinyonShiftInstallRallySeriesLoader(rex::runtime::FunctionDispatcher* dispatcher);
 // v4 diagnostic (pinyon_shift_car_challenge_gate_probe): report the Forza
 // server as available to trace what 1000 Club needs offline.
 void PinyonShiftInstallCarChallengeProbe(rex::runtime::FunctionDispatcher* dispatcher);
-// Verified normal-launch DLC overlay or private probe, independent of mods.
-bool PinyonShiftUseBuiltinRallyAdapter();
-bool PinyonShiftRallyPaceEnabled();
-std::filesystem::path PinyonShiftRallyAdapterRoot();
-// Select an owned championship through its native activity flow. The guest
-// thread validates the live activity and free-roam state before entering it.
-bool PinyonShiftStartRallySeries(uint32_t series_id);
-bool PinyonShiftCanStartRallySeries(uint32_t series_id);
-uint32_t PinyonShiftRallyResumeStage(uint32_t series_id);
-bool PinyonShiftRetireRallySeries();
 
 // The world's time of day in seconds since midnight, or -1 outside the
 // world (menus, loading) or when it can't be read.
@@ -43,6 +31,11 @@ void PinyonShiftSetViewportAspectScale(float scale);
 // gameplay view (false) and the title's 16:9 screens (true): menus, the
 // Autoshow, loading and the pause map.
 void PinyonShiftSetMapViewCallback(std::function<void(bool open)> callback);
+// Invoked synchronously on the calling thread whenever frames transition
+// between widened gameplay and 16:9 narrow screens (loading, menus, map),
+// avoiding async UI-thread lag on present_letterbox.
+void PinyonShiftSetForceLetterboxCallback(std::function<void(bool force)> callback);
+bool PinyonShiftIsNarrowView();
 
 void PinyonShiftSetPauseSettingsHandler(std::function<void()> handler);
 

@@ -71,7 +71,7 @@ REXCVAR_DEFINE_STRING(pinyon_shift_region_oracle_fault, "", "Pinyon Shift",
                       "Seed a fault into the region oracle's candidate run: drop_store, "
                       "reorder_stores or volatile_register (empty = none)")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_UINT32(pinyon_shift_native_region, 0, "Pinyon Shift",
+REXCVAR_DEFINE_UINT32(pinyon_shift_native_region, 1, "Pinyon Shift",
                       "Native regions (#750): 0 runs the generated root, 1 the native region, 2 "
                       "alternates the two call by call and times each (the in-run A/B)")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);

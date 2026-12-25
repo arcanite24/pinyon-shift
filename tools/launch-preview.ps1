@@ -46,8 +46,6 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $resolvedBuildDirectory = if ($BuildDirectory) {
     (Resolve-Path -LiteralPath $BuildDirectory).Path
-} elseif ($TitleUpdateV4) {
-    Join-Path $repoRoot 'out/build/win-amd64-v4'
 } else {
     Join-Path $repoRoot ('out/build/win-amd64-' + $Configuration.ToLowerInvariant())
 }
@@ -63,41 +61,27 @@ $resolvedStateRoot = if ($StateRoot) {
     Join-Path $repoRoot '.local/preview'
 }
 
-if ($TitleUpdateV4) {
-    $titleUpdate = Join-Path $resolvedStateRoot 'title-update-v4'
-    foreach ($name in 'default.xexp', 'SpeechFacade_default.xexp', 'XMediaFacade_default.xexp', 'media.zip') {
-        if (-not (Test-Path -LiteralPath (Join-Path $titleUpdate $name) -PathType Leaf)) {
-            throw "The v4 build needs the verified title update in $titleUpdate. Install it with tools/verify-fh1-title-update.py --install."
-        }
+$titleUpdate = Join-Path $resolvedStateRoot 'title-update-v4'
+foreach ($name in 'default.xexp', 'SpeechFacade_default.xexp', 'XMediaFacade_default.xexp', 'media.zip') {
+    if (-not (Test-Path -LiteralPath (Join-Path $titleUpdate $name) -PathType Leaf)) {
+        throw "FH1 TU4 (v4) is required: missing $name in $titleUpdate. Install it with tools/verify-fh1-title-update.py --install."
     }
-    # A v4 save is one-way: the base build cannot load it afterwards. Keep a
-    # verified copy of every base-version profile before its first v4 load;
-    # tools/title-update-profile.py restore brings it back.
+}
+if (-not $RenderTestScript) {
     $profileBackup = & (Get-PinyonPython) (Join-Path $PSScriptRoot 'title-update-profile.py') backup `
         --state-root $resolvedStateRoot
     if ($LASTEXITCODE -ne 0) {
-        throw "Could not back up the profile before its first v4 load: $profileBackup"
+        throw "Could not back up the profile before TU4 load: $profileBackup"
     }
-    Write-Host 'FH1 v4 title update: saves written by this build cannot be loaded by the base build.'
-    # Optional offline 1000 Club (TITLE_UPDATE_V4_BACKLOG TU-7), chosen in the
-    # launcher: report a LIVE sign-in, answer 1000 Club's server checks and
-    # confirm completed goals locally. Render tests pass these flags explicitly.
     $choice = Join-Path $resolvedStateRoot 'config/title-update.json'
-    if (-not $RenderTestScript -and (Test-Path -LiteralPath $choice -PathType Leaf)) {
+    if (Test-Path -LiteralPath $choice -PathType Leaf) {
         $settings = Get-Content -LiteralPath $choice -Raw | ConvertFrom-Json
         if ($settings.PSObject.Properties['club'] -and [bool]$settings.club) {
             $GameArguments = @($GameArguments) + @('--pinyon_shift_car_challenge_gate_probe=true',
                 '--xam_report_live_signin=true')
-            Write-Host 'FH1 v4 title update: 1000 Club runs offline.'
+            Write-Host 'FH1 TU4: 1000 Club runs offline.'
         }
     }
-}
-if (-not $TitleUpdateV4 -and -not $RenderTestScript) {
-    # A v4 save (from Xenia, or an earlier v4 start) makes the base game ask
-    # for an update from Xbox Live (#555); say what to do instead.
-    $check = & (Get-PinyonPython) (Join-Path $PSScriptRoot 'title-update-profile.py') check-base `
-        --state-root $resolvedStateRoot
-    if ($LASTEXITCODE -eq 3) { throw (($check | Select-Object -Last 1) | ConvertFrom-Json).refusal }
 }
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw 'The preview has not been built. Run tools/setup-preview.ps1 first.'
@@ -145,30 +129,9 @@ if (-not ($RenderTestScript -or $ShaderCaptureDir -or $DiscShaderCorpusDir -or $
     $stagedNativePipelineCache = Join-Path $resolvedStateRoot 'cache'
 }
 
-# Verify owned Rally and its generated cache before normal play. Diagnostic
-# scenarios retain their private overlays; no probe flag is needed by players.
-$verifiedRallyEntry = $false
-if (-not $TitleUpdateV4 -and ($VerifyRally -or -not ($RenderTestScript -or $ShaderCaptureDir -or $DiscShaderCorpusDir -or $CrashSelfTest))) {
-    $rallyContent = Join-Path $resolvedStateRoot 'user/0000000000000000/4D5309C9/00000002/6F6992766050D818245ADD408031E280FB5F4E634D'
-    if (Test-Path -LiteralPath $rallyContent -PathType Container) {
-        $rallyResult = & (Get-PinyonPython) (Join-Path $PSScriptRoot 'prepare-fh1-rally.py') `
-            --state-root $resolvedStateRoot --game-root $resolvedGameRoot `
-            --extractor (Join-Path $resolvedBuildDirectory 'pinyon_shift_fh1_archive_extract.exe')
-        if ($LASTEXITCODE -ne 0) { throw 'Could not verify and prepare Rally. Restore or re-import the verified Rally package in the DLC panel. Saved cars with Rally parts require this content.' }
-        $verifiedRallyEntry = (ConvertFrom-Json -InputObject ($rallyResult -join "`n")).entry_ready -eq $true
-    }
-}
-
 # Mods' database patches (NP-10.2) are applied to a copy of the player's own
-# gamedb.slt before each start, so they follow the enabled mods. The same
-# step installs the project's built-in optional mods (the immersive camera).
-# Rally is prepared first: with Rally ready, the patches build on its
-# gamedb.slt, which carries the Rally rows; one built on the disc's copy
-# would hide them and starting a championship ran out of memory (#1024).
+# gamedb.slt before each start, so they follow the enabled mods.
 $patchArguments = @('--game-root', $resolvedGameRoot)
-if ($verifiedRallyEntry) {
-    $patchArguments += @('--base-overlay', (Join-Path $resolvedStateRoot 'cache/rally_adapter/game'))
-}
 & (Get-PinyonPython) (Join-Path $PSScriptRoot 'build-mod-patches.py') $resolvedStateRoot `
     @patchArguments | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not build the mods'' database patches.' }
@@ -203,7 +166,6 @@ try {
     }
     $env:PINYON_SHIFT_STATE_ROOT = $resolvedStateRoot
     $env:PINYON_SHIFT_GAME_ROOT = $resolvedGameRoot
-    $env:PINYON_SHIFT_RALLY_PREPARED = if ($verifiedRallyEntry) { '1' } else { $null }
     $env:REX_D3D12_ALLOW_VARIABLE_REFRESH_RATE_AND_TEARING = 'false'
     $env:PINYON_SHIFT_CRASH_SELF_TEST = if ($CrashSelfTest) { '1' } else { $null }
     $env:PINYON_SHIFT_NATIVE_SHADER_CAPTURE_DIR = if ($ShaderCaptureDir) {

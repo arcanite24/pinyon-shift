@@ -159,6 +159,50 @@ void HostUi::ShowToast(ToastSpec spec) {
   if (!LoadAssets()) {
     return;
   }
+  if (spec.style == ToastSpec::Style::kPlain) {
+    auto key_for = [](const ToastSpec& s) -> std::string_view {
+      if (!s.replace_key.empty()) return s.replace_key;
+      if (s.heading.rfind("BUG REPORT", 0) == 0) return "BUG REPORT";
+      return s.heading;
+    };
+    const std::string key(key_for(spec));
+    const auto now = std::chrono::steady_clock::now();
+    // Remove any pending queued plain toast with the same coalescing key.
+    for (size_t i = 1; i < toasts_.size();) {
+      if (toasts_[i].spec.style == ToastSpec::Style::kPlain && key_for(toasts_[i].spec) == key) {
+        toasts_.erase(toasts_.begin() + ptrdiff_t(i));
+      } else {
+        ++i;
+      }
+    }
+    // If the currently visible front toast shares the same key, update it in place.
+    if (!toasts_.empty() && toasts_.front().spec.style == ToastSpec::Style::kPlain &&
+        key_for(toasts_.front().spec) == key) {
+      toasts_.front().spec = std::move(spec);
+      // Keep full opacity on in-place update without restarting the fade-in blink.
+      toasts_.front().shown = now - std::chrono::milliseconds(250);
+      EnsureDrawer();
+      RequestPaint();
+      return;
+    }
+    // Cap queued plain toasts at 2 so status updates never build a multi-second backlog.
+    size_t queued_plain = 0;
+    for (size_t i = 1; i < toasts_.size(); ++i) {
+      if (toasts_[i].spec.style == ToastSpec::Style::kPlain) ++queued_plain;
+    }
+    while (queued_plain >= 2u) {
+      bool erased = false;
+      for (size_t i = 1; i < toasts_.size(); ++i) {
+        if (toasts_[i].spec.style == ToastSpec::Style::kPlain) {
+          toasts_.erase(toasts_.begin() + ptrdiff_t(i));
+          --queued_plain;
+          erased = true;
+          break;
+        }
+      }
+      if (!erased) break;
+    }
+  }
   toasts_.push_back(Toast{std::move(spec)});
   EnsureDrawer();
   RequestPaint();
@@ -293,6 +337,16 @@ void HostUi::Push(std::unique_ptr<MenuScreen> screen) {
   }
 }
 
+void HostUi::ReplaceTop(std::unique_ptr<MenuScreen> screen) {
+  if (!is_open() || !screen) return;
+  if (applying_) {
+    replace_pending_ = std::move(screen);
+    return;
+  }
+  screens_.back() = std::move(screen);
+  RequestPaint();
+}
+
 void HostUi::Close() {
   if (applying_) {
     // A row's action is running; destroying its screen now would destroy
@@ -397,7 +451,13 @@ void HostUi::RunOnTopScreen(const std::function<void(MenuScreen&)>& callback) {
   if (close_pending_) {
     close_pending_ = false;
     finish_pending_ = nullptr;
+    replace_pending_.reset();
     Close();
+    return;
+  }
+  if (auto replaced = std::exchange(replace_pending_, nullptr)) {
+    if (!screens_.empty()) screens_.back() = std::move(replaced);
+    RequestPaint();
     return;
   }
   if (const MenuScreen* finished = std::exchange(finish_pending_, nullptr)) {
@@ -421,7 +481,13 @@ void HostUi::Apply(NavCommand command) {
   if (close_pending_) {
     close_pending_ = false;
     finish_pending_ = nullptr;
+    replace_pending_.reset();
     Close();
+    return;
+  }
+  if (auto replaced = std::exchange(replace_pending_, nullptr)) {
+    if (!screens_.empty()) screens_.back() = std::move(replaced);
+    RequestPaint();
     return;
   }
   if (const MenuScreen* finished = std::exchange(finish_pending_, nullptr)) {
@@ -796,7 +862,6 @@ void HostUi::Draw(rex::ui::UIDrawContext& context) {
     }
   } else {
     DrawHud(context);
-    DrawRallyPace(context);
     DrawOverlay(context);
     DrawTrackChip(context);
   }
@@ -815,69 +880,7 @@ void HostUi::Draw(rex::ui::UIDrawContext& context) {
 bool HostUi::HasHud() const {
   return (hud_source_ && !hud_source_().empty()) ||
          (track_source_ && !track_source_().title.empty()) ||
-         (rally_pace_source_ && !rally_pace_source_().icons.empty()) ||
          (overlay_source_ && !overlay_source_().empty());
-}
-
-void HostUi::DrawRallyPace(rex::ui::UIDrawContext& context) {
-  if (!rally_pace_source_) return;
-  const auto phrase = rally_pace_source_();
-  if (phrase.icons.empty()) {
-    if (!rally_pace_drawn_.icons.empty()) {
-      diagnostics::RecordEvent("dlc.rally.pace_hud", {{"icons", ""}, {"visible", "0"}});
-      rally_pace_drawn_ = {};
-    }
-    return;
-  }
-  if (!PrepareCanvas(context)) return;
-  if (!rally_pace_atlas_attempted_) {
-    rally_pace_atlas_attempted_ = true;
-    // The accepted atlas is 512x64 with five 64-pixel turn tiles. No owned
-    // pixels are shipped with the executable or extracted into the repository.
-    std::ifstream input(rally_pace_atlas_path_, std::ios::binary | std::ios::ate);
-    if (input && input.tellg() == 65588) {
-      std::vector<uint8_t> data(65588);
-      input.seekg(0); input.read(reinterpret_cast<char*>(data.data()), data.size());
-      auto image = input ? DecodeXds(data) : std::nullopt;
-      if (image && image->width == 512 && image->height == 64)
-        rally_pace_atlas_ = drawer_.CreateTexture(512, 64, ImmediateTextureFilter::kLinear,
-                                               false, image->rgba.data());
-    }
-    if (!rally_pace_atlas_) {
-      diagnostics::RecordEvent("dlc.rally.pace_hud_error", {{"error", "owned co-driver atlas unavailable"}});
-      return;
-    }
-  }
-  if (!rally_pace_atlas_) return;
-  // Leave the speedometer, minimap, race timer and central sight line clear.
-  constexpr float size = 64, pitch = 72, top = 76;
-  const size_t count = std::min(phrase.icons.size(), size_t(5));
-  const float left = (kTitleWidth - (float(count - 1) * pitch + size)) / 2;
-  drawer_.Begin(context, float(context.render_target_width()), float(context.render_target_height()));
-  std::string drawn_icons;
-  for (size_t i = 0; i < count; ++i) {
-    const auto& icon = phrase.icons[i];
-    int tile = -1;
-    for (const auto& [name, index] : {std::pair{"Easy", 0}, {"Medium", 1}, {"Hard", 2},
-                                     {"Square", 3}, {"Hairpin", 4}})
-      if (icon == std::string(name) + "Right" || icon == std::string(name) + "Left") tile = index;
-    if (tile < 0) continue;
-    UvRect uv{float(tile) / 8, 0, float(tile + 1) / 8, 1};
-    if (icon.ends_with("Left")) std::swap(uv.u0, uv.u1);
-    DrawRect(left + float(i) * pitch, top, size, size, kWhite, rally_pace_atlas_.get(), 0, uv);
-    if (i == phrase.active) DrawRect(left + float(i) * pitch + 10, top + size + 3, 44, 3, kWhite);
-    if (!drawn_icons.empty()) drawn_icons += ',';
-    drawn_icons += icon;
-  }
-  Flush(); drawer_.End();
-  if (phrase != rally_pace_drawn_ || canvas_.scale != rally_pace_drawn_scale_) {
-    diagnostics::RecordEvent("dlc.rally.pace_hud", {{"icons", drawn_icons}, {"visible", "1"},
-        {"active", phrase.active == size_t(-1) ? "none" : std::to_string(phrase.active)},
-        {"scale", std::to_string(canvas_.scale)},
-        {"width", std::to_string(context.render_target_width())},
-        {"height", std::to_string(context.render_target_height())}});
-    rally_pace_drawn_ = phrase; rally_pace_drawn_scale_ = canvas_.scale;
-  }
 }
 
 void HostUi::DrawOverlay(rex::ui::UIDrawContext& context) {
@@ -983,22 +986,40 @@ void HostUi::DrawToasts(rex::ui::UIDrawContext& context) {
   // notifications do not sit: plain ones 5 s with a quarter-second fade,
   // achievement ones a little longer for their entrance.
   const auto now = std::chrono::steady_clock::now();
-  Toast& toast = toasts_.front();
-  if (toast.shown == std::chrono::steady_clock::time_point{}) {
-    toast.shown = now;
-  }
   using Style = ToastSpec::Style;
-  const Style style = toast.spec.style;
-  const float show_seconds = style == Style::kPlain       ? 5.0f
-                             : style == Style::kMilestone ? 4.0f
-                             : style == Style::kLarge     ? 7.0f
-                                                          : 6.0f;
-  const float age = std::chrono::duration<float>(now - toast.shown).count();
-  if (age >= show_seconds) {
-    toasts_.erase(toasts_.begin());
+  float show_seconds = 2.0f;
+  float age = 0.0f;
+  while (!toasts_.empty()) {
+    Toast& front = toasts_.front();
+    if (front.shown == std::chrono::steady_clock::time_point{}) {
+      front.shown = now;
+    }
+    const Style style = front.spec.style;
+    const bool has_backlog = toasts_.size() > 1u;
+    if (front.spec.duration_seconds > 0.0f) {
+      show_seconds = front.spec.duration_seconds;
+    } else if (style == Style::kPlain) {
+      show_seconds = has_backlog ? 1.2f : 2.0f;
+    } else if (style == Style::kMilestone) {
+      show_seconds = has_backlog ? 2.2f : 4.0f;
+    } else if (style == Style::kLarge) {
+      show_seconds = 7.0f;
+    } else {
+      show_seconds = 6.0f;
+    }
+    age = std::chrono::duration<float>(now - front.shown).count();
+    if (age >= show_seconds) {
+      toasts_.pop_front();
+      continue;
+    }
+    break;
+  }
+  if (toasts_.empty()) {
     RequestPaint();
     return;
   }
+  Toast& toast = toasts_.front();
+  const Style style = toast.spec.style;
   drawer_.Begin(context, float(context.render_target_width()),
                 float(context.render_target_height()));
   if (style == Style::kPlain) {
@@ -1469,7 +1490,16 @@ void HostUi::DrawMenu(rex::ui::UIDrawContext& context) {
 
   if (!note.empty()) {
     const float note_top = rows_top + float(std::min(rows.size(), visible_rows)) * kRowPitch;
-    DrawText(Face::kLabel, kValueSize, note, kRowsLeft, note_top + 44.0f, kOrange);
+    const float max_note_width = kSafeRight - kRowsLeft;
+    Text& measure = TextFor(Face::kLabel, kValueSize);
+    const std::u32string decoded = DecodeUtf8(note);
+    PrepareText(measure, decoded);
+    if (measure.atlas->Measure(decoded) / canvas_.scale <= max_note_width) {
+      DrawText(Face::kLabel, kValueSize, note, kRowsLeft, note_top + 44.0f, kOrange);
+    } else {
+      DrawWrapped(Face::kLabel, 22.0f, note, kRowsLeft, note_top + 2.0f, max_note_width, kOrange,
+                  2);
+    }
   }
 
   // Button help bar, with the marks of the pad in hand.
@@ -1486,6 +1516,15 @@ void HostUi::DrawMenu(rex::ui::UIDrawContext& context) {
 
 void HostUi::OnKeyDown(rex::ui::KeyEvent& e) {
   const VirtualKey key = e.virtual_key();
+  if (is_open() && screens_.back()->captures_keys()) {
+    e.set_handled(true);
+    if (!e.prev_state() && key != VirtualKey::kShift && key != VirtualKey::kControl &&
+        key != VirtualKey::kMenu && key != VirtualKey::kLWin && key != VirtualKey::kRWin) {
+      const ScopedInputSource source(input_source_, "key");
+      CaptureKey(int(key));
+    }
+    return;
+  }
   if (key >= VirtualKey::kF1 && key <= VirtualKey::kF24) {
     return;  // keybinds stay live
   }
@@ -1497,12 +1536,6 @@ void HostUi::OnKeyDown(rex::ui::KeyEvent& e) {
   }
   e.set_handled(true);
   const ScopedInputSource source(input_source_, "key");
-  if (screens_.back()->captures_keys()) {
-    if (!e.prev_state()) {
-      CaptureKey(int(key));
-    }
-    return;
-  }
   switch (key) {
     case VirtualKey::kUp:
     case VirtualKey::kNumpad8:

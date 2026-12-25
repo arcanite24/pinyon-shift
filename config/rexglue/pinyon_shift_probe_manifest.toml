@@ -6,21 +6,21 @@
 [project]
 name = "pinyon_shift"
 sdk_version = "0.10.0"
-game_root = "../../.local/game/base"
+game_root = "../../.local/game/v4-codegen"
 
 [entrypoint]
-file_path = "../../.local/game/base/default.xex"
+file_path = "../../.local/game/v4-codegen/default.xex"
 out_directory_path = "../../.local/generated-probe/default"
 includes = ["analysis/main-xex.toml"]
 
 [[modules]]
 guest_path = "SpeechFacade_default.xex"
-file_path = "../../.local/game/base/SpeechFacade_default.xex"
+file_path = "../../.local/game/v4-codegen/SpeechFacade_default.xex"
 out_directory_path = "../../.local/generated-probe/speech"
 includes = ["analysis/speech-facade.toml"]
 
 [[modules]]
 guest_path = "XMediaFacade_default.xex"
-file_path = "../../.local/game/base/XMediaFacade_default.xex"
+file_path = "../../.local/game/v4-codegen/XMediaFacade_default.xex"
 out_directory_path = "../../.local/generated-probe/xmedia"
 includes = ["analysis/xmedia-facade.toml"]

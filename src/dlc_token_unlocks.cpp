@@ -1,5 +1,6 @@
 #include "dlc_token_unlocks.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 
@@ -46,6 +47,7 @@ constexpr uint32_t kPathString = 0x8201949Cu;  // "Main/FastTravelAnywhere"
 constexpr uint32_t kValueBytes = 64;
 
 std::atomic<bool> g_queued{false};
+std::atomic<bool> g_invalidate_profile{false};
 uint32_t g_granted_profile = 0;
 
 uint32_t Load32(uint32_t address) {
@@ -54,17 +56,32 @@ uint32_t Load32(uint32_t address) {
 }
 
 bool Readable(uint32_t address, uint32_t size) {
-  if (address == 0 || address + size - 1u < address) return false;
+  if (address == 0 || size == 0 || address + size - 1u < address) return false;
   auto* memory = rex::system::kernel_state()->memory();
+  const uint32_t end = address + size - 1u;
   auto* heap = memory->LookupHeap(address);
-  return heap && heap->QueryRangeAccess(address, address + size - 1u) !=
-                     rex::memory::PageAccess::kNoAccess &&
-         rex::memory::IsHostReadable(memory->TranslateVirtual(address)) &&
-         rex::memory::IsHostReadable(memory->TranslateVirtual(address + size - 1u));
+  if (!heap || heap->QueryRangeAccess(address, end) == rex::memory::PageAccess::kNoAccess) {
+    return false;
+  }
+  const size_t page_size = rex::memory::page_size();
+  uint64_t cursor = address;
+  while (cursor <= end) {
+    auto* host = memory->TranslateVirtual(static_cast<uint32_t>(cursor));
+    if (!rex::memory::IsHostReadable(host)) {
+      return false;
+    }
+    const size_t page_left = page_size - (reinterpret_cast<uintptr_t>(host) % page_size);
+    cursor += std::min<uint64_t>(uint64_t(end) - cursor + 1u, page_left);
+  }
+  return true;
 }
 
 // On the title's main thread, once per loaded profile, in free roam.
 void GrantFastTravelAnywhere() {
+  if (g_invalidate_profile.exchange(false, std::memory_order_acq_rel)) {
+    g_granted_profile = 0;
+  }
+  const pinyon_shift::dlc::ScopedReadablePageCache cache;
   if (!pinyon_shift::dlc::GameModeReady() || !Readable(kProfileHolder, 4)) return;
   const uint32_t holder = Load32(kProfileHolder);
   if (!holder) return;
@@ -90,6 +107,10 @@ void GrantFastTravelAnywhere() {
 }  // namespace
 
 namespace pinyon_shift::dlc {
+
+void InvalidateTokenUnlocks() {
+  g_invalidate_profile.store(true, std::memory_order_release);
+}
 
 void UpdateTokenUnlocks() {
   if constexpr (!fh1::kTitleUpdateV4) return;

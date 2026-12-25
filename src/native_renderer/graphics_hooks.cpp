@@ -1,7 +1,6 @@
 #include "native_renderer/graphics_hooks.h"
 
-#include "native_renderer/d3d_census.h"
-#include "native_renderer/d3d_draw.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 
 #include "fh1_guest_address.h"
 #include "pinyon_shift_runtime_hooks.h"
@@ -191,12 +190,22 @@ void KeepShadowsOff(rex::memory::Memory* memory) {
 void ApplyRenderSettings() {
   auto* memory = rex::system::kernel_state()->memory();
   std::lock_guard<std::mutex> lock(render_scenarios_mutex);
-  const float rate = float(REXCVAR_GET(pinyon_shift_fh1_env_map_rate));
+  const bool native_bypass = forzatech_bridge::ShouldBypassGuest3dDisplayLists();
+  const float rate = native_bypass ? 0.0f : float(REXCVAR_GET(pinyon_shift_fh1_env_map_rate));
   if (rate != applied_env_rate) {
     for (const RenderScenario& scenario : render_scenarios) SetEnvMapRate(memory, scenario, rate);
     applied_env_rate = rate;
   }
-  if (!REXCVAR_GET(pinyon_shift_fh1_shadows) && !CarLightsOn()) {
+  if (native_bypass) {
+    // When Native 3D bypass is active, skip Xenos shadow passes once without touching
+    // the Xenos shadow mask or acquiring global_critical_region every frame.
+    if (!shadows_skipped) {
+      for (const RenderScenario& scenario : render_scenarios) {
+        SetShadowsSkipped(memory, scenario, true);
+      }
+      shadows_skipped = true;
+    }
+  } else if (!REXCVAR_GET(pinyon_shift_fh1_shadows) && !CarLightsOn()) {
     KeepShadowsOff(memory);
   } else if (shadows_skipped) {
     for (const RenderScenario& scenario : render_scenarios) {
@@ -227,15 +236,16 @@ void PinyonShiftObserveGraphicsFrame() {
                                  title_last_packet_ns);
   }
   ApplyRenderSettings();
-  PinyonShiftNoteTitleSwap();
   PROFILE_SOURCE_FRAME();
   title_emitter_frame = uint64_t(rex::perf::GetTotalCounter(
       rex::perf::CounterId::kSourceFrameCount));
   title_emitter_calls = title_emitter_time_ns = title_packet_count = 0;
   title_first_packet_ns = title_last_packet_ns = 0;
   rex::perf::TraceCriticalPath("source_frame", int64_t(title_emitter_frame));
-  D3dCensusFrame();
-  D3dDrawFrame();
+  // Capture the bridge snapshot before NoteTitleSwap() raises the guest step
+  // event so ObserveVdSwap() does not race against a freshly woken sim step.
+  pinyon_shift::native_renderer::forzatech_bridge::ObserveVdSwap(title_emitter_frame);
+  PinyonShiftNoteTitleSwap();
 }
 
 void PinyonShiftObserveTitleDrawEmitterBegin() {
@@ -246,12 +256,60 @@ void PinyonShiftObserveTitleDrawEmitterBegin() {
   }
 }
 
-// The same hook with the registers the D3D census (DL-0.1) reads: this is its
-// draw entry 5. The registerless form above stays for builds whose generated
-// code predates the census.
-void PinyonShiftObserveTitleDrawEmitterBegin(PPCRegister& r1, PPCRegister& r3, uint64_t& lr) {
+bool PinyonShiftObserveTitleDrawEmitterBegin(PPCRegister&, PPCRegister& r3, uint64_t&) {
+  auto* ks = rex::system::kernel_state();
+  if (ks && ks->memory() &&
+      pinyon_shift::native_renderer::forzatech_bridge::ShouldSkipDirect3dDraw(
+          r3.u32, ks->memory()->virtual_membase())) {
+    return true;
+  }
   PinyonShiftObserveTitleDrawEmitterBegin();
-  D3dCensusDrawEntry(5, r1.u32, r3.u32, uint32_t(lr));
+  return false;
+}
+
+namespace {
+
+bool ShouldSkipDirectDraw(PPCRegister& r3) {
+  auto* ks = rex::system::kernel_state();
+  return ks && ks->memory() &&
+         pinyon_shift::native_renderer::forzatech_bridge::ShouldSkipDirect3dDraw(
+             r3.u32, ks->memory()->virtual_membase());
+}
+
+}  // namespace
+
+bool PinyonShiftD3dCensusDraw0(PPCRegister&, PPCRegister& r3, PPCRegister&, PPCRegister&,
+                               PPCRegister&, PPCRegister&, uint64_t&) {
+  return ShouldSkipDirectDraw(r3);
+}
+
+bool PinyonShiftD3dCensusDraw1(PPCRegister&, PPCRegister& r3, PPCRegister&, PPCRegister&,
+                               PPCRegister&, uint64_t&) {
+  return ShouldSkipDirectDraw(r3);
+}
+
+bool PinyonShiftD3dCensusDraw4(PPCRegister&, PPCRegister& r3, uint64_t&) {
+  return ShouldSkipDirectDraw(r3);
+}
+
+bool PinyonShiftD3dCensusDraw6(PPCRegister&, PPCRegister& r3, uint64_t&) {
+  return ShouldSkipDirectDraw(r3);
+}
+
+bool PinyonShiftD3dCensusDraw7(PPCRegister&, PPCRegister& r3, uint64_t&) {
+  return ShouldSkipDirectDraw(r3);
+}
+
+bool PinyonShiftD3dCensusDraw8(PPCRegister&, PPCRegister& r3, uint64_t&) {
+  return ShouldSkipDirectDraw(r3);
+}
+
+bool PinyonShiftD3dCensusRunCommandBuffer(PPCRegister&, PPCRegister& r3, PPCRegister& r4,
+                                         uint64_t&) {
+  auto* ks = rex::system::kernel_state();
+  return ks && ks->memory() &&
+         pinyon_shift::native_renderer::forzatech_bridge::ShouldSkipRunCommandBuffer(
+             r3.u32, r4.u32, ks->memory()->virtual_membase());
 }
 
 void PinyonShiftObserveTitleDrawEmitterEnd() {

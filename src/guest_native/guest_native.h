@@ -111,6 +111,28 @@ void RecordSummary();
 // FNV-1a 64 over guest code bytes, as stored in Replacement.
 uint64_t HashGuestCode(const uint8_t* code, uint32_t size);
 
+// Optional native FMV stereo PCM callback (48 kHz interleaved L/R floats) mixed
+// directly into FmodFrameSource without triggering guest XAudio2 voice hand-back.
+using NativeFmvAudioFn = int (*)(void* user, float* out_interleaved_lr, int frames);
+void SetNativeFmvAudioSource(NativeFmvAudioFn fn, void* user);
+bool IsNativeFmvAudioActive();
+
+// Optional Shift Engine native ForzaTech audio engine stereo PCM callback
+// (48 kHz interleaved L/R floats). When active during pure driving, replaces
+// guest FMOD ring output with a smooth 512-sample crossfade and freezes guest
+// FMOD's ring cursor so guest FMOD/XMA2 idle at ~0% CPU.
+void SetNativeAudioEngineSource(NativeFmvAudioFn fn, void* user);
+bool IsNativeAudioEngineActive();
+
+// Live station index observed from guest CRadioSystem (0=Bass Arena, 1=Pulse,
+// 2=Rocks, 3=Off; -1 if not yet observed).
+int32_t GetGuestRadioStation(int32_t* out_off_index = nullptr);
+
+// True once CAudioThread has muted guest driving/music categories (0..16) while
+// Native Audio is active, leaving pure retail GameUI/321 Countdown/VO/SatNav/DJ
+// categories (17..20) live for additive mixing in fmod_output.cpp.
+bool IsGuestVoPassthroughActive();
+
 }  // namespace pinyon_shift::guest_native
 
 #if defined(PINYON_SHIFT_TITLE_UPDATE_V4) && PINYON_SHIFT_TITLE_UPDATE_V4

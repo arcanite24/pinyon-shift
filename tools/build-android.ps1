@@ -71,7 +71,7 @@ try {
     $bootstrap = $android.bootstrap
 
     Write-PinyonEvent android 2 'Checking the PC build the Android package is made from.' -JsonEvents:$JsonEvents
-    $generated = if ($TitleUpdateV4) { '.local/generated-v4' } else { '.local/generated' }
+    $generated = if ($TitleUpdateV4 -and (Test-Path -LiteralPath (Join-Path $root '.local/generated-v4/default/sources.cmake') -PathType Leaf)) { '.local/generated-v4' } else { '.local/generated' }
     if (-not (Test-Path -LiteralPath (Join-Path $root "$generated/default/sources.cmake") -PathType Leaf)) {
         if ($TitleUpdateV4) {
             throw 'The v4 game has not been built on this PC yet. Turn on v4 in the DLC panel and play once, then build the Android package.'

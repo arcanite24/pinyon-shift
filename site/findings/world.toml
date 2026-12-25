@@ -7,13 +7,13 @@
 [[finding]]
 group = """Track data and scenery visibility"""
 id = """pvs-zones"""
-base = '''media/tracks/colorado/bin.zip, Ribbon_00/FilenameMap_00.dat, Colorado_00.pvs, PVSZLookup_00.dat, PVSZoneSpeeds.dat, tracks\%s\Ribbon_%02d\*.pvs, CTrackPVSZoneResource'''
-v4 = """same"""
-name = """PVS zones"""
-what = """Track scenery is culled through precomputed visibility (PVS) zones, not by a distance. Colorado's scenery is about 230,000 `_0x........_B.bix` model files in `bin.zip`, named through the ribbon's filename map and made visible per zone through `PVSZLookup` and the ribbon's `.pvs` data. What is drawn from where is baked into that data, so there is no scenery draw distance setting to raise: it would take changing the PVS data or the code that reads it."""
-how = """Strings and class names in the executable (`CTrackPVSZoneResource`, the `Ribbon_%02d` path pattern); archive listing and file names."""
-confidence = """probable"""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 World detail"""
+base = """sub_82D5EA30, sub_8314CEB8, sub_82472790, sub_8246A530, sub_823E98A0, sub_82D5E8E0, sub_82D592E0, sub_82469E08, sub_824716D8, sub_82D64FE0, sub_82C31840, sub_82C2D4D8, sub_82C300B8, sub_82D56FB0, sub_824400B0, sub_82440C10, 0x832A3648"""
+v4 = """sub_82D5EA30 -> sub_82E21178, sub_8314CEB8 -> sub_8320EBF0, sub_823E98A0 -> sub_82419950, sub_82D5E8E0 -> sub_82E21028, sub_82D592E0 -> sub_82E1B708, sub_82469E08 -> sub_82499690, sub_824716D8 -> sub_824A0E50, sub_82D64FE0 -> sub_82E27480, sub_82C31840 -> sub_82CF2168, sub_82C2D4D8 -> sub_82CEDD48, sub_82C300B8 -> sub_82CF09E0, sub_82D56FB0 -> sub_82E192C0, sub_824400B0 -> sub_824701B8"""
+name = """PVS hex-grid spatial lookup, 4-tier LOD, and Finley Dam MIDDIST/UberLOD exclusion"""
+what = """Track scenery is culled through precomputed visibility (PVS) zones indexed spatially by **`Ribbon_00/Colorado_00.hex`** (`HEXY` v101, `34,778` B, loaded by `sub_82D5EA30` -> `sub_8314CEB8`): a flat-top odd-q `91 x 60` hex grid (`R = 100 m`, origin `(-6700, -6495.1904)` in game `+Z`) with `1,434` zones and 6-bit neighbor connectivity masks. `sub_82472790` + `sub_8246A530` map camera `(x, z)` to `zoneId`, falling back to a 4-ring BFS minimizing squared distance (`sub_823E98A0`). `PVSZLookup_00.dat` (`sub_82D5E8E0`, `1,434 x 8` B) is purely a `zoneId -> FilenameMap_00.dat` streaming table (`sub_82D64FE0`); streaming keeps up to `2 views x 7 zones = 14` active zones (`sub_82469E08`/`sub_824716D8`) with `0.8 s`/`1.2 s` lookahead. All `1,434/1,434` `__R00Z*.pvsz` files parse via `sub_82C31840` across 11 sections; placement distances (`sub_82C2D4D8`) use Xbox 360 D3D `FLOAT16` (`0x7FFF = +131,008 m`, `-1.0` defaults `[20, 40, 60] m` at `0x832A3648`). `sub_824400B0` -> `sub_82440C10` tests squared distance to the `.pvs` file-frame OBB (`sub_82C300B8`) against `.pvs` object `flags`: bits `11/12/13` = LOD0/1/2, bit `14` = cull past `d2` (clear keeps LOD2 past `d2`), bit `23` = shadow-only, bit `24` = cubemap-only (`TERR_CUBE_*`). Every render pass (opaque GPU, alpha-blended road overlays such as Zone `627` Festival Hub `Festival_Road_001_LOD00` `mid=9508` `H_ROAD_DIFF2_NORM1_NOISE_BLEND_AO_LM` vs `LOD01` `mid=9509` at `d0=300 m`, shadow cascades, and reflection cubemaps) must evaluate the same 4-tier OBB PVS-LOD spec without competing heuristic `world_fade` IGN dither; active-zone (ring 0) LOD specs are authoritative over neighboring rings, and CPU prefetch gathering must use an asymmetric travel envelope (`lo = max(0, dist - (prefetch + recenter + 120 m))` to keep nearby `LOD0` buildings resident behind a prefetched gather center, `hi = dist + min(travel, 120 m)` so `d0=300 m` `LOD01` road shells stay unloaded at `dist=0`). **Negative result**: `NearTerrain`, `MIDDIST`, and `UberLOD` share identical GPU depth state with **zero polygon offset or depth push** (`freeroam.fh1frame`); Finley Dam (`MainDam`, hex `(89, 34)` -> Zone `1424`) has `0` `MIDDIST` models and excludes all 9 overlapping `UberLOD` patches (`UberLOD23/24`, `Patch10_CAGE003`), proving active-zone PVS alone prevents gorge overlap."""
+how = """Generated PPC trace of `CHexGrid`, `CTrackPVSZoneResource`, and `sub_82440C10`; exact parse of `Colorado_00.hex`, `PVSZLookup_00.dat` (`1,434/1,434`), and all `1,434` `.pvsz` files; verified `73/73` drawn world models on RI-0.4 Zone `1063` and GPU register replay across all `3,974` draws of `freeroam.fh1frame`."""
+confidence = """confirmed"""
+source = """docs/formats/WORLD_GEOMETRY.md"""
 
 [[finding]]
 group = """Track data and scenery visibility"""
@@ -40,7 +40,7 @@ what = """After the game's own culling (PVS zones and its culling frustum), many
 how = """Census probe `fh1_visibility_census`: a host occlusion query around every draw of one frame in eight or twenty, by rendering and depth mode; `fh1_visibility_census_no_depth` repeats it with the depth test off. Route frame-base (v4, seed i617), multivac with untiled rendering and the Odin, differences of cumulative census windows over the drive."""
 confidence = """confirmed"""
 note = """Queries count in draw order, so a draw covered only by later geometry counts as visible: the hidden share is a lower bound. Dropping every such draw (`fh1_visibility_oracle_skip`, renders wrong) saved 2.2-3.2 ms of the Odin's main-pass GPU time and 1.2-1.8 ms of process CPU a frame; dropping only the ones that pass no samples without the depth test saved 0.6-1.4 ms of GPU time (issue #784, see GPU optimizations)."""
-source = """docs/D3D_RENDERER_RESEARCH.md Progress (#784); issue #784"""
+source = """docs/archive/D3D_RENDERER_RESEARCH.md Progress (#784); issue #784"""
 
 [[finding]]
 group = """Track data and scenery visibility"""
@@ -50,7 +50,7 @@ how = """Track and static-world draw traces joined to prepared draws; transform 
 confidence = """probable"""
 note = """One scene; not checked on other routes."""
 negative = true
-source = """docs/native-renderer/RESEARCH.md Terrain, track and static-world leads"""
+source = """docs/archive/xenos-era/RESEARCH.md Terrain, track and static-world leads"""
 
 [[finding]]
 group = """Track data and scenery visibility"""
@@ -224,6 +224,58 @@ source = """src/pinyon_shift_runtime_hooks.cpp QueueRallyRaceTrace"""
 
 [[finding]]
 group = """Collision and cameras"""
+base = """media/tracks/colorado/bin.zip N.fiz (0 to 3200)"""
+name = """collision tiles"""
+what = """The car's ground and walls are the 3,201 `N.fiz` members of Colorado's `bin.zip`, not the render models: each a `fiz ` header, block A (a triangle soup: 16-byte vertices of three f32 plus an undecoded word, 32-byte triangles with a flag byte, a surface index byte, a 16-bit word, three corner offsets, a unit normal and a tail word, then a 12 x 12 grid of 10 m cells holding u16 triangle lists) and, in 2,212 tiles, an `OWBB` block that is not geometry. 1,729,941 vertices and 2,007,595 triangles in all; 1,401,862 lie in a tile's own 100 m cell, the rest repeat in the 8 m aprons. Positions are in the game frame (the render file frame with z negated); the normal is (b - a) x (c - a) normalised in that frame."""
+how = """Parsing every tile to its stated sizes (tools/re/collision.py stats); RF-5 physics-oracle traces: the contact triangle each wheel block holds is a .fiz triangle bit for bit in 6,711 of 6,711 wheel samples (oracle-check), and the body's ground lies 0.4 to 0.9 m below it with the axes as read."""
+confidence = """confirmed"""
+note = """The 16-bit word, block A +60..+127 and the flag byte's role are decoded in "collision route groups" (2026-11-20). The tail word, the vertex's fourth word and block B are not decoded. How the game streams the tiles is not traced. Corrects the earlier reading of .fiz as an undecoded header with two spacings."""
+source = """docs/formats/COLLISION.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82D134A0, sub_82D14DD8, sub_82D10778, sub_82D13CD0, sub_82D47780, sub_82D17ED8, 0x822367DC, sub_82D46E00, sub_82D16298"""
+name = """collision route groups (event closures)"""
+what = """The per-triangle u16 at +2 of a .fiz triangle is a route word and block A +60 a per-tile list of track route numbers (u16, count at +122). `CWCStreamWorldGame` (`PhysSubworld` vtable `0x822367DC`) slots `+8` and `+12` (`sub_82D13B78` > `sub_82D134A0` raycast, `sub_82D154E0` > `sub_82D14DD8` shape cast) gather a tile's triangles and keep one only if `(word AND (0x8000 OR (subworld+124 & 0xFFFF)))` is non-zero and `(flag byte AND query_cat_mask)` is non-zero; bit 0 of the flag byte is a scratch mark during multi-cell gathers. `sub_82D10778(tile, route)` sets +124 to 0x80000000 OR (1 << i) where the route is entry i of the tile's list, else 0x80000000. The stream world keeps the active route at +116: `sub_82D13CD0(world, route)` stores it and applies it to every loaded tile, a newly streamed tile gets it too (`sub_82D18120`), the constructor `sub_82D17ED8` sets it to 0, and `CPhysicsWorld` slot 33 (`0x82002CB8 + 136`, `sub_82D47780`) forwards to it. On the disc +124 is 0x80000000 in every tile; 1,851,859 triangles have word 0x8000 and 155,736 have the top bit clear with bits only inside their tile's list. The route numbers are TrackRoute numbers: 115 of the 116 have a route file and for 102 the closure triangles lie within 300 m (median 21 m) of that route's transforms. Free roam (route 0) skips 155,640 triangles, almost all steep Asphalt sheets across roads, and 96 triangles collide only through route 0. Observed direct query category masks: `0x8` (ground/camera cast `sub_82D46E00` via `sub_82D0BE00`) and `0x2` (`sub_82D16298`)."""
+how = """Reading the gather, the setter and its callers and the stream world constructor; snapshots of a hidden free-roam run; counts over all 3,201 tiles (tools/re/collision.py stats); distance from each route's closure triangles to its TrackRoute transforms; generated code reading of `sub_82D134A0`, `sub_82D14DD8`, `sub_82D46E00`, and `sub_82D16298` (2026-11-22)."""
+confidence = """confirmed"""
+note = """Confirmed for the filter, the mask and the setter, and for free roam = route 0: virtual-memory snapshots of a hidden free-roam run (acc9-stock seed, spawn by day and after a teleport at night) read 0 at stream world +116, and all 91 loaded tiles held 0x80000000 at +124 (none of them lists route 0, so the route-0 bit itself was not seen set). That an event sets its own route number is probable (data correlation; the caller of slot 33 was not found among 1,929 candidate call sites). Routes 21-24, 26 and 28-31 share 228 triangles 0.5-13 km from their transforms, and 170, 204 and 213 lie 0.4-2.4 km from theirs. The edge word at +28 is read by neither the gather nor the ground cast (negative). Indirect vtable `+8`/`+12` callers (wheel raycasts, car-body chassis shape casts, AI/traffic queries) and full `cat_byte` bits `0..7` remain open."""
+source = """docs/formats/COLLISION.md#route-groups"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """media/tracks/colorado/Ribbon_00/Colorado_track_00.col"""
+name = """collision tile index"""
+what = """The only `.col` on the disc indexes the collision tiles: a 133 x 100 lattice of 100 m cells from an origin it states, an 8 m apron, a 10 m inner cell, and 3,201 24-byte records giving each tile's number, its cell (j x 133 + i), its first block's size and a stream offset (offsets contiguous from the .col's own length, the total in the header). Tile numbers are the row-major (z, then x) rank of the occupied cells. Some header floats are stored little-endian."""
+how = """Records compared with all 3,201 tiles (tools/re/collision.py stats --col)."""
+confidence = """confirmed"""
+note = """The record table starts at the offset the header gives (84). A far-corner pair in the header is not explained. The OWBB block's 32-bit IDs are not CollObjs.xml indices (the ones checked lie kilometres from their tile)."""
+source = """docs/formats/COLLISION.md#tiling-and-loading"""
+
+[[finding]]
+group = """Collision and cameras"""
+id = """collision-bare-guardrail-walls"""
+base = """media/tracks/colorado/bin.zip 2463.fiz, 2508.fiz, 2562.fiz (GuardRail triangles)"""
+name = """GuardRail walls are 50 m vertical planes; some have no drawn rail by design"""
+what = """The 160 GuardRail triangles of tiles 2463, 2508 and 2562 (x 2634 to 2802, z 1205 to 1577, game frame) are two always-on walls (word 0x8000), one on each side of the road, every triangle vertical and 50 m tall, from 1.2 to 4.4 m below the ground to 46 to 49 m above it. Track-wide, 86,491 of 145,547 GuardRail triangles are vertical with a height span of 45 m or more and 1,711 are under 3 m tall; Invisible and ConcreteBarrier walls have the same tall kind. In four day views from the road between them, of 723 points along the walls' foot (every metre, 0.8 m up), the +x wall has a drawn barrier model within 1 m at all 295 of its points (OBJ_CLRD_RedstoneA6_Barrier_LOD00_05 and _11, Redstone_Area02__Armco_LOD01_012, Object063 to Object065_LOD00, all world-space), and the -x wall at none of its 415 points from z 1258 to 1555 (only a wooden pylon and a tree within 3 m), only at its last 20 m where it meets the +x wall; the engine's point (2665, 115, 1315) is on the bare part of the -x wall. The game keeps an invisible rail there."""
+how = """Tile parse (collision.py) and a span census over all tiles; two hidden runs at 13:00 with the cheat teleport to the nearest road, four frame dumps each; distance from the wall points to every tied draw's triangles in the main view (2,671 models: world-space models in the area and every placed model, at its draw's matrix); the -x wall's foot projected into the left-hand capture, which shows a verge with no rail. 2026-11-20."""
+confidence = """confirmed"""
+note = """Confirmed for the four frames; that no camera shows a rail on the bare part of the -x wall is probable. Untied draws and placed draws with a scaled matrix were not searched. Answers engine question Q44(b)."""
+source = """docs/formats/COLLISION.md#bare-guardrail-walls-engine-question-q44"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """media/physics.zip surfaceTypes.xml"""
+v4 = """media.zip physics/surfacetypes.xml (appends RallyGrass, Dirt2, Dirt3, RallyGravel as 68-71)"""
+name = """surface types"""
+what = """A collision triangle's surface byte (and the wheel block's surface index) is a 0-based index into `SurfaceTypesList` in `surfaceTypes.xml`: 68 names on the disc (Asphalt, Dirt, Grass, GuardRail, ConcreteBarrier, ...). The same file gives each surface a Category and Friction, VelDepFriction, CarWorldCollFricMods, Aerodynamics, Bumpiness, Springiness, SteerTorque and effect columns, and a CategoryToCategoryParams table of friction and elasticity per category pair. The tiles use 50 indices; Dirt, Asphalt and Grass hold 76 % of the triangles, and GuardRail, Invisible, Wood and BumpyConcreteExtreme triangles almost all face sideways (walls)."""
+how = """Oracle wheel samples: the surface index equals the contact triangle's byte in 6,711 of 6,711, on indices 0 and 2 (Asphalt, Grass); counts over the tiles; the CollObjects.xml cone's SurfaceId names RubberCone."""
+confidence = """confirmed"""
+note = """Confirmed for the index rule; the names past indices 0 and 2 and the columns' roles (by their names) are probable. The list name Kerb (58) has no definition and the definition BowlingPin no list entry; no triangle uses 58. The wheel blocks do not cache the surface's FrictionScale, so how the tyre model applies the columns is open."""
+source = """docs/formats/COLLISION.md#surface-types"""
+
+[[finding]]
+group = """Collision and cameras"""
 base = """sub_82857B00, 0x82857C98"""
 v4 = """sub_82907F88, 0x82908120"""
 name = """camera physics layer"""
@@ -246,14 +298,14 @@ source = """docs/MODDING.md Built-in mods; Settings merged by key"""
 
 [[finding]]
 group = """Collision and cameras"""
-base = """sub_8284DAE0; sub_8284E038; sub_8284E058; sub_8284E350; sub_8285AD98"""
+base = """sub_8284DAE0; sub_8284E038; sub_8284E058; sub_8284E350; sub_8284E430; sub_8285AD98; sub_8285CEA0; sub_82851E30; sub_82852590; sub_8284E088; sub_8284DA00; sub_8284E1E0"""
 v4 = """sub_828FDD30; sub_828FE2F0"""
 name = """chase camera loaded tuning and per-car offsets"""
-what = """A chase camera's +192 pointer names the 56-byte CameraSettings.ini FollowLowCam/FollowHighCam tuning block. Float offsets are height 0, radius 4, target height 8, minimum/maximum ground height 12/16, near/far clip 20/24, FOV in degrees 28, yaw spring K/D 32/36, yaw damping scale/max speed 40/44 and height spring K/D 48/52. Initialization copies height/radius/target to camera +268/+276/+280; per-car overrides can replace these instance values, so editing only the tuning block's placement fields is insufficient for live placement. FOV is read from the tuning block by the getter."""
-how = """Setting registration, FOV getter, initialization, per-car writer and height-spring update analysis; Windows disc/v4 pinned-seed routes fh1-camera-editor confirm live placement, FOV, stiffness coefficients and restoration."""
+what = """A chase camera's +192 pointer names the 56-byte CameraSettings.ini FollowLowCam/FollowHighCam tuning block. Float offsets are height 0, radius 4, target height 8, minimum/maximum ground height 12/16, near/far clip 20/24, FOV in degrees 28, yaw spring K/D 32/36, yaw damping scale/max speed 40/44 and height spring K/D 48/52. Initialization copies height/radius/target to camera +268/+276/+280; per-car overrides can replace these instance values, so editing only the tuning block's placement fields is insufficient for live placement. FOV is read from the tuning block by the getter. Placement (SPEC-CAMERAS): `sub_8285CEA0` starts the camera and first calls vtable +0x74 with the car's override block (car +0x3C9C): for FollowCam (vtable 0x820755AC) `sub_8284E350` sets +0x108 to the eye lift L = 0.35 (`0x82014E9C`) and +0x110 d_base = 2.95 (`0x8207486C`), copies each non-zero low-chase override into +0x10C/+0x114/+0x118 and returns true if any was non-zero; for FollowCam2 (vtable 0x8207562C) `sub_8284E430` does the same with L = 0.6 (`0x82022858`), d_base from `0x82074880` and the high-chase overrides. If it returned true the start skips the band correction entirely. Otherwise vtable +0x70 (`sub_8284E038`) copies the tuning's height/radius/target into +0x10C/+0x114/+0x118, and the start computes the box top above the ground under physics wheel 2 plus [0x108] + [0x10C] and the split-screen term, then adds a correction to +268 and +280 that brings it into the minimum/maximum band (min = max on the disc, so a chase eye without an override starts 1.80 / 2.08 m above the ground: the CR-X, the Miata and the R34's high chase). The R34's low chase has a height override, so no correction: box top above ground 1.3725 + 0.35 + 0.1375 = 1.860 m against 1.858 m measured; on the oracle lap its +0x10C and +0x118 read exactly the overrides 0.1375 and -0.0025. `sub_8285AD98` updates it: `sub_82851E30` is the yaw spring (state +240, K/D times the mean wheel contact, car yaw rate damping, clamp to the maximum speed), `sub_82852590` the look spring at +296, `sub_8284E088` the radius ((box half z - box centre z) + [292] + [276] + [272], times sin(F) / sin(F + [112]): F the full vertical tuning FOV in radians from `sub_8284E058`, [112] (+0x70) the FOV layers' sum in radians; `sub_823F0E78` behaves as a sine, not a tangent: r0 sin(F)/sin(F + dF) fits the oracle lap within 0.2 mm, tan misses by 1.1 m), `sub_8284DA00` the ground-plane slope term at the eye (-(n.d)/n_y with the car's up axis, limited to +-2 r by `0x82000CE0` = 2.0), the height spring on +248/+252 toward the box top plus [0x108] (times a split-screen factor, 1.0 at `0x8324BA54`) plus the slope term (lap: box top + 0.350 within 0.4 mm); then eye y = target y + [288] + [268] + [248] and look-at y = target y + box top + [280]. Slope gate in `sub_8285AD98`: +0x100 is a hold time, reset to 0 while the car reports three or more wheels down and grown by |dt| otherwise; the term applies while it is under `0x82000D68` (0.2 s) and the car's up axis y exceeds `0x82000D9C` (0.7); h is shifted by the slope term's change between the old and new eye direction. State: +0xD0 eye, +0xE0 look-at (both before the camera layers), +0xF0 heading, +0xF4 its rate, +0xF8 h, +0xFC h', +0x100 hold time, +0x10C height offset, +0x110 d_base, +0x114 radius offset, +0x118 target offset; +0x20 the summed layer outputs (+0x30 car-space yaw, pitch, roll in radians, +0x40 car-space eye offset in metres, +0x70 FOV in radians). The heading spring damps omega - s psi' (oracle lap replay 0.3 deg rms; + misses by 21 deg). `sub_8284E1E0` lifts the eye to 0.3 m above a world collision hit. The box is the car's collision box ("car collision box for cameras"), the target its centre of mass. Measured: the radius is the collision box rear extent behind the CoM + 2.80 m (low) / 2.90 m (high) on the R34 and CR-X within 2 mm."""
+how = """Setting registration, FOV getter, initialization, per-car writer and height-spring update analysis; Windows disc/v4 pinned-seed routes fh1-camera-editor confirm live placement, FOV, stiffness coefficients and restoration. 2026-11-20: start and update read statically, then frame dumps of both chase cameras on the R34 and CR-X (tools/re/cameras.py), eyes against the physics trace's body position. 2026-11-21 (Q51): per-frame camera trace (`pinyon_shift_camera_trace`) over the oracle lap, twice, replayed with tools/re/chase.py fit."""
 confidence = """confirmed"""
 issue = """#487"""
-source = """docs/MODDING.md Camera editor; src/camera_tuning.h"""
+source = """docs/MODDING.md Camera editor; src/camera_tuning.h; docs/specs/CAMERAS.md Chase cameras; tools/re/chase.py"""
 
 [[finding]]
 group = """Collision and cameras"""
@@ -265,18 +317,168 @@ how = """Read-only camera snapshots, a terrain query on a copy of the node, and 
 confidence = """confirmed"""
 source = """docs/DLC_BACKLOG.md Rally finish-camera height"""
 
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82854D10; sub_828587E0; sub_82858868; 0x8248AD9C in sub_8248AB08"""
+name = """driving camera cycle and button"""
+what = """`sub_82854D10(controller, group)` steps the camera controller's mode to the next entry of its 24-mode table ("camera controllers and free camera"; each 12-byte entry holds a name, a group and a flag) in the requested group, wrapping. Group 1, the driving cameras, is modes 0-4. Mode 2 is skipped unless the car's field +0x3298 is 0 (probably "has a cockpit"), mode 3 when the controller's +0xA4 is set, modes 3 and 4 when controller +0x154 is not 24. The player-input function `sub_8248AB08` (named for rumble output, but it also reads the pad actions) calls it with group 1 at `0x8248AD9C` on action 17, `SwitchCamera`, which `ControllerLayouts` layout 0 puts on the right shoulder. The starting camera is the profile's `Main/CameraAngle` (0 in a new profile). The set-mode wrappers are `sub_828587E0` and `sub_82858868`."""
+how = """Reading the cycle, its caller and the controller layout table; frame dumps after each right-shoulder press on two cars (tools/re/cameras.py route), the cameras told apart by FOV: FollowCam, FollowCam2, cockpit, hood, bumper, FollowCam, parked and cruising."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md The camera set, the button and the default"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_824C2B08; 0x824E2124 in sub_824E1818; sub_824E2180"""
+name = """per-car camera overrides"""
+what = """`sub_824C2B08` reads the car's `CameraOverrides` row into a 23-float block stored at car +0x3C9C, in column order: follow-low height, radius, target y; follow-high height, radius, target y; bumper-high height, z; bumper-low height, z; hood height, z, pitch; cockpit offset x, y, z; split-screen cockpit offset x, y, z; cockpit wheel position x, y, z; wheel rotation. It is called while a car is built (`sub_824E1818` at `0x824E2124`, and `sub_824E2180`). 241 of the 250 `Data_Car` rows have a row (the 9 without are traffic models). Non-zero: low chase 72 rows, high chase 17, bumper 0, hood all 241 (pitch on 2), cockpit 172; 69 rows have every cockpit field zero."""
+how = """Loader and caller analysis; database counts; the R34 and CR-X hood and cockpit eyes in frame dumps match their rows within 1 mm."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md Per-car overrides"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_828517C0; sub_8284C780; sub_8284CDF8; sub_8284CE80; sub_82851698; sub_8284C588; sub_8285C8C8; 0x82031F60; 0x82022858; 0x820740F8"""
+name = """cockpit-family camera placement"""
+what = """The hood, driver and bumper cameras keep an anchor at +192 and an offset at +208 in the car frame, and `sub_8285C8C8` updates them: eye = anchor + offset, turned by a look spring (+276, target +280); with the look near pi the eye moves to the car's collision box rear, near +-pi/2 to its side, 0.6096 m (`0x820740F8`) inside. Hood start `sub_828517C0`: anchor (0, 0.45, 0.6) (`0x82031F60`, `0x82022858`) plus a vector from car vtable +1128; `sub_8284C780` sets the offset (0, hood height, hood z) and pitch +320 from the overrides, or the HoodCam defaults when all three are zero. Driver start `sub_8284CDF8`: anchor = car part position 9 (steering wheel); `sub_8284CE80` sets the offset to the cockpit override when any cockpit field is non-zero, else Driver DefaultOffsetFromSteeringWheel. Bumper start `sub_82851698`: anchor x 0, y = wheel 0 position y + RestHeightAboveGround - wheel 0 radius, z = collision box front - 0.6096; `sub_8284C588` sets the offset (0, 0, bumper z override) or (0, 0, CamZOffset)."""
+how = """Reading the start and update functions; frame dumps of the three cameras on the R34 and CR-X, parked and cruising, and the bumper's look back and right on the R34: every eye within 2 mm of the rule."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md On-car cameras"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82D1E2D8; sub_82D14110"""
+name = """car collision box for cameras"""
+what = """`ICarDynamics` vtable slot 220 (`sub_82D1E2D8`) returns two float4s, the centre and half extents of the car body's collision box kept at `CCarDynamics` +0x920 (interface - 0x1B0), which `sub_82D14110` builds from the body's collision shape. The cameras use it for the chase radius and height and the bumper and look positions. It matches the car archive's `Physics/MAXData.xml` `Collision/BoundingBox` with z shifted by minus `Data_CarBody.BottomCenterWheelbasePosZ`, not the database's pristine box (R34 front 2.11 m against 2.42 m)."""
+how = """Vtable read and the box builder's stores; the R34 and CR-X bumper eyes (front - 0.6096 - 0.05) and the R34 look-back eye (rear + 0.6096) within 1 mm of the MAXData box with that shift."""
+confidence = """probable"""
+source = """docs/specs/CAMERAS.md Frames"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82860240"""
+name = """camera physics config selection and 24 camera-mode slots"""
+what = """Selects `CameraPhysics.xml` or `CameraPhysicsSansEffects.xml` (when `Options/CameraEffects == 0`) across the 24 camera-mode slots (`FollowCam`..`NoCarCamera`), populating each camera's dynamically sized list of 272-byte `<Layer>` records (`74`/`69`/`51`/`47`/`46` total and `41`/`36`/`49`/`45`/`44` enabled in base `CameraPhysics.xml`, with active speed->FOV layers at indices `34..40`; `25`/`25`/`27`/`26`/`26` enabled in `CameraPhysicsSansEffects.xml`; `80`/`75`/`51`/`47`/`46` total in v4 `cameraphysics.xml`)."""
+how = """Generated code reading of `sub_82860240`, `sub_8285FCB8`, and the 24-entry mode table at `0x8324BB08`, plus XML layer counts."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82857230, sub_82857E50, sub_8285AC20, sub_8284D028, sub_82857E18"""
+name = """camera physics layer enum tables and collision pulses"""
+what = """`sub_82857230` dispatches the jump table for `CameraPhysics.xml` `InputType` enum `0..34`, paired with `NoiseType 0..4` and `CurveType 0..4`. `sub_82857E50`, `sub_8285AC20`, and `sub_8284D028` compose `OutputType 0..14` channels into camera translation, angles, FOV, and angular impulses. `sub_824C5108` handles `WorldCollision` and `CarCollision` events and injects pulse impulses into camera physics layers via `sub_82857E18`."""
+how = """Generated code reading of `sub_82857230`, `sub_82857E50`, `sub_8285AC20`, `sub_8284D028`, `sub_824C5108`, and `sub_82857E18`."""
+confidence = """confirmed"""
+note = """Individual sub-branches across all `InputType 1..34` cases remain open."""
+source = """docs/specs/CAMERAS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_8265BE18"""
+name = """car wheelbase pivot Z negation"""
+what = """Queries SQLite `Data_CarBody` (`BottomCenterWheelbasePosx`, `BottomCenterWheelbasePosy`, `BottomCenterWheelbasePosz`) and explicitly negates `BottomCenterWheelbasePosz` before storing `(X, Y, -Z)` at `car + 1696`, matching `sub_82BF4FB0` (`car + 280 = -Z`) and explaining the 31-model `MAXData.xml` vs `Data_CarBody` Z-sign difference."""
+how = """Generated code reading of `sub_8265BE18` and `sub_82BF4FB0`."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md Frames"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_8284C358"""
+name = """hood near-clip scaling"""
+what = """Multiplies `CamNearClip` by `0.5f` (`0x8324BA0C`) when camera flag `cam + 304` is non-zero (`CameraOverrides + 40` `CamHoodPitchOffset` parsed in `sub_824C2B08`)."""
+how = """Generated code reading of `sub_8284C358`."""
+confidence = """confirmed"""
+note = """Exact coupling from `CamHoodPitchOffset` to `cam + 304` in `sub_824E1818` / `sub_824E2180` is probable."""
+source = """docs/specs/CAMERAS.md On-car cameras"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82D49B20"""
+name = """camera car-body OBB collision mode"""
+what = """Checks `body + 20530` (`IsCameraCollidable`, propagated from `car + 11520`) and unconditionally performs oriented bounding box (OBB) camera collision; `body + 20531` (`UseBoxCameraCollision`, from `car + 11521`) is unused at runtime."""
+how = """Generated code reading of `sub_82D49B20`."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md Chase cameras"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_8284E498, sub_8285B0A8, 0x8324BA64-0x8324BA94, 0x8207488C-0x8207494C"""
+name = """FreeCam tweakables block"""
+what = """`sub_8284E498` registers `Camera\\FileData\\FreeCam` tweakable floats (`0x8324BA64..0x8324BA94`: `MoveForwardBackwardSpeed = 75`, `MoveLeftRightSpeed = 40`, `MoveUpDownSpeed = 20`, `YawSpeed = 3`, `PitchSpeed = 1.5`, `RollSpeed = 0.5`, `FOVSpeed = 90`, `StartFOV = 45`, `TranslationalAccel = 5`, `TranslationalDecel = 25`, `RotationalAccel = 10`, `RotationalDecel = 20`), consumed by `sub_8285AD98` and `sub_8285B0A8`."""
+how = """Generated code reading of `sub_8284E498` and `.rdata` string xrefs."""
+confidence = """confirmed"""
+source = """docs/specs/CAMERAS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82E54428, sub_82E54050"""
+name = """SurfaceType XML layout and rumble getter"""
+what = """`sub_82E54428` parses each 452-byte `SurfaceType` XML entry including `Bumpiness` (`+232..+256`: `NoiseType 0..9`, `Frequency`, `ClampMin`, `ClampMax`, `Scale`, `Offset`, `Rumble`), `Springiness` (`+260..+280`), `IsPenaltySurface` (`+441`), and `IsHandOfGodTriggerSurface` (`+442`). `sub_82E54050` returns `2.0f * surf[+256]` as the surface bumpiness rumble multiplier."""
+how = """Generated code reading of `sub_82E54428`, `sub_82E55268`, `sub_82E55708`, and `sub_82E54050`."""
+confidence = """confirmed"""
+source = """docs/formats/COLLISION.md Surface types"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82D4A208, sub_82D3A218, 0x832BB6D0"""
+name = """PhysicsSurface Bumpiness evaluation"""
+what = """`sub_82D3A218` initializes 284-byte `PhysicsSurface` records (`Bumpiness` `+164..+184`, `Springiness` `+220..+280`). `sub_82D4A208` evaluates `NoiseType 0..9` (`0x832BB6D0` table: `None`, `HeightGrid`, `Simplex`, `Ridges`, `RidgesAndBumps`, `Simplex4`, `Simplex4Power`, `Simplex4Abs`, `Simplex3Multiplied`, `SinWave` `0.5 * (sin(2*pi*x*f) + sin(2*pi*z*f))`), clamps raw height to `[ClampMin, ClampMax]` while zeroing `(dh/dx, dh/dz)` when clamped, and outputs `Offset + Scale * h_clamped` and scaled derivatives."""
+how = """Generated code reading of `sub_82D4A208`, `sub_82D3A218`, `sub_82D4B5D0`, and `0x832BB6D0` table."""
+confidence = """confirmed"""
+source = """docs/formats/COLLISION.md Surface types"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82D35D60, sub_82CB7CF0"""
+name = """springy surface contact integration"""
+what = """`sub_82D35D60` consumes `PhysicsSurface +220..+280` (`Springiness`: `SpringK`, `SpringCompD`, `SpringRebD`, `NormDepSpringNormYCutoff`, `NormDepSpringSpeedCutoff`) using slew-rate clamp `sub_82CB7CF0(cur, target, max_delta)` and a 3-sample moving-average suspension delta ring buffer (`+2836..+2848`)."""
+how = """Generated code reading of `sub_82D35D60`, `sub_82D34648`, and `sub_82CB7CF0`."""
+confidence = """confirmed"""
+note = """Exact closed-form force expression combining `NormDepSpringNormYCutoff` and `NormDepSpringSpeedCutoff` is open."""
+source = """docs/formats/COLLISION.md Surface types"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_824B34F8, sub_82E53FA0"""
+name = """penalty surface classification"""
+what = """`sub_824B34F8` is the sole caller of `sub_82E53FA0` (`SurfaceType +441` `IsPenaltySurface`) to classify off-track penalty contacts."""
+how = """Generated code reading of `sub_824B34F8` and `sub_82E53FA0`."""
+confidence = """confirmed"""
+source = """docs/formats/COLLISION.md Surface types"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_824BA660, sub_82E53FD0, sub_8247E6B0, 0x832E5130"""
+name = """Hand-of-God surface and world floor trigger"""
+what = """`sub_824BA660` sets `car + 15396` (Hand-of-God respawn trigger) when either `sub_82E53FD0` (`SurfaceType +442` `IsHandOfGodTriggerSurface`) is non-zero or wheel contact Y drops below global floor/water thresholds (`+60` / `+64`) on the singleton returned by `sub_8247E6B0` (`[0x832E5130]`)."""
+how = """Generated code reading of `sub_824BA660`, `sub_82E53FD0`, and `sub_8247E6B0`."""
+confidence = """confirmed"""
+source = """docs/formats/COLLISION.md Surface types"""
+
 # --- Placements and routes ---------------------------------------------------
+
+[[finding]]
+group = """Placements and routes"""
+base = """coloradoout.06509 (Glow_01, DIFF_GLOW_1)"""
+name = """gameplay-object glow beacons not drawn in free roam"""
+what = """The only DIFF_GLOW_1 model, a 6 m by 17.7 m column, has 105 placements, all flag-1 .pvsz records named after GameObjs.xml gameplay objects (event starts, gas stations and their _DISCOVERY twins, festival_*, workshop_04, e3_reset_*), route list 0, draw distances 40/100/200 m. On the reference seed the game drew no DIFF_GLOW_1 colour draw near the CO_Z10_FR2 placement: four night frames (22:00) 8.5 m from it, where the event's flag and smoke flare show, and four day (13:00) and four night frames about 65 m from it. So route 0 alone does not show these placements."""
+how = """Placement search over the .pvsz zone files and the .pvs object table; frame dumps of two hidden pinned-seed runs (acc9-stock, cheat teleport, cheat time of day) scanned for draws whose pixel shader is one of the effect's; captures and the runner's vehicle poses."""
+confidence = """probable"""
+negative = true
+note = """Not checked by projection that the column's spot was in each view. Two readings remain: the gameplay object decides (an undiscovered location or an active activity), or the beacon draws only from farther away (past 100 m). Its blend, depth and cull state were not observed; the spec's interim rule is not to draw it, and additive with no depth write if drawn (guess)."""
+source = """docs/formats/WORLD_MATERIALS.md#minimal-recipe-first-pass"""
 
 [[finding]]
 group = """Placements and routes"""
 base = """Ribbon_00/CollObjs.xml, GameObjs.xml, TrackRoute*.xml"""
 v4 = """same"""
 name = """world placements"""
-what = """Plain XML. `CollObjs.xml` places 21,877 collidable objects, each a physics type (`CO_*.rmb`: festival signs, fence parts, picnic tables, marker poles, speed signs, barriers and others) with a position and orientation. `GameObjs.xml` places 2,148 gameplay objects by `GameplayID` (barn finds and others). The 243 `TrackRoute*.xml` files hold each route's start locations, waypoints, checkpoints with a width, checkpoint indicators, boundaries, finish and post-race locations, and the start and end points of stunts and photo missions. The editable base for a world editor."""
-how = """Reading the files (an earlier reading of one route file saw only start locations; corrected in the custom content analysis)."""
+what = """Plain XML. `CollObjs.xml` places 21,877 collidable objects, each a physics type (`CO_*.rmb`: festival signs, fence parts, picnic tables, marker poles, speed signs, barriers and others) with a position and orientation in the game frame (the render-model file frame with z negated). These are the same placements as the drawn props: 59 of the 130 placements of a free-roam frame are in it, each also stored in a .pvsz zone file. `GameObjs.xml` places 2,148 gameplay objects by `GameplayID` (barn finds and others). The 243 `TrackRoute*.xml` files hold each route's start locations, waypoints, checkpoints with a width, checkpoint indicators, boundaries, finish and post-race locations, and the start and end points of stunts and photo missions. The editable base for a world editor."""
+how = """Reading the files (an earlier reading of one route file saw only start locations; corrected in the custom content analysis). The render match: position within 1 cm and orientation within 0.002 of the placements recovered from one frame dump (RF-7, 2026-11-19)."""
 confidence = """confirmed"""
 issue = """#497"""
-source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems"""
+note = """The physics type names a collision model whose name resembles the render model's but is not always the same (CO_Table_Picnic for tablebench_LOD_00), and props without collision (chain-link fence, trees from .pgeo) are absent, so it is not the render placement list."""
+source = """docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems; docs/formats/WORLD_GEOMETRY.md#placements-of-local-space-models"""
 
 [[finding]]
 group = """Placements and routes"""
@@ -320,6 +522,26 @@ source = """docs/DLC_BACKLOG.md Base-disc Rally investigation"""
 
 [[finding]]
 group = """Placements and routes"""
+name = """free-roam spawn on the collision"""
+what = """The reference seed's free-roam start puts the player's car at about (2002.9, 144.3, 960.0) in the game frame, first traced 0.91 m over an Asphalt collision triangle with its wheels off the ground and already falling; it settles to (2002.96, 143.84, 960.00), facing (0.807, -0.046, -0.588) (126 degrees from +z towards +x), with each hub a rolling radius over the tile ground. Route start locations are in the same frame and sit a median 0.54 m over the tile triangles under them (242 of a 314-start sample over a triangle); TrackRoute021.xml start_location_06 is on Asphalt 16 m from festival_04."""
+how = """RI-0.5 oracle trace of the spawn (body position and rotation rows, wheel hubs) and tools/re/collision.py ground under it; route starts read and queried against the tiles."""
+confidence = """confirmed"""
+note = """Confirmed for the measured spawn; the route starts were not run (probable)."""
+source = """docs/formats/COLLISION.md#spawn-point"""
+
+[[finding]]
+group = """Placements and routes"""
+base = """Ribbon_00/TrackRoute158.xml start_gantry_cannon_00, start_location_00"""
+v4 = """same"""
+name = """circuit start and finish line"""
+what = """On circuit track 158 (`FESTIVAL_FEST_007`) the race clock runs from the start signal to the moment the car's body reference point crosses the vertical plane through the route file's `start_gantry_cannon_00` position, normal to its horizontal facing, in the facing's direction. The route gives the line no width. The pole grid slot `start_location_00` is 12.7 m behind it, and a car settles exactly on that slot's x and z, facing the slot's facing. A one-lap race from the pole covers 1,159 m of the body point's path, against the track row's `Length` of 1,173."""
+how = """Body oracle traces of two AI-driven laps of a solo copy of FR06 on track 158 (M3 oracle lap). The finish crossing of that plane, taken from the step when the gas opens, matches the race statistics time within 0.004 s in both runs."""
+confidence = """confirmed"""
+note = """One circuit. The start gantry as the line on other circuits is probable."""
+source = """docs/specs/CAR_PHYSICS.md#oracle-lap-for-the-m3-gate; tools/re/oracle-lap.py"""
+
+[[finding]]
+group = """Placements and routes"""
 name = """Owned Rally route-zero descriptor"""
 what = """The accepted Rally database merge has one Tracks row with MediaName ColoradoDirt, DevName DirtFreeRoam and RouteId 0 (ID 1112). The ordinary base free-roam loader selects track 317. A private probe copies the entire owned descriptor into that slot, retaining its environment and route settings, and derives a valid initial spawn from route 001's start_location_00. The package also supplies ColoradoDirt.nav and TrackRoute000.xml. Its merge tables omit the primary-key constraints of the otherwise matching base columns."""
 how = """Read-only SQLite/archive inventory of the verified imported package; an independently authored private seed builder, tested with synthetic databases and immutable input/save checks."""
@@ -337,6 +559,44 @@ negative = true
 note = """Traffic persistence, minimap alignment, collectible interaction, save/resume and the 20-minute base/v4 travel gate remain unqualified."""
 source = """docs/RALLY_FREEROAM.md Initial probe receipt, 2026-10-18; config/render-tests/fh1-rally-freeroam-probe.fh1test"""
 
+[[finding]]
+group = """Placements and routes"""
+base = """media/tracks/colorado/colorado.nav"""
+v4 = """same (v4's media.zip does not replace it)"""
+name = """road graph (colorado.nav)"""
+what = """A big-endian road map in the OpenStreetMap style, the only lane data free-roam traffic can use: ten header words (magic 0E177551, counts of 12,036 nodes, 459 ways, 3,680 tags, 13,238 way-node and 13,238 node-way references, 17 keys, 312 values, 223 and 3,299 string bytes), then nodes (32 bytes: id, x/y/z in the physics world frame, node-way and tag ranges), ways (16 bytes: node and tag ranges), way-node references (node indices), node-way references (way, position), tags (key, value), key and value offsets and zero-terminated strings, and the magic again as the last word. Ways with `road_type` (a, b, freeway, dirt, shortcut, none) are the 426 roads, 238.1 km; the others are map areas and labels. Way tags `traffic_density` (an `AIOpenWorld.xml` density id), `traffic_disabled`, `ai_disabled` and `oneway` drive traffic; node tags mark dead ends, U-turns, roundabouts and discovery zones. 1,022 nodes are on two or more ways; counted by incident road segments, 446 are junctions."""
+how = """Byte accounting to the last byte; every node-way reference points back at its node (13,238 checked); the M3 oracle lap's body positions lie a median 3.0 m from the nearest road segment; a free-roam traffic census (2026-11-20) put all 2,883 moving traffic samples (driver type 4) within 15 m of a road."""
+confidence = """confirmed"""
+source = """docs/specs/TRAFFIC.md#the-road-network; tools/re/traffic.py nav"""
+
+[[finding]]
+group = """Placements and routes"""
+base = """sub_82B4AD50, sub_82B4CF28, sub_82B4CF78, sub_82B4E6D0, sub_82B50F78, sub_82B50590, sub_82B501B8; registry values at 0x83336E40 (EndTimeAtMaxDensity), 0x83336FC4 (MaxTraffic), 0x8333701C (MinTraffic)"""
+name = """traffic population: time-of-day factor, road density and cap"""
+what = """`sub_82B4AD50` turns the hour and the four `AI/Spawning/Density` times (end of max, start of min, end of min, start of max, in that order, wrapped past each other by 24 h) into f in [0, 1] (1 by day, 0 at night, linear ramps between) and returns (1 - cos(pi f)) / 2; `sub_82B4CF28` calls it with the times in seconds. `sub_82B4E6D0` gives a density id's value as min + (max - min) times that factor (records of 40 bytes per id, a default entry for id 0 or unknown ids, registry override when `AI/Traffic/Density/UseOverrideValues` is set). `sub_82B50590` and `sub_82B501B8` walk the road graph out from the player's way in both directions and add each reached way's density (traffic and festival separately). `sub_82B50F78`, every DensityTestInterval, smooths the sum with DensityDecay and caps it at `sub_82B4CF78`, MinTraffic + (MaxTraffic - MinTraffic) times the factor (festival: MinFestival, MaxFestival). Measured: about 6 active traffic cars at noon and 1 at 02:00 on a density-5 road, fitting the road values read as cars per 100 m of road within the spawn-out distance (6.2 and 0.6 predicted) and, less closely, once per way within 500 m (5.0 and 0.5); spawns at 317 to 347 m (SpawnInDistance 330), 13 despawns at 392 to 395 m (SpawnOutDistance 370), 4 initial cars, at most 4 models loaded in any 30 s window."""
+how = """Ghidra decompilation and the registry key strings each value is registered under; constants read from the image (3600, 86400, pi, pi/2, 0.5); oracle census `config/render-tests/fh1-traffic-census.fh1test` with the physics trace's new `poses` field (base build, acc9-stock, 2026-11-20)."""
+confidence = """confirmed"""
+note = """Confirmed for the factor, the density lerp and the cap. Probable for the per-100 m unit and the walk's extent: the accumulation's vector code did not decompile."""
+source = """docs/specs/TRAFFIC.md#rule; tools/re/traffic.py census"""
+
+[[finding]]
+group = """Placements and routes"""
+name = """traffic driving: lane, speed, physics level of detail"""
+what = """Free-roam traffic (driver type 4 in the world's car vector; festival cars are driver type 1) drives on the right, a median 2.2 m right of the nav way's centre line (99 % of 2,883 moving samples), in both directions on two-way roads, at the density entry's `speed` in mph (13.1 to 13.7 m/s for 30). Every traffic car is a full car body, but on the cruise only bodies within 28 m of the player took the full dynamics step; the others (32 m or more away) had the step-path word set and the light-step byte clear, so the physics world left them alone and the traffic system placed them on the line, matching `AI/Traffic/VehiclePosition/MaxHighLodDistance` (30 m). Parked at noon, three cars took the full step at up to 238 m while moving at 18 to 20 m/s, probably pushed off their line by passing festival cars. Inactive cars wait in a pool about 2.5 km from the player, five metres apart, with their last speed frozen. 5 of 21 spawned cars drove away from the player, most with him parked (near `AI/Spawning/SpawnAwayChanceMin`). Parked at noon the spawn interval was 4.8 to 9.4 s whether 4 or 7 cars were active (no visible shortening when the count is low); cruising it fell to 3.1 to 6.0 s. A change of the hour does not rerun the initial placement: after noon to 02:00 the cars drained over 44 s and spawning resumed only on an empty road. `AI/Traffic/VehicleControls/AccelMaxInput` is a cap: full-step traffic on its line always had throttle 0.20, held 13.4 m/s with the engine speed still rising from idle, so the traffic system probably keeps placing the body on its line in full physics too."""
+how = """Oracle census as above: body position, mass, the step-path word and the light-step byte per car ten times a second; nearest-segment matching against colorado.nav."""
+confidence = """probable"""
+note = """One road type (density 5, a two-way B-road at 30 mph) and one place; junction choice, avoidance of the player, lane changes and freeway lanes not measured."""
+source = """docs/specs/TRAFFIC.md#driving-a-lane"""
+
+[[finding]]
+group = """Placements and routes"""
+name = """traffic bodies: mass and collision tunables"""
+what = """A traffic car's physics body mass (body+0x160, 100 kg units) is its model's stock `List_UpgradeCarBodyWeight.Mass`: 15.24, 26.66, 19.813, 13.798 and 14.08 for the Leaf, Express van, Taurus, Prius and PT Cruiser. The disc's 18 traffic rows weigh 1,045 to 5,000 kg. Row 1530 (RAV4 Sport) is in no `AIOpenWorld.xml` car list; free roam lists 17 models. `PhysicsSettings.ini` names traffic in `CollisionBiasTraffic` and `TrafficTorqueScale` (section `Collision`, and `RaceCarTorqueScaleVsTrafficInRace` for races); their effect on a contact is not measured."""
+how = """Oracle census body reads; read-only SQLite over gamedb.slt; reading the archives."""
+confidence = """confirmed"""
+note = """Confirmed for the mass; the collision keys' meaning is a guess from their names."""
+source = """docs/specs/TRAFFIC.md#collision-with-the-player"""
+
 # --- Time and weather --------------------------------------------------------
 
 [[finding]]
@@ -347,7 +607,7 @@ how = """Snapshots of the title's virtual heaps (about 110 MB) 10 s apart, scann
 confidence = """confirmed"""
 note = """The real clock is seconds since midnight (see the time-of-day object)."""
 negative = true
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4"""
 
 [[finding]]
 group = """Time and weather"""
@@ -358,4 +618,137 @@ what = """The executable's only "weather" string is `weatherstrip`, and the only
 how = """String scan and archive listing; the bloom-scale hook site."""
 confidence = """confirmed"""
 negative = true
-source = """docs/NATIVE_PORT_BACKLOG.md NP-8.4; src/pinyon_shift_runtime_hooks.cpp PinyonShiftBloomScale; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems"""
+source = """docs/archive/NATIVE_PORT_BACKLOG.md NP-8.4; src/pinyon_shift_runtime_hooks.cpp PinyonShiftBloomScale; docs/REVERSE_ENGINEERING.md@a72a92a5f215 Developer options and leftover systems"""
+
+[[finding]]
+group = """Track data and scenery visibility"""
+id = """vs-c128-draw-matrix"""
+name = """Vertex shader constants c128-c131 hold the per-draw clip matrix"""
+what = """Each scenery draw sets its full model-view-projection in c128-c131 (rows are the clip components). World-space draws share one scene matrix equal to the main projection times view times a z negation, so the game's world is the file frame with z negated. c8-c11 are stale for these draws."""
+how = """PM4 constant replay of a frame dump; projection of file positions with each draw's matrix onto the capture. RI-0.4, 2026-11-19, base build on Vulkan, one free-roam frame."""
+confidence = """confirmed"""
+source = """docs/formats/WORLD_GEOMETRY.md#coordinate-frames-and-draws"""
+
+[[finding]]
+group = """Track data and scenery visibility"""
+id = """main-view-half-turn"""
+name = """The main view is drawn rotated by a half turn"""
+what = """The scene projection has negative x and y scales with an ordinary viewport (640/-360 at 1280x720); the presented image maps screen x = (1 - x/w) W/2 and screen y = (1 + y/w) H/2. Reflection or cube faces and shadow passes reuse the same models with other matrices."""
+how = """Overlay of projected file triangles on the capture: only this mapping lines up the flag, barriers and ridges. The frame's resolved depth matches the file geometry only turned by the same half turn. RI-0.4, 2026-11-19, base build on Vulkan, one free-roam frame."""
+confidence = """confirmed"""
+note = """Where the image is turned upright later in the frame is not identified."""
+source = """docs/formats/WORLD_GEOMETRY.md#coordinate-frames-and-draws"""
+
+[[finding]]
+group = """Track data and scenery visibility"""
+id = """world-depth-check"""
+name = """Render-model world draws match the game's main-view depth"""
+what = """Drawn from the `.rmb.bin` files at the dumped camera, the 73 world-space models of a free-roam frame match the game's own resolved main-view depth to a median 0.024 % of view depth and a 95th percentile of 0.10 % (569,343 pixels; under 40 m: median 1 mm, 95th 8 mm; over 1 km: median 0.42 m), sampled at the game's half-pixel-offset centres. At an ordinary rasteriser's pixel centres the same images differ by a median 0.16 % and a 95th of 0.96 %. Coverage differs in 467 pixels. With props (shift-engine dc76af7 drawing the 130 placements the frame drew, the .pvsz halves read by columns): with the alpha-tested fence and pine and the animated flag left out on both sides (the replay keeps the other props' 235 draws), the whole image agrees to a median 0.024 % and a 95th of 0.10 % (565,092 px), the 18,678 prop pixels to a median 0.015 % (1.6 mm) and a 95th of 0.12 %; of the 1,205 prop pixels over 0.1 %, 1,126 have the game's depth inside the range of the engine's four texels around the sample point (79 left, 0.42 % of the prop pixels against 0.74 % for the world), and where those texels lie within 0.2 % of each other the props are at 0.014 % and 0.047 %, so the excess sits where the engine's own depth changes inside one pixel (not only on silhouettes; which sample the 4x pass keeps is not measured). With every prop the prop pixels miss (95th 42 %: fence and pine cut-outs, the flag's animation). The first prop run (8a2932c, median 1.4 m on the props) was the near barriers turned by a misread rotation. The instanced draws' own clip z row costs a median 0.018 % of view depth (at most 0.029 %) when converted with the scene's."""
+how = """Offline replay of the frame dump with `--fh1_resolve_dump_dir`, once whole and once with every other depth-writing draw of the two main-view depth targets skipped (`world-geometry.py depth-skips`, 1,959 draws); the three 4x band resolves decoded (tiled, half turn, 24-bit float, reversed) and compared per pixel with shift-engine d55ed64's z/w image (`depth-compare --shift 0.5 0.5`); the prop run with `depth-skips --props` (1,444 draws skipped) and `depth-compare --split` against the world-only image; the gate set with `depth-skips --props --leave-out chainlinkfence,pine,flag` (1,724 draws skipped) against dc76af7's matching image, the over-0.1 % pixels counted against the engine's texel range, and once more with `--step 0.002`. RI-0.4, 2026-11-19."""
+confidence = """confirmed"""
+note = """Replayed (recompilation) depth, not a console readback; the model set is the dump's draw list, not a selection rule; alpha-tested and animated props are left out until there are materials; the opaque props' 95th percentile is 0.02 points over the world's."""
+source = """docs/formats/WORLD_GEOMETRY.md#depth-check-ri-04-gate"""
+
+[[finding]]
+group = """Track data and scenery visibility"""
+id = """main-pass-predication"""
+name = """A packet walk sees 3,974 draws where the GPU runs 3,730"""
+what = """The tiled main pass replays its command stream once per screen band with bin masks; 244 draws of the free-roam frame are predicated off for the band they are walked in. A walk that applies every register write also takes the other bands' window scissors, so per-draw state is right only when type-3 packets predicated off by the bin mask and select are skipped."""
+how = """Aligning the walked draws with the replay's draw log (`--fh1_debug_log_draws`) by primitive, count, surface, depth control and scissor; `walk_draws(predicate=True)` aligns all 3,730. RI-0.4, 2026-11-19."""
+confidence = """confirmed"""
+source = """tools/re/world-geometry.py walk_draws"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """media/tracks/colorado/PhysicsDefinitions.bin; sub_82D3DEF0, sub_82D3BEA8, sub_82D3E3D0, sub_82D3E180, sub_82D3DD58, sub_82D3D0E0, sub_82D3D8B8, sub_82D3DA48, sub_82D3D730"""
+name = """PhysicsDefinitions.bin prop rigid-body and shape format"""
+what = """Big-endian binary prop-physics library: u32 `NumDefinitions` (`84` in Colorado, `0` in UI tracks), followed by recursive `CPhysicsDefinition` / `CCollObjPhysicsDefinition` records (`Version = 13`, `DefinitionType` `0` prop / `1` vehicle, `Mass` in 100 kg, 3x3 `InertiaTensor` and `InverseInertiaTensor`, `HalfExtents`, `BoundingRadius`, `GraphicsOffset`, `NumChildren`, `AabbCentreOffset`, `VisibleDistance`, `SurfaceTypeIndex`, `BreakSpeedMph`, `UniqueIndex`, `ObjectNameHash`, `ObjectTypeIndex` matching `SmashableObjectTypes.xml`, `NumCollisionShapes` of `0` sphere / `1` OBB with 4x4 transform / `2` 568-byte convex hull with vertices, vertex-adjacency, edges and face loops, and `NumChildren` recursive debris children — `370` children across `64` parents, `827` spheres, `394` OBBs, `7` hulls), followed by `MaxGlobalIndex` (`189`), `u16 GlobalToListIndex[189]`, and per-global `ChildRenderModelIndices` (`max(1, NumChildren)` i32s each)."""
+how = """Generated-code reading of `CPhysicsDefinitionList` / `CCollObjPhysicsDefinition` serializers and full-file byte-exact parse of `media/tracks/colorado/PhysicsDefinitions.bin` (128,707 of 128,707 bytes consumed)."""
+confidence = """confirmed"""
+source = """docs/formats/PHYSICS_DEFINITIONS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """sub_82D28BA0, sub_82D34C58, sub_82D28A10, sub_829A5928, sub_82D0A958"""
+name = """smashable break speed rule and 384-slot dynamic prop pool"""
+what = """`sub_82D28BA0` converts `BreakSpeedMph` to m/s by `0.44704` (`sub_82D34C58` -> `CCollObj +2892`). `sub_82D28A10` breaks an intact prop on contact with a vehicle (`body_type == 1`) when `|v_car|^2 > break_speed_mps^2` and `break_speed_mps` is below the unbreakable cap (`BreakSpeedMph = 9999.0` marks 5 unbreakable defs including all 3 `RaceActivation` arches; discount sign `Flyer` `UniqueIndex = 346` has `BreakSpeedMph = 0.0`, `Mass = 0.20` = 20 kg, 4 spheres, 12 debris children). `CWorldCollObjMan` (`sub_829A5928`) caps active dynamic world collidable bodies at `384` (evicting oldest when full). `sub_82D0A958` loads `Ribbon_00/SmashableEffects.xml` (15 prop-stem to `effects.zip` particle pairs)."""
+how = """Generated-code reading of `sub_82D28BA0`, `sub_82D28A10`, `sub_829A5928` and `sub_82D0A958`, cross-checked against Colorado `PhysicsDefinitions.bin` and `SmashableEffects.xml`."""
+confidence = """confirmed"""
+source = """docs/formats/PHYSICS_DEFINITIONS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """1782.fiz, 193.fiz, Colorado/barnfinds.xml DoorInfo (sub_828BFD00)"""
+name = """flyer_053 and Bugatti barn .fiz coverage and barn-door collision swap"""
+what = """`flyer_053` `(6497.95, 91.70, -227.24)` is NOT a `.fiz` collision hole: tile `1782.fiz` (cell `(129, 59)`, grid cell `(1, 1)`) has triangle `0` (`Asphault2` surface `5`, category `0x0E`, route mask `0x8000`, upward normal, `y = 91.70 m`) directly beneath it, though its vertices span >110 m (centroid >9 m away). East of the Bugatti barn `(1448.0, -5363.0)` in tile `193.fiz` is a genuine `.fiz` strip boundary with zero triangles past `x ≈ 1438.5 m` (the barn at `(1418.53, -5366.79)` is covered at `y = 198.77 m`). `CActivityBarnFind::Load` (`sub_828BFD00`) reads `<DoorInfo open_id closed_id open_coll_id closed_coll_id>` for all 9 barns (`36` `GameObjs.xml` objects) so discovery swaps both render and collision objects."""
+how = """Direct tile extraction and triangle-intersection tests on `1782.fiz` and `193.fiz`; generated-code reading of `sub_828BFD00` and `barnfinds.xml` / `GameObjs.xml`."""
+confidence = """confirmed"""
+source = """docs/formats/PHYSICS_DEFINITIONS.md"""
+
+[[finding]]
+group = """Placements and routes"""
+base = """media/effects.zip, Ribbon_00/ParticleEmitters.xml, Ribbon_00/PostProcessingZones_Safe.xml, media/dynamicpost.zip, media/animatedobjects.zip, media/Spectators.zip, sub_825A8A70, sub_825AA7C0"""
+v4 = """0x833D5D50 (g_SkidMarks), sub_82620B00 (Init), sub_82621C18 (Update), sub_82621998 (UpdateCar), sub_82620E98 (EmitQuad), sub_826202B0 (PackColor), sub_8261FD68 (WriteVert), sub_8242D980 (Render)"""
+name = """particles, skidmarks, animated world and post-processing zones"""
+what = """`media/effects.zip` holds `333` files (`261` Version 12-14 `<Effect>` XMLs: `183` `AMB_*`, `17` `BI_*`, `10` `S2S_*`, `4` `CarDebris*`, and `29` core vehicle/world effects including `Smoke`, `Dirt1`, `Dust1`, `GravelBits`, `Grass1`, `Sparks1`, `Backfire`, plus `72` `.xds` textures). `Ribbon_00/ParticleEmitters.xml` places `2,367` entries (`132` `SimpleEmitter`, `930` `TriggerZone`, `1,305` `TriggerableEmitter`) across `48` effects. `surfaceTypes.xml` `<SkidData>` drives `CSkidMarks` (`g_SkidMarks` static global at TU4 `0x833D5D50`, pool capacities `4,000` quads / `9,000` verts / `16,000` uint16 `D3DPT_QUADLIST` indices): `+11156` stores 4 column U ranges across 512x128 `k_DXT4_5_AS_16_16_16_16` `media/tracks/treadmark.xds` (`[1..127]/512`, `[129..255]/512`, `[257..383]/512`, `[385..511]/512`; Col 0/2 = flat gray RGB with 4-groove asphalt alpha, Col 1/3 = dark brown mud RGB ~`(18, 15, 12)` with soft rut alpha), `+11192` is the CPU-mapped 28-byte VB pointer (`pos[3]` already ground-projected and lifted by `*(0x833158C4)` in `sub_82620E98`, `u`, `v`, `tc_z`, `D3DCOLOR` `0xAARRGGBB`), `+11212` is the CPU-mapped IB pointer, `+75256` is `used_quad_count`, and `+87484`/`+87488` are ring pointers `ib_read`/`ib_write` drawn in 1 or 2 `QUADLIST` ranges wrapping at `16,000`. Its built-in Xenos VS/PS (`sub_82CF8848` ID 19 / `sub_82CF88C0` ID 16, `D3DBLEND_SRCALPHA`/`D3DBLEND_INVSRCALPHA`, `CULL_BACK`, zero depth bias) passes `D3DCOLOR` straight through with no lighting and writes `oC0.rgb = sqrt(tex_lin.rgb * v_color.rgb)`, `oC0.a = tex.a * v_color.a`. `media/animatedobjects.zip` holds `651` files (`290` `.pgeo`, `361` `.xds`) and `media/Spectators.zip` `119` files (`56` `.anim.bin`, `40` `.skinbin`, `21` `.xds`, `1` `.dds`, `1` `spectators.xml`). `Ribbon_00/PostProcessingZones_Safe.xml` defines `16` zones (`152` 2D XZ triangles, `LerpTime` `15..30 s`) referencing `media/dynamicpost.zip` (`22` 16x16x16 `.dds` 3D LUTs and Colorado Bloom/ColorSettings/Fog/Vignette templates). Retail `TrackSettings.xml` has an uninitialized `WindDirection z = -431602080.0` (`0xCDCDCDCD`)."""
+how = """Archive inventory, XML parsing across all Colorado VFX/post archives, generated TU4 PPC reading of `CSkidMarks` (`0x833D5D50`, `sub_82620B00`/`sub_82621C18`/`sub_82621998`/`sub_82620E98`/`sub_826202B0`/`sub_8261FD68`/`sub_8242D980`), retail `treadmark.xds` DXT5 decode, and live Xenos `FH1FRM01` `XenosRecomp` decompilation of the `QUADLIST` skidmark draw."""
+confidence = """confirmed"""
+source = """docs/specs/VFX_AND_PARTICLES.md"""
+
+[[finding]]
+group = """Placements and routes"""
+base = """default.base.bin string scan"""
+name = """no standalone GodRay, LensFlare or LensDirt subsystem classes"""
+what = """The retail executable contains no `GodRay`, `LensFlare`, or `LensDirt` class or parameter strings; sun scattering and glare come from `Fog_Templates.xml` (`SunScatterColor`, `SunScatterPower`), 4-mip `Bloom_Templates.xml`, and sky sun rendering."""
+how = """Case-insensitive string scan of `default.base.bin` and inspection of `TrackSettings.xml` and `dynamicpost.zip`."""
+confidence = """confirmed"""
+negative = true
+note = """Screen-space sun shafts do exist under `TimeOfDay.xml` `<lightrays>` (`LightRaysColour` / `LightRaysIntensity` in `TimeOfDayA.xml`, two 8-tap radial blur passes) rather than a `GodRay` class, and bloom sums 5 mip levels (`Weight0..Weight4`); see `docs/specs/SKY_AND_TOD.md` Section 5."""
+source = """docs/specs/VFX_AND_PARTICLES.md; docs/specs/SKY_AND_TOD.md"""
+
+[[finding]]
+group = """Track data and scenery visibility"""
+base = """coloradoout.05367..05468.rmb.bin (H_DIFF_1); Kind-4 .pgeo Granny2 v7"""
+v4 = """same"""
+name = """H_DIFF_1 overhead powerlines opaque blend and uncompressed Granny2 v7 .gr2 layout"""
+what = """All 102 Colorado overhead powerline cable meshes (`coloradoout.05367..05468.rmb.bin`) bind `H_DIFF_1` as an opaque shader (`Blend::kOpaque`), not alpha-to-coverage (`Blend::kCoverage`). Uncompressed 32-bit big-endian Granny2 v7 payloads inside Kind-4 `.pgeo` animated props start with the 16-byte BE magic (`B5 95 11 0E ...`), locate the 44-byte section header table at `0x20 + sections_rel`, resolve pointers via 12-byte `(src_off, dst_sec, dst_off)` relocations, and store `TrackGroups` at `FileInfo +0x44/+0x48` and `Animations` at `+0x4C/+0x50` (with animation `Duration` at `+4` and `TimeStep` at `+8`)."""
+how = """Material shader audit against `docs/formats/WORLD_MATERIALS.md` and binary parsing of retail Kind-4 `.pgeo` assets verified by `world_material_constants_tests`."""
+confidence = """confirmed"""
+source = """docs/formats/WORLD_MATERIALS.md"""
+
+[[finding]]
+group = """Collision and cameras"""
+base = """0x832FE790 (phys_root)"""
+v4 = """0x833ECF6C (phys_root), sub_82413E60, sub_82655EC0, sub_82A5B920, sub_82A5B2F0, sub_82A5ADE8, sub_82A59F40, sub_82A5A130, sub_82A561E0, sub_82570D30, sub_82A56C20"""
+name = """TU4 CWorldCollObjMan active pool layout and intact-root vs shattered-shard render binding"""
+what = """In TU4, `phys_root` lives at `0x833ECF6C` and `CWorldCollObjMan*` at `*(phys_root + 72)` (`sub_82413E60` -> `sub_82655EC0`). The manager stores a `u32[12]` active slot bitmask at `+49184`, `active_count` (`<= 384`) at `+49232`, `CPhysicsDefinitionList*` at `+49304`, render-instance pool at `+49332`, 128-bit render-slot mask at `+49844`, and 128-byte `CWorldCollObj` entries at `+32 + 128 * slot` (`+4` `render_inst`, `+32/+48/+64` 3x3 basis rows, `+80` world position, `+108` `parent_world_object_id`, `+120` flags where bit 1 is `PENDING_DESTROY`, `+121` `render_slot_index`, `+122` `u16 global_index`, `+124` `u16 child_index`). Crucially, `sub_82A5A130` -> `sub_82A561E0` binds `render_inst` (`+4 != 0`) and `render_slot_index < 128` not only for shattered debris shards spawned by `sub_82A5ADE8` (`child_index != 0xFFFF`), but also for intact nearby root collidable props activated by `sub_82A59F40` (`0x82A5A7D0` -> `0x82A5A130`); native debris bridging therefore emits child shards immediately while waiting until Havok displaces or tilts an intact root body before hiding the static world prop and drawing dynamic debris."""
+how = """Generated TU4 PPC code inspection of `sub_82A5ADE8`, `sub_82A59F40`, `sub_82A5A130`, and `sub_82A561E0`, verified live on `biome_maintown_golden` and `race_05_mid_drive`."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/forzatech_bridge.cpp"""
+
+[[finding]]
+group = """Placements and routes"""
+v4 = """Colorado kind-3 .pgeo tiles (3,556 static + 5 CSplineCrowd: __R00G00446/488/523/542/549.pgeo)"""
+name = """TU4 kind-3 .pgeo static route-filtered crowds vs CSplineCrowd bezier tiles"""
+what = """Colorado ships `3,556` static kind-3 crowd `.pgeo` tiles storing 12-byte spectator records (`u16x3` quantized position, `u8` yaw, `u8` crowdclass/flags, `u8` `extra_flag`, `u8x3` `lm_rgb` baked lightmap tint) that are strictly filtered by active `RouteId` (e.g. `routes = [0]` for free roam, `routes = [151]` on `__R00G01340..1344` for `FESTIVAL_REDS_003`, `routes = [136, 205, 209]` on `__R00G00271..273` for the Red Bull showcase); bypassing route filtering leaks ~200 showcase spectators into free roam and midnight town. The 5 festival kind-3 tiles whose static record count is `0` (`__R00G00446`, `__R00G00488`, `__R00G00523`, `__R00G00542`, `__R00G00549`) are walking crowd bezier splines (`CSplineCrowd`) with arc-length lookup tables rather than static multi-block crowd records."""
+how = """Binary inspection of all 3,561 Colorado kind-3 `.pgeo` tiles in `bin.zip` and live route-filter lockstep verification (`suite_01_freeroam`, `suite_03_biomes`, `suite_04_race`)."""
+confidence = """confirmed"""
+source = """shift-engine libs/fh1data/src/pgeo_header.cpp; shift-engine libs/world/src/world_crowd_skinning.cpp; shift-engine libs/world/src/open_world_async_streamer.cpp"""
+
+[[finding]]
+group = """Track data and scenery visibility"""
+v4 = """0x83539DB0 (g_pvs_manager), CTrackScene = g_pvs_manager - 55304 ([scene + 44044] == g_pvs_manager), sub_82E19878 (CTrackScene::SetObjectHidden, vtable +160), sub_82A5ADE8/sub_82A59F40 (CWorldCollObj), sub_82959038/sub_82957770 (CActivityBarnFind), sub_82972A38 (CActivityFlyers), sub_8258B720/sub_8258AF18"""
+name = """TU4 CPVSManager per-OID hidden bit, SetObjectHidden universal toggle, and activity/smashable OIDs"""
+what = """In TU4, `0x83539DB0` holds `CPVSManager* g_pvs_manager`, embedded inside `CTrackScene` at `+55304` (with a back-pointer verified at `[CTrackScene + 44044] == g_pvs_manager`). `[CTrackScene + 2556..2560]` is `std::vector<CTrackRenderModelInstance*>` (bit 0 at `[inst + 8]` marks the instance hidden), and `[g_pvs_manager + 52]` points to the contiguous 28-byte per-OID record array (`+0` flags with bit 0 hidden, `+14` `u16 mid`, `+18` `u16 zone_refcount`, `+20` active 64-byte placement pointer whose `+52` pointer is non-null only for `has_extra` placements carrying route lists, `GameplayID`, or `link_id`). `CTrackScene::SetObjectHidden` (`sub_82E19878`, vtable slot `+160`) is the single universal visibility toggle that sets/clears bit 0 on both `oid_rec[oid] + 0` and `inst[oid] + 8` for all runtime object hide/show callers: `CPVSCallbackManager` (route/exhibition props such as `oid=6564` `EXHIBITION_FEST_001` and race barriers), `CWorldCollObj` shatter (`sub_82A5ADE8` hides static `.pvsz` OID at `+104` on root bodies while child debris shards store `base_dynamic_oid + slot` at `+104` and the original static `.pvsz` OID at `+108` `parent_world_object_id`), `CActivityBarnFind` (`sub_82959038` -> `sub_82957770` -> `sub_8258B720`/`sub_8258AF18` toggling the 6 visibility handles at `+604..+624`), and `CActivityFlyers` (`sub_82972A38` -> `sub_8258B720` when `[*(flyer+148)+44] != 0`). Exact-parsing all `1,434/1,434` Colorado `.pvsz` files and `Colorado_00.pvs` (`62,173` objects) confirms every toggleable activity object has a unique `has_extra=1` OID: 9 closed barn doors (`mid=1144`, OIDs `12297..12305`), 9 open barn doors (`mid=1145`, OIDs `12306..12314`), 9 derelict barn cars (`mids 6380..6647`, OIDs `43809, 43810, 43811, 43812, 43813, 45302, 46499, 53474, 53519`), and all 100 discount signs (`mid=673`, `link=162`, `flyer_001..100`)."""
+how = """TU4 PPC analysis of `sub_82E19878`, `sub_82A5ADE8`, `sub_82A59F40`, `sub_82959038`, `sub_82972A38`, `sub_8258B720`, and `sub_8258AF18`; exact parse of `Colorado_00.pvs` and `1,434/1,434` Colorado `.pvsz` files; verified live via `ProbeGuestHiddenWorldOids`, `oid_visibility_ownership_tests`, and `world_visibility_ownership_tests` (`SHIFT_FRAME_FLAG_AUTH_WORLD_OIDS`)."""
+confidence = """confirmed"""
+source = """horizon1-recomp src/native_renderer/forzatech_bridge/forzatech_bridge.cpp; shift-engine libs/world/src/open_world_async_streamer.cpp; shift-engine apps/carview/world_gpu_logic.cpp; shift-engine tests/oid_visibility_ownership_tests.cpp"""
+
+[[finding]]
+group = """Track data and scenery visibility"""
+v4 = """sub_82ECBB08 (world kind-4 .pgeo OEGP + 0x40 texture table -> Colorado_00.pvs PvsObjectTable::textures)"""
+name = """TU4 world kind-4 .pgeo OEGP + 0x40 PVS texture ID table (fairground rides and animated scenery)"""
+what = """World kind-4 `.pgeo` members inside `media/tracks/colorado/bin.zip` (such as the 9 Main Festival Hub fairground attractions: `Anim_ANIM_FRGND_Ferris7`, `Anim_ANIM_ITLY_Ride_Booster6`, `Anim_ANIM_ITLY_Ride_Fan4`, `Anim_ANIM_FRGND_Zipper2`, `Anim_ANIM_ITLY_Ride_NoFear3`, `Anim_ANIM_ITLY_Ride_Roundup5`, `Anim_ANIM_FRGND_InflatableShip14`, `Anim_ANIM_FRGND_InflatableSprayGun15`, and `Anim_ANIM_FRGND_HotAirBalloonCircle8`) leave their embedded `model_hdr + 0x44` `.xds` string-texture count at `0`. Instead, `OEGP + 0x40` stores `n_tex_refs`, followed at `align4(0x60 + name_len)` by `n_tex_refs` 8-byte `(u32 pvs_tex_record_idx, u32 0)` pairs. Each submesh draw record's `tex_index` (`-1`/`0xFFFFFFFF` for legitimately untextured geometry such as 19 submeshes of `Ride_Roundup5`) indexes that table, and each `pvs_tex_record_idx` indexes `Colorado_00.pvs`'s `PvsObjectTable::textures[idx].id` to resolve `_0x%08x.bix` (+ `_0x%08x_b.bix`) or `_0x%08x.bin` inside `tracks/colorado/bin.zip`."""
+how = """Traced TU4 `sub_82ECBB08` (`pinyon_shift_recomp.15.cpp`), verified binary offsets across all 270 Colorado kind-4 `.pgeo` geometry files (`2,003` submeshes), and validated all 9 fairground rides in `pgeo_anim_ownership_tests` and live 4K Fairground captures."""
+confidence = """confirmed"""
+source = """shift-engine libs/world/src/pgeo_anim_parser.cpp; shift-engine apps/carview/render/pgeo_tex_resolve.cpp; shift-engine tests/pgeo_anim_ownership_tests.cpp"""

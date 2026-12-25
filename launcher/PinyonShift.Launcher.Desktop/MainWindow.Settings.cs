@@ -1,49 +1,40 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 
 namespace PinyonShift.Launcher.Desktop;
 
-// Settings read before the game starts (GraphicsPanel on Windows): the
-// internal resolution, output scaling and Treasure Map through pinyon.py
-// config, reset and restore of the settings file, and the hardware check
-// with its recommended preset through pinyon.py hardware. The rest is in
-// game (F6).
+// Native ForzaTech settings read/written directly from data/config/pinyon_shift.toml
+// so binary releases work instantaneously without Python installed. Preserves every
+// unrelated TOML key verbatim and keeps a backup for Reset/Restore.
 public partial class MainWindow
 {
     private const string InGameHint = "Everything else is in the game: press F6 while playing.";
-    private JsonElement? _graphicsSettings;
     private JsonElement? _hardware;
+    private bool _loadingSettings;
+
+    private string ConfigPath =>
+        Path.Combine(_installation?.StateRoot ?? "", "config", "pinyon_shift.toml");
+
+    private string ConfigBackupPath =>
+        Path.Combine(_installation?.StateRoot ?? "", "config", "pinyon_shift.toml.bak");
 
     private async Task<JsonElement?> HardwareAsync()
     {
         if (_hardware is not null || _installation is null) return _hardware;
+        if (!File.Exists(Path.Combine(_installation.Root, "tools", "pinyon.py"))) return null;
         var result = await _installation.RunJsonAsync(["hardware"]);
         if (result.Succeeded) _hardware = result.Json;
-        else AppendLog($"Hardware check: {result.Error("The hardware check")}");
         return _hardware;
     }
 
     private async Task LoadSettingsAsync()
     {
         GraphicsStatusText.Text = InGameHint;
-        var result = await RunConfigAsync("get");
-        if (result.Succeeded) ApplyGraphicsResult(result.Json!.Value);
-        else GraphicsStatusText.Text = $"Settings could not be loaded: {result.Error("The settings tool")}";
+        LoadSettingsFromToml();
         await ShowHardwareCheckAsync();
     }
-
-    private Task<CommandResult> RunConfigAsync(string action, IEnumerable<string>? options = null) =>
-        _installation!.RunJsonAsync(new[] { "config", action }.Concat(options ?? []).Concat(StateArguments()));
-
-    // Only the choices in this panel: the rest is set in game and must not
-    // be overwritten.
-    private string[] PanelChoices() =>
-    [
-        "--resolution-scale", SelectedTag(ResolutionCombo, "1"), "--graphics-api", "vulkan",
-        "--output-scaling", SelectedTag(OutputScalingCombo, "bilinear"),
-        "--treasure-map", TreasureMapCheck.IsChecked == true ? "true" : "false",
-    ];
 
     private static string SelectedTag(ComboBox box, string fallback) =>
         (box.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? fallback;
@@ -53,132 +44,163 @@ public partial class MainWindow
             .FirstOrDefault(item => string.Equals(item.Tag?.ToString(), value, StringComparison.OrdinalIgnoreCase))
             ?? box.SelectedItem;
 
-    private void ApplyGraphicsResult(JsonElement result)
+    private static Dictionary<string, string> ReadTomlFlat(string path)
     {
-        if (!result.TryGetProperty("settings", out var settings)) return;
-        _graphicsSettings = settings.Clone();
-        SelectTag(ResolutionCombo, settings.TryGetProperty("resolution_scale", out var scale) ? scale.ToString() : "1");
-        SelectTag(OutputScalingCombo, settings.TryGetProperty("output_scaling", out var scaling) &&
-            scaling.GetString() is { Length: > 0 } value ? value : "bilinear");
-        TreasureMapCheck.IsChecked = !settings.TryGetProperty("treasure_map", out var map) || map.GetBoolean();
-        UpdateResolutionLine();
-        UpdateRecommendationText();
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(path)) return map;
+        try
+        {
+            foreach (var raw in File.ReadAllLines(path))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith('#') || line.StartsWith('[')) continue;
+                var eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                var key = line[..eq].Trim();
+                var val = line[(eq + 1)..].Trim();
+                var hash = val.IndexOf('#');
+                if (hash >= 0 && !val.StartsWith('"')) val = val[..hash].Trim();
+                map[key] = val.Trim('"');
+            }
+        }
+        catch (IOException) { }
+        return map;
     }
 
-    private string? Setting(string name) =>
-        _graphicsSettings is { } settings && settings.TryGetProperty(name, out var value) ? value.ToString() : null;
-
-    private int SettingInt(string name) => int.TryParse(Setting(name), out var value) ? value : 0;
-
-    private bool SettingBool(string name, bool fallback) =>
-        _graphicsSettings is { } settings && settings.TryGetProperty(name, out var value)
-            && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : fallback;
-
-    private void GraphicsChoice_Changed(object? sender, SelectionChangedEventArgs e) => UpdateResolutionLine();
-
-    // The resolution line's verb for an output scaling tag. Linux and macOS
-    // builds compile AMD's FidelityFX library for FSR 2 and 3; DLSS is built
-    // only on Windows, so here it runs as FSR 1, as the in-game line says.
-    private static string UpscalerVerb(string? scaling) => scaling switch
+    private static void WriteTomlUpdates(string path, IReadOnlyDictionary<string, string> updates)
     {
-        "fsr" => "FSR 1 upscales",
-        "fsr2" => "FSR 2 upscales",
-        "fsr3" => "FSR 3 upscales",
-        "dlss" => "FSR 1 (DLSS is Windows only) upscales",
-        _ => "stretched",
-    };
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var lines = File.Exists(path) ? File.ReadAllLines(path).ToList() : new List<string>();
+        var remaining = new Dictionary<string, string>(updates, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var trimmed = lines[i].TrimStart();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.StartsWith('[')) continue;
+            var eq = trimmed.IndexOf('=');
+            if (eq <= 0) continue;
+            var key = trimmed[..eq].Trim();
+            if (!remaining.Remove(key, out var rawVal)) continue;
+            lines[i] = $"{key} = {rawVal}";
+        }
+        foreach (var (key, rawVal) in remaining)
+            lines.Add($"{key} = {rawVal}");
+        var temp = path + ".tmp";
+        File.WriteAllLines(temp, lines);
+        File.Move(temp, path, overwrite: true);
+    }
 
-    // What the game renders and what reaches the screen, as the in-game
-    // display settings say it: the scaled 1280 x 720 image, fitted to the
-    // display (or the window) with the chosen output scaling.
+    private void LoadSettingsFromToml()
+    {
+        if (_installation is null) return;
+        _loadingSettings = true;
+        try
+        {
+            var map = ReadTomlFlat(ConfigPath);
+            string Get(string key, string fallback) =>
+                map.TryGetValue(key, out var v) && v.Length > 0 ? v : fallback;
+            bool GetBool(string key, bool fallback) =>
+                map.TryGetValue(key, out var v) ? !string.Equals(v, "false", StringComparison.OrdinalIgnoreCase) : fallback;
+
+            SelectTag(RendererCombo, Get("pinyon_shift_native_renderer", "native"));
+            SelectTag(QualityCombo, Get("pinyon_shift_native_renderer_quality", "4"));
+            var tw = Get("pinyon_shift_native_target_width", "0");
+            var th = Get("pinyon_shift_native_target_height", "0");
+            SelectTag(TargetResCombo, tw is "1920" or "2560" or "3840" && th is "1080" or "1440" or "2160"
+                ? $"{tw}x{th}" : "desktop");
+            var fs = GetBool("fullscreen", true);
+            var borderless = GetBool("present_borderless", true);
+            SelectTag(DisplayModeCombo, fs ? (borderless ? "borderless" : "fullscreen") : "windowed");
+            SelectTag(VsyncModeCombo, Get("present_vsync_mode", GetBool("vsync", false) ? "on" : "off"));
+            SelectTag(OutputScalingCombo, Get("present_effect", "bilinear"));
+            SelectTag(FpsLimitCombo, Get("host_present_fps_limit", "0"));
+            NativeAudioCheck.IsChecked = GetBool("pinyon_shift_native_audio", true);
+            TreasureMapCheck.IsChecked = GetBool("treasure_map", true);
+            UpdateResolutionLine();
+        }
+        finally { _loadingSettings = false; }
+    }
+
+    private Dictionary<string, string> BuildTomlUpdates()
+    {
+        var renderer = SelectedTag(RendererCombo, "native");
+        var quality = SelectedTag(QualityCombo, "4");
+        var resTag = SelectedTag(TargetResCombo, "desktop");
+        var (tw, th) = resTag.Split('x') is [var ws, var hs] && int.TryParse(ws, out _) && int.TryParse(hs, out _)
+            ? (ws, hs) : ("0", "0");
+        var mode = SelectedTag(DisplayModeCombo, "borderless");
+        var fs = mode != "windowed";
+        var borderless = mode == "borderless";
+        var vsyncMode = SelectedTag(VsyncModeCombo, "off");
+        var vsyncBool = vsyncMode is "on" or "adaptive";
+        var upscaler = SelectedTag(OutputScalingCombo, "bilinear");
+        var fpsLimit = SelectedTag(FpsLimitCombo, "0");
+        return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["pinyon_shift_native_renderer"] = $"\"{renderer}\"",
+            ["pinyon_shift_native_renderer_quality"] = quality,
+            ["pinyon_shift_native_renderer_bypass_stage"] = "4",
+            ["pinyon_shift_native_target_width"] = tw,
+            ["pinyon_shift_native_target_height"] = th,
+            ["fullscreen"] = fs ? "true" : "false",
+            ["present_borderless"] = borderless ? "true" : "false",
+            ["present_vsync_mode"] = $"\"{vsyncMode}\"",
+            ["vsync"] = vsyncBool ? "true" : "false",
+            ["present_effect"] = $"\"{upscaler}\"",
+            ["host_present_fps_limit"] = fpsLimit,
+            ["pinyon_shift_native_audio"] = NativeAudioCheck.IsChecked == true ? "true" : "false",
+            ["treasure_map"] = TreasureMapCheck.IsChecked == true ? "true" : "false",
+        };
+    }
+
+    private void GraphicsChoice_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_loadingSettings) UpdateResolutionLine();
+    }
+
     private void UpdateResolutionLine()
     {
         if (ResolutionLineText is null) return;
-        var scale = int.TryParse(SelectedTag(ResolutionCombo, "1"), out var value) ? value : 1;
-        var (renderWidth, renderHeight) = (1280 * scale, 720 * scale);
-        var line = $"Renders {renderWidth} × {renderHeight}";
-        if (OutputSize() is not var (outputWidth, outputHeight))
+        var renderer = SelectedTag(RendererCombo, "native") == "native" ? "Native ForzaTech" : "Xenos";
+        var quality = SelectedTag(QualityCombo, "4") switch
         {
-            ResolutionLineText.Text = line + ".";
-            return;
-        }
-        var scaling = SelectedTag(OutputScalingCombo, "bilinear");
-        ResolutionLineText.Text = (long)outputWidth * outputHeight == (long)renderWidth * renderHeight
-            ? $"{line}, the size of your screen."
-            : (long)outputWidth * outputHeight > (long)renderWidth * renderHeight
-                ? $"{line}, {UpscalerVerb(scaling)} to {outputWidth} × {outputHeight}."
-                : $"{line}, downscaled to {outputWidth} × {outputHeight}.";
+            "0" => "Low", "1" => "Medium", "2" => "High", "3" => "Ultra", _ => "Retail Pure",
+        };
+        var res = SelectedTag(TargetResCombo, "desktop") switch
+        {
+            "1920x1080" => "1080p", "2560x1440" => "1440p", "3840x2160" => "4K", _ => "Desktop native",
+        };
+        var vsync = SelectedTag(VsyncModeCombo, "off");
+        var fps = SelectedTag(FpsLimitCombo, "0");
+        ResolutionLineText.Text = $"{renderer} · {quality} · {res} · VSync {vsync}"
+            + (fps == "0" ? " · Unlocked FPS" : $" · {fps} FPS cap");
     }
 
-    private (int Width, int Height)? OutputSize()
-    {
-        (int Width, int Height)? area = null;
-        var scaling = Screens.ScreenFromWindow(this)?.Scaling ?? 1;
-        if (_graphicsSettings is null || SettingBool("fullscreen", true))
-        {
-            // Monitor 0 and 1 are the primary display, 2 on the others.
-            var monitor = SettingInt("monitor");
-            var screen = monitor > 1
-                ? Screens.All.Where(screen => !screen.IsPrimary).Skip(monitor - 2).FirstOrDefault()
-                : Screens.Primary;
-            screen ??= Screens.Primary;
-            if (screen is not null) area = (screen.Bounds.Width, screen.Bounds.Height);
-        }
-        else
-        {
-            // The game sizes its window in logical pixels, 1280 x 720 unless set.
-            var width = SettingInt("window_width");
-            var height = SettingInt("window_height");
-            area = ((int)Math.Round((width > 0 ? width : 1280) * scaling),
-                    (int)Math.Round((height > 0 ? height : 720) * scaling));
-        }
-        if (area is not var (w, h) || w <= 0 || h <= 0) return null;
-        if (!SettingBool("letterbox", true)) return (w, h);
-        // Letterboxed to the game's 16:9.
-        return (long)w * 9 > (long)h * 16 ? (h * 16 / 9, h) : (w, w * 9 / 16);
-    }
-
-    // LS-1.7: the GPU, its memory and Vulkan version and the CPU, with the
-    // in-game preset that suits them. A software renderer (llvmpipe), a
-    // missing Vulkan driver or one below 1.3 comes with a warning.
     private async Task ShowHardwareCheckAsync()
     {
         HardwareWarningText.IsVisible = DriverPageButton.IsVisible = false;
+        UseRecommendedButton.IsEnabled = false;
         var hardware = await HardwareAsync();
         if (hardware is not { } json)
         {
-            HardwareText.Text = "The hardware check failed. Logs has the details.";
+            HardwareText.Text = "Vulkan 1.3 GPU recommended. Defaults use Native ForzaTech (Retail Pure).";
             RecommendationText.Text = "";
-            UseRecommendedButton.IsEnabled = false;
             return;
         }
         HardwareText.Text = json.TryGetProperty("description", out var description) ? description.GetString() : "";
-        if (json.TryGetProperty("recommendation", out var recommendation) &&
-            recommendation.TryGetProperty("warning", out var warning) && warning.ValueKind == JsonValueKind.String)
+        if (json.TryGetProperty("recommendation", out var recommendation))
         {
-            HardwareWarningText.Text = warning.GetString();
-            HardwareWarningText.IsVisible = true;
-            DriverPageButton.IsVisible = json.TryGetProperty("driver_page", out var page) && page.ValueKind == JsonValueKind.String;
-            // macOS has no driver download: the page is the troubleshooting guide.
-            DriverPageButton.Content = Installation.IsMac ? "Open the troubleshooting guide" : "Open the driver download page";
+            if (recommendation.TryGetProperty("warning", out var warning) && warning.ValueKind == JsonValueKind.String)
+            {
+                HardwareWarningText.Text = warning.GetString();
+                HardwareWarningText.IsVisible = true;
+                DriverPageButton.IsVisible = json.TryGetProperty("driver_page", out var page)
+                    && page.ValueKind == JsonValueKind.String;
+                DriverPageButton.Content = Installation.IsMac
+                    ? "Open the troubleshooting guide" : "Open the driver download page";
+            }
+            RecommendationText.Text = "Recommended: Native ForzaTech · Retail Pure (matches retail Xbox 360 look).";
+            UseRecommendedButton.IsEnabled = true;
         }
-        UpdateRecommendationText();
-    }
-
-    private (string Preset, string Label, string Reason)? Recommendation()
-    {
-        if (_hardware is not { } json || !json.TryGetProperty("recommendation", out var recommendation)) return null;
-        return (recommendation.GetProperty("preset").GetString() ?? "", recommendation.GetProperty("label").GetString() ?? "",
-            recommendation.TryGetProperty("reason", out var reason) ? reason.GetString() ?? "" : "");
-    }
-
-    private void UpdateRecommendationText()
-    {
-        if (Recommendation() is not var (preset, label, reason)) return;
-        var inUse = string.Equals(Setting("game_preset"), preset, StringComparison.Ordinal);
-        RecommendationText.Text = $"Recommended: {label}. {reason}" + (inUse ? " In use." : "");
-        UseRecommendedButton.Content = $"Use {label}";
-        UseRecommendedButton.IsEnabled = !inUse && !_busy;
     }
 
     private void DriverPage_Click(object? sender, RoutedEventArgs e)
@@ -188,61 +210,80 @@ public partial class MainWindow
             Installation.Open(url);
     }
 
-    private async void UseRecommended_Click(object? sender, RoutedEventArgs e)
+    private void UseRecommended_Click(object? sender, RoutedEventArgs e)
     {
-        if (Recommendation() is not var (preset, label, _)) return;
-        await ChangeGraphicsAsync("apply", $"{label} saved. Applies at the next start.",
-            PanelChoices().Concat(["--game-preset", preset]));
+        _loadingSettings = true;
+        try
+        {
+            SelectTag(RendererCombo, "native");
+            SelectTag(QualityCombo, "4");
+            SelectTag(TargetResCombo, "desktop");
+            SelectTag(DisplayModeCombo, "borderless");
+            SelectTag(VsyncModeCombo, "off");
+            SelectTag(FpsLimitCombo, "0");
+            NativeAudioCheck.IsChecked = true;
+        }
+        finally { _loadingSettings = false; }
+        UpdateResolutionLine();
+        GraphicsStatusText.Text = "Recommended Native ForzaTech defaults selected. Click Save to apply.";
     }
 
-    private async void SaveGraphics_Click(object? sender, RoutedEventArgs e)
+    private void SaveGraphics_Click(object? sender, RoutedEventArgs e)
     {
-        if (!await ChangeGraphicsAsync("apply", "Saved. Applies at the next start.", PanelChoices())) return;
-        ShowPanel(Panel.None);
-        UpdateSummary();
-        StatusText.Text = "Settings saved. They apply at the next start.";
+        if (_installation is null) return;
+        try
+        {
+            WriteTomlUpdates(ConfigPath, BuildTomlUpdates());
+            ShowPanel(Panel.None);
+            UpdateSummary();
+            StatusText.Text = "Settings saved. They apply at the next start.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            GraphicsStatusText.Text = $"Could not save settings: {error.Message}";
+        }
     }
 
     private void CloseGraphics_Click(object? sender, RoutedEventArgs e) => ShowPanel(Panel.None);
 
     private async void ResetGraphics_Click(object? sender, RoutedEventArgs e)
     {
+        if (_installation is null) return;
         if (await Dialog.AskAsync(this, "Reset runtime settings",
-                "Reset only the Pinyon Shift runtime settings? Your current pinyon_shift.toml will be backed up first.",
+                "Reset Pinyon Shift settings to Native ForzaTech defaults? Your current pinyon_shift.toml will be backed up first.",
                 "Reset", "Cancel") != "Reset")
             return;
-        await ChangeGraphicsAsync("reset", "Reset to defaults. Applies at the next start.", revealBackup: true);
-    }
-
-    private async void RestoreGraphics_Click(object? sender, RoutedEventArgs e) =>
-        await ChangeGraphicsAsync("restore", "Backup restored. Applies at the next start.");
-
-    private async Task<bool> ChangeGraphicsAsync(string action, string success, IEnumerable<string>? options = null,
-        bool revealBackup = false)
-    {
-        GraphicsControls.IsEnabled = false;
-        UseRecommendedButton.IsEnabled = false;
-        GraphicsStatusText.Text = action == "apply" ? "Saving…" : "Updating…";
         try
         {
-            var result = await RunConfigAsync(action, options);
-            if (!result.Succeeded)
-            {
-                GraphicsStatusText.Text = $"No settings were changed: {result.Error("The settings tool")}";
-                return false;
-            }
-            ApplyGraphicsResult(result.Json!.Value);
-            GraphicsStatusText.Text = success;
+            if (File.Exists(ConfigPath)) File.Copy(ConfigPath, ConfigBackupPath, overwrite: true);
+            UseRecommended_Click(null, new RoutedEventArgs());
+            WriteTomlUpdates(ConfigPath, BuildTomlUpdates());
+            GraphicsStatusText.Text = "Reset to Native ForzaTech defaults (backup saved).";
             UpdateSummary();
-            // PowerShell prints "" when there is no backup and Python null.
-            if (revealBackup && result.String("backup_path") is { Length: > 0 } backup && File.Exists(backup))
-                Installation.Reveal(backup);
-            return true;
         }
-        finally
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            GraphicsControls.IsEnabled = true;
-            UpdateRecommendationText();
+            GraphicsStatusText.Text = $"Reset failed: {error.Message}";
+        }
+    }
+
+    private void RestoreGraphics_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_installation is null || !File.Exists(ConfigBackupPath))
+        {
+            GraphicsStatusText.Text = "No settings backup found.";
+            return;
+        }
+        try
+        {
+            File.Copy(ConfigBackupPath, ConfigPath, overwrite: true);
+            LoadSettingsFromToml();
+            GraphicsStatusText.Text = "Backup restored. Applies at the next start.";
+            UpdateSummary();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            GraphicsStatusText.Text = $"Restore failed: {error.Message}";
         }
     }
 }

@@ -63,25 +63,23 @@ public static class HardwareCheck
         if (info.Gpu is { Discrete: true } discrete && discrete.DeviceLocalBytes >= CapableDeviceLocalBytes &&
             info.LogicalProcessors >= CapableLogicalProcessors && info.RefreshHz >= CapableRefreshHz)
         {
-            return new Recommendation("performance_120", "Performance 120",
+            return new Recommendation("4", "Retail Pure (Native)",
                 "A discrete GPU with 6 GB or more, 6 or more CPU threads and a 120 Hz display.", warning);
         }
-        // Ultra Low 30 (#515): integrated graphics on 2 CPU cores, the
-        // weakest machines the game starts on.
         if (info.Gpu is { Discrete: false } && info.PhysicalCores > 0 && info.PhysicalCores <= UltraLowCores)
         {
-            return new Recommendation("ultra_low_30", "Ultra Low 30",
-                $"Integrated graphics and {info.PhysicalCores} CPU cores: 30 fps without shadows.", warning);
+            return new Recommendation("0", "Low (Native)",
+                $"Integrated graphics and {info.PhysicalCores} CPU cores: lighter shading for steady pacing.", warning);
         }
         if (info.PhysicalCores > 0 && info.PhysicalCores < SteadySixtyCores)
         {
-            return new Recommendation("balanced_40", "Balanced 40",
-                $"{info.PhysicalCores} CPU cores: 60 fps is at the edge below 4 cores, 40 fps is steady.", warning);
+            return new Recommendation("1", "Medium (Native)",
+                $"{info.PhysicalCores} CPU cores: balanced native quality.", warning);
         }
         var reason = info.Gpu is { Discrete: false }
-            ? "Integrated graphics: the cheapest image at 60 fps."
-            : "The cheapest image at 60 fps: 1x, no MSAA, bilinear output.";
-        return new Recommendation("low_spec_60", "Low-spec 60", reason, warning);
+            ? "Integrated graphics: balanced native ForzaTech defaults."
+            : "Faithful Xbox 360 TU4 look with Native ForzaTech Vulkan 1.3 rendering.";
+        return new Recommendation("4", "Retail Pure (Native)", reason, warning);
     }
 
     public static string Describe(HardwareInfo info)

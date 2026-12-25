@@ -5,10 +5,8 @@
 #include "fh1_render_test.h"
 #include "fh1_guest_address.h"
 #include "audio_mix.h"
-#include "dlc/rally_audio_probe.h"
 #include "guest_native/retire_code.h"
 #include "native_renderer/graphics_hooks.h"
-#include "dlc/rally_pace_notes.h"
 
 #include <algorithm>
 #include <chrono>
@@ -45,6 +43,9 @@
 #if REX_HAS_VULKAN
 #include <rex/ui/vulkan/provider.h>
 #endif
+#if defined(__ANDROID__)
+#include <rex/ui/vulkan/android_gpu_driver.h>
+#endif
 #include <rex/ui/windowed_app_context.h>
 #include <rex/ui/window.h>
 
@@ -52,12 +53,16 @@
 #include <SDL3/SDL_video.h>
 #endif
 
+#include "native_audio/forzatech_audio_bridge.h"
+#include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "native_renderer/guest_output_renderer.h"
 #include "native_renderer/shader_capture.h"
 #include "pinyon_shift_diagnostics.h"
 #include "platform/display_hdr.h"
 #include "platform/graphics_probe.h"
+#include "platform/hardware_profile.h"
 #include "platform/host_platform.h"
+#include "guest_native/loading_screen.h"
 #include "pinyon_shift_runtime_hooks.h"
 #include "config/default_keys.h"
 #include "config/host_config.h"
@@ -75,6 +80,8 @@
 #include "ui/achievement_icons.h"
 #include "ui/achievements_menu.h"
 #include "ui/photo_export.h"
+#include "ui/bug_report_capture.h"
+#include "ui/debug_hud_panel.h"
 #if !defined(__ANDROID__)
 #include "ui/frame_inspector.h"
 #endif
@@ -106,7 +113,7 @@ REXCVAR_DEFINE_BOOL(pinyon_shift_touch_controls, REX_PLATFORM_ANDROID, "Pinyon S
                     "On-screen controls for touch screens: a steering stick, throttle, brake "
                     "and buttons, shown on a touch and hidden after a while without one")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
-REXCVAR_DEFINE_UINT32(pinyon_shift_config_schema, 30, "Pinyon Shift",
+REXCVAR_DEFINE_UINT32(pinyon_shift_config_schema, 31, "Pinyon Shift",
                       "Pinyon Shift host configuration schema version");
 REXCVAR_DEFINE_STRING(enabled_mods, "", "Mods",
                       "Mods to load from <state>/mods, in order, separated by commas. With any "
@@ -116,10 +123,18 @@ REXCVAR_DEFINE_BOOL(pinyon_shift_hor_plus, false, "Display",
                     "Ultrawide: widen the horizontal field of view to the window's aspect "
                     "(Hor+), shown stretched from the 16:9 image; the HUD stretches with it")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_precompile_aot_shaders, false, "Pinyon Shift",
+                    "Compile <title>.fbo.aot.xpso ahead-of-time into the Vulkan driver "
+                    "pipeline cache and exit cleanly without booting the game")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pinyon_shift_windows_hdr, false, "Display",
                     "Windows: turn HDR on for the game's display while the game runs, and "
                     "back off when it closes (a display already in HDR is left on)")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_disable_eco_qos, true, "Pinyon Shift",
+                    "Windows 11: disable EcoQoS power throttling so GPU recorder and worker "
+                    "threads are not relegated to throttled efficiency states")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_BOOL(pinyon_shift_save_backups, true, "Pinyon Shift",
                     "Copy the save files to <state>/backups/saves after the title writes them "
                     "(restore from SETTINGS > PROFILE > SAVE BACKUPS)")
@@ -192,7 +207,7 @@ std::filesystem::path LongHostPath(std::filesystem::path path) {
 // Schema 30 turns the host presentation limit off again: the menu's one
 // FRAME RATE row now sets only the game's render limit, so a limit saved
 // from the retired FRAME RATE LIMIT row would drop rendered frames unseen.
-constexpr uint32_t kConfigSchema = 30;
+constexpr uint32_t kConfigSchema = 31;
 
 // For START IN SINGLE PLAYER, armed once the settings are loaded.
 std::filesystem::path g_user_data_root;
@@ -222,6 +237,7 @@ std::string DefaultConfigText() {
             "xma_relaxed_padding_admission = false\n"
             "pinyon_shift_stabilize_vehicle_presentation = false\n"
             "pinyon_shift_skip_opening_movies = false\n"
+            "pinyon_shift_skip_copyright_screen = true\n"
             // LOW-SPEC 60 (LS-1.5): never the display's rate, which on a
             // 144-240 Hz display renders and simulates that many frames.
             // A capable machine moves to PERFORMANCE 120 once its GPU is
@@ -456,6 +472,18 @@ bool EnsureSupportedConfig(const std::filesystem::path& path, bool& created,
                      std::regex::icase),
           "$1 0");
     }
+    if (schema < 31 &&
+        !std::regex_search(migrated_text, std::regex(R"((?:^|\n)\s*display_mode\s*=)"))) {
+      std::smatch fs_match;
+      const bool was_fs =
+          !std::regex_search(migrated_text, fs_match,
+                             std::regex(R"((?:^|\n)\s*fullscreen\s*=\s*(true|false))",
+                                        std::regex::icase)) ||
+          (fs_match[1].str() == "true" || fs_match[1].str() == "TRUE");
+      if (!migrated_text.empty() && migrated_text.back() != '\n') migrated_text += '\n';
+      migrated_text += was_fs ? "display_mode = \"borderless\"\n"
+                              : "display_mode = \"windowed\"\n";
+    }
     migrated_text = std::regex_replace(
         migrated_text,
         std::regex(
@@ -469,7 +497,6 @@ bool EnsureSupportedConfig(const std::filesystem::path& path, bool& created,
             std::regex::icase),
         "\n");
     for (const char* retired_setting : {
-             "pinyon_shift_native_renderer",
              "pinyon_shift_native_renderer_sky_horizon_suppression",
              "pinyon_shift_fh1_native_v4",
              "readback_resolve_half_pixel_offset",
@@ -750,15 +777,18 @@ void PinyonShiftApp::OnConfigurePaths(rex::PathConfig& paths) {
   host_config_ = std::make_unique<pinyon_shift::config::HostConfig>(paths.config_path);
   // A restore the player scheduled in the settings screen, before the title
   // can open the files.
-  pinyon_shift::SaveBackups::ApplyPendingRestore(paths.user_data_root,
-                                                 state_root / "backups" / "saves");
+  const bool aot_precompile_only = REXCVAR_GET(pinyon_shift_precompile_aot_shaders);
+  if (!aot_precompile_only) {
+    pinyon_shift::SaveBackups::ApplyPendingRestore(paths.user_data_root,
+                                                   state_root / "backups" / "saves");
+  }
   // Save sync, also before the title reads its saves and the runtime its
   // achievement unlocks: a save another device continued from this one's
   // is put in place, and every device's unlocks are merged. It works on the
   // player's own save (<state>/user), never a modded profile. The settings
   // file is loaded only after this, so its values are read here when the
   // command line did not set them.
-  {
+  if (!aot_precompile_only) {
     const auto setting = [&](const char* name, std::string value) {
       if (rex::cvar::GetFlagSource(name) == rex::cvar::Source::kDefault) {
         if (auto text = pinyon_shift::config::ReadFile(paths.config_path)) {
@@ -788,7 +818,7 @@ void PinyonShiftApp::OnConfigurePaths(rex::PathConfig& paths) {
       sync_startup_ = save_sync_->Startup();
     }
   }
-  if (REXCVAR_GET(pinyon_shift_repair_car_cards)) {
+  if (!aot_precompile_only && REXCVAR_GET(pinyon_shift_repair_car_cards)) {
     const size_t repaired = pinyon_shift::save::QuarantineStripedCarCards(
         paths.user_data_root, state_root / "backups" / "car-cards");
     if (repaired) {
@@ -973,6 +1003,9 @@ void PinyonShiftApp::OnPostInitLogging() {
 }
 
 void PinyonShiftApp::OnPreSetup(rex::RuntimeConfig& config) {
+  pinyon_shift::platform::ApplyProcessPerformancePolicy(
+      REXCVAR_GET(pinyon_shift_disable_eco_qos));
+  pinyon_shift::platform::ApplyAndroidThreadQoS(true);
   rex::system::SetHostGpuLossHandler(&OnHostGpuLoss);
   // The window title and the F3 overlay name this release and its commits.
   rex::ui::SetBuildLabel(pinyon_shift::diagnostics::BuildLabel());
@@ -988,6 +1021,11 @@ void PinyonShiftApp::OnPreSetup(rex::RuntimeConfig& config) {
     rex::cvar::SetFlagByName("gpu_backend", "vulkan");
     pinyon_shift::diagnostics::RecordEvent("config.gpu_backend_defaulted",
                                            {{"from", "any"}, {"to", "vulkan"}});
+  }
+  if (REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) {
+    rex::cvar::SetFlagByName("vulkan_aot_pipelines", "true");
+    rex::cvar::SetFlagByName("vulkan_aot_prewarm_threads", "-1");
+    rex::cvar::SetFlagByName("store_shaders", "true");
   }
 #if defined(_WIN32)
   // D11-2.1: a PC whose GPU has no Vulkan 1.3 driver but does have Direct3D
@@ -1013,7 +1051,6 @@ void PinyonShiftApp::OnPreSetup(rex::RuntimeConfig& config) {
   }
 #endif
   pinyon_shift::fh1_render_test::Configure(config);
-  pinyon_shift::rally::ConfigureAudioProbe(config);
   // WINDOWS HDR: before the swapchain is made, so the presenter is offered
   // scRGB. A display a crashed run left in HDR is turned back off first.
   pinyon_shift::platform::SetDisplayHdrRestoreFile(pinyon_shift::diagnostics::StateRoot() /
@@ -1107,6 +1144,27 @@ void PinyonShiftApp::OnPostLoadXexImage() {
   char title[16]{};
   std::snprintf(title, sizeof(title), "%08X", title_id);
   pinyon_shift::diagnostics::RecordEvent("xex.loaded", {{"title_id", title}});
+
+  // Probe the live GPU now that runtime() and graphics_system() are initialized,
+  // and apply hardware-tier Native ForzaTech defaults for any unset settings.
+  auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
+  auto* provider = graphics ? graphics->provider() : nullptr;
+  const auto gpu = pinyon_shift::platform::ProbeActiveGpu(provider);
+  const auto preset = pinyon_shift::platform::RecommendHardwarePreset(gpu);
+  size_t applied = 0;
+  if (host_config_ && !pinyon_shift::fh1_render_test::Enabled()) {
+    applied = pinyon_shift::platform::ApplyRecommendedDefaultsIfUnset(
+        preset, *host_config_, config_created_);
+    if (applied > 0 && graphics && graphics->presenter()) {
+      graphics->presenter()->RefreshGuestOutputPaintConfigFromUIThread();
+    }
+  }
+  pinyon_shift::diagnostics::RecordEvent(
+      "hardware.profile.detected",
+      {{"gpu", gpu.device_name},
+       {"tier", preset.tier_id},
+       {"vram_mb", std::to_string(gpu.vram_bytes / (1024ull * 1024ull))},
+       {"applied_defaults", std::to_string(applied)}});
 }
 
 PinyonShiftApp::~PinyonShiftApp() = default;
@@ -1148,15 +1206,6 @@ bool PinyonShiftApp::EnsureHostUi() {
       });
     }
   });
-  if (PinyonShiftRallyPaceEnabled()) {
-    host_ui_->SetRallyPaceSource(pinyon_shift::rally::ReadPaceHud,
-        PinyonShiftRallyAdapterRoot() / "game/media/UI/Textures/Horizon/Hud/Rally/CoDriverIconSet.xds");
-    pinyon_shift::rally::SetPaceHudChangedCallback([this] {
-      if (window()) window()->app_context().CallInUIThreadDeferred([this] {
-        if (host_ui_) host_ui_->HudChanged();
-      });
-    });
-  }
   if (REXCVAR_GET(pinyon_shift_touch_controls)) {
     auto& pad = pinyon_shift::ui::TouchPad::Get();
     window()->AddInputListener(&pad, 0);
@@ -1228,10 +1277,10 @@ void PinyonShiftApp::OpenSettingsMenu() {
   services.achievements = [this] { return CreateAchievementsMenu(); };
   services.save_backups = save_backups_.get();
   services.save_sync = save_sync_.get();
-#if !defined(__ANDROID__)
-  // Android leaves through the system's back and home gestures.
-  services.quit = [this] { QuitFromMenu(); };
+#if defined(__ANDROID__)
+  services.return_to_launcher = [this] { ReturnToLauncherFromMenu(); };
 #endif
+  services.quit = [this] { QuitFromMenu(); };
   services.mods_root = pinyon_shift::diagnostics::StateRoot() / "mods";
   services.draw_resolution_scale = [this]() -> uint32_t {
     auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
@@ -1258,10 +1307,29 @@ void PinyonShiftApp::OpenSettingsMenu() {
     auto* presenter = graphics ? graphics->presenter() : nullptr;
     return presenter ? presenter->GetUpscalers() : rex::ui::GetSpatialUpscalerInfos();
   };
+  services.enumerate_displays = [this]() -> std::vector<rex::ui::Window::DisplayMonitorInfo> {
+    return window() ? window()->EnumerateDisplays()
+                    : std::vector<rex::ui::Window::DisplayMonitorInfo>{};
+  };
+  services.current_display = [this]() -> rex::ui::Window::DisplayMonitorInfo {
+    return window() ? window()->GetCurrentDisplayInfo() : rex::ui::Window::DisplayMonitorInfo{};
+  };
+  services.supported_present_modes = [this]() -> uint32_t {
+    auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
+    auto* presenter = graphics ? graphics->presenter() : nullptr;
+    return presenter ? presenter->GetSupportedPresentModeMask()
+                     : uint32_t(rex::ui::Presenter::kPresentModeFifo);
+  };
   services.frame_generators = [this]() -> std::vector<rex::ui::UpscalerInfo> {
     auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
     auto* presenter = graphics ? graphics->presenter() : nullptr;
     return presenter ? presenter->GetFrameGenerators() : std::vector<rex::ui::UpscalerInfo>{};
+  };
+  services.recommended_preset = [this]() -> pinyon_shift::platform::HardwarePreset {
+    auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
+    auto* provider = graphics ? graphics->provider() : nullptr;
+    return pinyon_shift::platform::RecommendHardwarePreset(
+        pinyon_shift::platform::ProbeActiveGpu(provider));
   };
   services.save_photo = [this] {
     pinyon_shift::ui::SavePhoto(runtime() && runtime()->graphics_system()
@@ -1291,6 +1359,11 @@ void PinyonShiftApp::UpdateHorPlus() {
 
 void PinyonShiftApp::ApplyMapView(bool open) {
   map_view_open_ = open;
+  if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
+    if (auto* presenter = graphics->presenter()) {
+      presenter->SetGuestOutputForceLetterbox(open);
+    }
+  }
   if (host_ui_) host_ui_->HudChanged();  // the tracked achievement's chip
   // The HUD scale (#520) is for the gameplay HUD; the map's and the menus'
   // screens are drawn through the same HUD view and keep their size.
@@ -1349,7 +1422,21 @@ void PinyonShiftApp::OnPostSetup() {
                                             [this] { ApplyMapView(map_view_open_); UpdateHorPlus(); });
                                       }
                                     });
-  UpdateHorPlus();
+  PinyonShiftSetForceLetterboxCallback([this](bool force) {
+    if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
+      if (auto* presenter = graphics->presenter()) {
+        presenter->SetGuestOutputForceLetterbox(force);
+      }
+    }
+  });
+  pinyon_shift::guest_native::SetLoadingScreenShownCallback([this]() {
+    if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
+      if (auto* presenter = graphics->presenter()) {
+        presenter->SetGuestOutputForceLetterbox(true);
+      }
+    }
+  });
+  ApplyMapView(true);
   // WINDOWS HDR switched in the menu applies at once.
   rex::cvar::RegisterChangeCallback("pinyon_shift_windows_hdr",
                                     [this](std::string_view, std::string_view value) {
@@ -1445,6 +1532,43 @@ void PinyonShiftApp::OnPostSetup() {
       host_config_->Save();
     }
   });
+  auto toggle_renderer = [this] {
+    if (pinyon_shift::native_renderer::forzatech_bridge::IsDualCaptureActive()) {
+      PostToast("3D RENDERER", "Capture in progress", "Wait for dual capture to finish");
+      return;
+    }
+    const auto cur = rex::cvar::GetFlagByName("pinyon_shift_native_renderer");
+    const bool to_native = (cur != "native");
+    const std::string next = to_native ? "native" : "xenos";
+    rex::cvar::SetFlagByName("pinyon_shift_native_renderer", next);
+    if (host_config_ && host_config_->Load()) {
+      host_config_->Set("pinyon_shift_native_renderer", pinyon_shift::config::Quote(next));
+      host_config_->Save();
+    }
+    PostToast("3D RENDERER", to_native ? "Native ForzaTech" : "Xenos (Xbox 360)",
+              to_native && !pinyon_shift::native_renderer::forzatech_bridge::IsNativeActive()
+                  ? "Priming native scene..."
+                  : "Switched live");
+  };
+  auto capture_dual_pair = [this] {
+    if (host_ui_ && host_ui_->is_open()) {
+      host_ui_->Close();
+    }
+    auto* presenter = (runtime() && runtime()->graphics_system())
+                          ? runtime()->graphics_system()->presenter()
+                          : nullptr;
+    pinyon_shift::ui::SaveBugReportPair(
+        presenter, [this](std::string heading, std::string title, std::string detail) {
+          PostToast(std::move(heading), std::move(title), std::move(detail));
+        });
+  };
+  rex::ui::RegisterBind("bind_renderer_toggle", pinyon_shift::config::kRendererToggleKeys,
+                        "Toggle live between Xenos and Native ForzaTech renderers",
+                        toggle_renderer);
+  rex::ui::RegisterBind("bind_renderer_capture", pinyon_shift::config::kRendererCaptureKeys,
+                        "Capture paired Xenos + Native bug-report screenshots",
+                        capture_dual_pair);
+  pinyon_shift::ui::InstallDebugHudPanel({toggle_renderer, capture_dual_pair});
   // ResizeBuffers cannot toggle tearing: a changed preference makes the
   // presenter recreate its swap chain on the next surface update, which is
   // requested outside any drawing.
@@ -1536,8 +1660,9 @@ void PinyonShiftApp::OnPostSetup() {
       }
     }
   }
-  const bool builtin_rally = PinyonShiftUseBuiltinRallyAdapter();
-  if (builtin_rally) overlays.push_back(PinyonShiftRallyAdapterRoot() / "game");
+  // Snapshot disc/mod overlays for Shift Engine native audio BEFORE audio_mix::Prepare
+  // injects generated/audio-mix (native audio applies live pinyon_shift_mix_* bus gains directly).
+  std::vector<std::filesystem::path> forzatech_overlays = overlays;
   // The audio mixer's copy of the levels, made from the mods' or the disc's.
   {
     auto sources = overlays;
@@ -1553,11 +1678,9 @@ void PinyonShiftApp::OnPostSetup() {
     auto overlay = std::make_unique<pinyon_shift::mod::OverlayDevice>(
         kGameMount, game_data_root(), std::move(overlays));
     if (overlay->Initialize() && runtime()->file_system()->ReplaceDevice(std::move(overlay))) {
-      pinyon_shift::diagnostics::RecordEvent(builtin_rally ? "dlc.rally.overlay_mounted" : "mod.overlay.mounted");
+      pinyon_shift::diagnostics::RecordEvent("mod.overlay.mounted");
     } else {
       REXLOG_ERROR("Could not mount the game file overlays");
-      if (builtin_rally) pinyon_shift::diagnostics::RecordEvent("dlc.rally.adapter_error", {
-          {"error", "could not mount the built-in Rally overlay"}});
     }
   }
   if (REXCVAR_GET(pinyon_shift_save_backups)) {
@@ -1620,6 +1743,29 @@ void PinyonShiftApp::OnPostSetup() {
       runtime() ? runtime()->graphics_system() : nullptr);
   pinyon_shift::native_renderer::InstallShaderCapture(
       runtime() ? runtime()->graphics_system() : nullptr);
+  if (!REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) {
+    pinyon_shift::native_renderer::forzatech_bridge::MountConfig ft_mount;
+    ft_mount.game_root = game_data_root();
+    const auto& state_root = pinyon_shift::diagnostics::StateRoot();
+    std::error_code ec;
+    const auto tu_dir = pinyon_shift::fh1::kTitleUpdateV4 ? (state_root / "title-update-v4")
+                                                          : (state_root / "update");
+    if (std::filesystem::exists(tu_dir, ec)) ft_mount.tu_path = tu_dir;
+    const auto dlc_dir = state_root / "dlc";
+    if (std::filesystem::exists(dlc_dir, ec)) ft_mount.dlc_dir = dlc_dir;
+    ft_mount.mod_roots = std::move(forzatech_overlays);
+    pinyon_shift::native_renderer::forzatech_bridge::Install(
+        runtime() ? runtime()->graphics_system() : nullptr, ft_mount);
+    pinyon_shift::native_audio::forzatech_audio_bridge::MountConfig ft_audio_mount;
+    ft_audio_mount.game_root = ft_mount.game_root;
+    ft_audio_mount.tu_path = ft_mount.tu_path;
+    ft_audio_mount.dlc_dir = ft_mount.dlc_dir;
+    ft_audio_mount.cache_dir = state_root / "cache" / "shift-audio";
+    ft_audio_mount.mod_roots = ft_mount.mod_roots;
+    ft_audio_mount.input_system =
+        runtime() ? static_cast<rex::input::InputSystem*>(runtime()->input_system()) : nullptr;
+    pinyon_shift::native_audio::forzatech_audio_bridge::Install(ft_audio_mount);
+  }
 #if REX_HAS_VULKAN
   if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
     if (auto* provider = dynamic_cast<rex::ui::vulkan::VulkanProvider*>(
@@ -1889,7 +2035,6 @@ void PinyonShiftApp::OnPreLaunchModule() {
   pinyon_shift::diagnostics::RefreshCrashReporter();
   pinyon_shift::diagnostics::RecordEvent("guest.launch.begin");
   pinyon_shift::mod::NotifyModuleLaunched();
-  PinyonShiftInstallRallySeriesLoader(runtime()->function_dispatcher());
   PinyonShiftInstallCarChallengeProbe(runtime()->function_dispatcher());
   // The achievements screen's remembered state beside the unlock state, and
   // the tracked achievement's count from the start.
@@ -1925,6 +2070,30 @@ void PinyonShiftApp::OnPostLaunchModule(rex::system::XThread* thread) {
   rex::cs_scheduler::Actor scheduled(rex::cs_scheduler::kMain);
   const std::string thread_id = thread ? std::to_string(thread->thread_id()) : "none";
   pinyon_shift::diagnostics::RecordEvent("guest.thread.prepared", {{"thread_id", thread_id}});
+  if (REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) {
+    auto* graphics = runtime() ? runtime()->graphics_system() : nullptr;
+    aot_precompile_thread_ = std::thread([this, graphics] {
+      const auto started = std::chrono::steady_clock::now();
+      const uint64_t pipelines = graphics ? graphics->WaitForShaderStoragePrewarm() : 0;
+      const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now() - started)
+                                  .count();
+      REXLOG_INFO("AOT shader precompilation finished: {} pipelines in {} ms", pipelines,
+                  elapsed_ms);
+      pinyon_shift::diagnostics::RecordEvent(
+          "fh1.aot_precompile.complete",
+          {{"pipelines", std::to_string(pipelines)}, {"elapsed_ms", std::to_string(elapsed_ms)}});
+      app_context().CallInUIThreadDeferred([this] {
+        if (window()) {
+          if (OnWindowCloseRequested()) window()->RequestClose();
+        } else {
+          OnWindowCloseRequested();
+          app_context().QuitFromUIThread();
+        }
+      });
+    });
+    return;
+  }
   pinyon_shift::native_renderer::ApplySceneSize();
   pinyon_shift::fh1_render_test::Start(
       runtime() ? runtime()->graphics_system() : nullptr, &app_context(),
@@ -1932,6 +2101,7 @@ void PinyonShiftApp::OnPostLaunchModule(rex::system::XThread* thread) {
 }
 
 bool PinyonShiftApp::ShouldStartModuleThread() {
+  if (REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) return false;
 #if !defined(__ANDROID__)
   if (REXCVAR_GET(fh1_frame_inspector_replay)) return false;
 #endif
@@ -1948,6 +2118,9 @@ bool PinyonShiftApp::OnWindowCloseRequested() {
   // ReXGlue 0.9 deliberately hard-exits after accepting a window-close
   // request, so OnDestroy/OnShutdown are not reached on that path. Record the
   // clean qualification boundary before allowing the SDK to terminate.
+  pinyon_shift::native_audio::forzatech_audio_bridge::Uninstall();
+  pinyon_shift::native_renderer::forzatech_bridge::Uninstall(
+      runtime() ? runtime()->graphics_system() : nullptr);
   pinyon_shift::native_renderer::UninstallShaderCapture(
       runtime() ? runtime()->graphics_system() : nullptr);
   // The same hard exit skips everything OnShutdown would do for players' data
@@ -1963,6 +2136,30 @@ bool PinyonShiftApp::OnWindowCloseRequested() {
   const int profile_result = __llvm_profile_dump();
   pinyon_shift::diagnostics::RecordEvent(
       "pgo.profile.dump", {{"result", std::to_string(profile_result)}});
+#endif
+#if REX_PLATFORM_WIN32
+  // ReXApp::OnClosing calls std::_Exit(0), which on Windows calls ExitProcess(0)
+  // and runs DllMain(DLL_PROCESS_DETACH) + static destructors on loaded DLLs.
+  // Because forzatech_bridge::Uninstall(gs) intentionally skips shift_render_destroy
+  // while the swapchain is live to avoid a DWM deadlock in vkDeviceWaitIdle, DLL
+  // detach on shift_forzatech_render.dll can hit std::terminate (0xC0000409) on
+  // unjoined background worker threads. TerminateProcess cleanly skips DLL detach
+  // after all host state, saves, and logs are flushed.
+  if (pinyon_shift::native_renderer::forzatech_bridge::IsDllLoaded()) {
+    if (runtime() && runtime()->kernel_state()) {
+      runtime()->kernel_state()->TerminateTitle();
+    }
+    if (runtime() && rex::ppc::ProbeActive()) {
+      auto path = runtime()->user_data_root() / "logs" / "probe.json";
+      if (rex::ppc::ProbeDump(path)) {
+        REXLOG_INFO("Probe data written to {}", path.string());
+      }
+    }
+    REXLOG_INFO("Title terminated; hard-exiting process.");
+    rex::perf::FlushCsv();
+    rex::FlushLogging();
+    TerminateProcess(GetCurrentProcess(), 0);
+  }
 #endif
   return true;
 }
@@ -1991,6 +2188,9 @@ void PinyonShiftApp::PostToast(std::string heading, std::string title, std::stri
 }
 
 void PinyonShiftApp::OnShutdown() {
+  if (aot_precompile_thread_.joinable()) {
+    aot_precompile_thread_.join();
+  }
   pinyon_shift::cvar_cycle::Stop();
 #if !defined(__ANDROID__)
   rex::ui::UnregisterBind("bind_frame_inspector");
@@ -2001,11 +2201,16 @@ void PinyonShiftApp::OnShutdown() {
   rex::cvar::UnregisterChangeCallbacks("pinyon_shift_hor_plus");
   rex::cvar::UnregisterChangeCallbacks("pinyon_shift_windows_hdr");
   PinyonShiftSetMapViewCallback(nullptr);
+  PinyonShiftSetForceLetterboxCallback(nullptr);
+  pinyon_shift::guest_native::SetLoadingScreenShownCallback(nullptr);
   if (resize_listener_added_ && window()) {
     window()->RemoveListener(&resize_listener_);
     resize_listener_added_ = false;
   }
   rex::ui::UnregisterBind("bind_fullscreen");
+  rex::ui::UnregisterBind("bind_renderer_toggle");
+  rex::ui::UnregisterBind("bind_renderer_capture");
+  pinyon_shift::ui::UninstallDebugHudPanel();
   rex::ui::UnregisterBind("bind_quit");
   rex::ui::UnregisterBind("bind_photo");
   rex::ui::UnregisterBind("bind_hud");
@@ -2014,6 +2219,7 @@ void PinyonShiftApp::OnShutdown() {
   rex::ui::UnregisterBind("bind_music_previous");
   pinyon_shift::music::Shutdown();
   pinyon_shift::cheats::SetAppliedCallback(nullptr);
+  pinyon_shift::ui::WaitForBugReportCapture();
   pinyon_shift::ui::WaitForPhoto();
   PinyonShiftSetPauseSettingsHandler(nullptr);
   rex::cvar::UnregisterChangeCallbacks("d3d12_allow_variable_refresh_rate_and_tearing");
@@ -2027,7 +2233,6 @@ void PinyonShiftApp::OnShutdown() {
   pinyon_shift::achievements::SetFreeRoamCallback(nullptr);
   rex::kernel::xam::SetXamUiProvider(nullptr);
   pinyon_shift::mod::SetHudChangedCallback(nullptr);
-  pinyon_shift::rally::SetPaceHudChangedCallback(nullptr);
   xam_dialogs_.reset();
   host_ui_.reset();
   achievement_icons_.reset();
@@ -2035,6 +2240,9 @@ void PinyonShiftApp::OnShutdown() {
   save_backups_.reset();
   ExportSaveSync();
   pinyon_shift::fh1_render_test::Stop();
+  pinyon_shift::native_audio::forzatech_audio_bridge::Uninstall();
+  pinyon_shift::native_renderer::forzatech_bridge::Uninstall(
+      runtime() ? runtime()->graphics_system() : nullptr);
   pinyon_shift::native_renderer::UninstallShaderCapture(
       runtime() ? runtime()->graphics_system() : nullptr);
   pinyon_shift::native_renderer::UninstallGuestOutputRenderer(
@@ -2043,12 +2251,34 @@ void PinyonShiftApp::OnShutdown() {
   RecordShutdownOnce();
 }
 
+void PinyonShiftApp::ReturnToLauncherFromMenu() {
+  app_context().CallInUIThread([this] {
+#if defined(__ANDROID__)
+    OnWindowCloseRequested();
+    rex::FlushLogging();
+    if (!rex::ui::vulkan::CallAndroidActivityMethod("returnToLauncher") && window()) {
+      window()->RequestClose();
+    }
+#else
+    if (window() && OnWindowCloseRequested()) window()->RequestClose();
+#endif
+  });
+}
+
 void PinyonShiftApp::QuitFromMenu() {
   // A programmatic close skips OnWindowCloseRequested, which finishes
   // photos, the last save backup and the HDR switch before the SDK's hard
   // exit; run it first, as the close button does.
   app_context().CallInUIThread([this] {
+#if defined(__ANDROID__)
+    OnWindowCloseRequested();
+    rex::FlushLogging();
+    if (!rex::ui::vulkan::CallAndroidActivityMethod("exitApp") && window()) {
+      window()->RequestClose();
+    }
+#else
     if (window() && OnWindowCloseRequested()) window()->RequestClose();
+#endif
   });
 }
 

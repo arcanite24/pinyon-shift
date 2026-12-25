@@ -81,7 +81,7 @@ public partial class MainWindow
 
     /// <summary>--snapshot FILE [STATE] [WIDTHxHEIGHT]: render the window to a
     /// PNG and exit, to check a layout without clicking. STATE is setup,
-    /// building, ready, a panel (settings, dlc, mods, radio, android, saves; loaded
+    /// building, installing, ready, a panel (settings, dlc, mods, radio, android, saves; loaded
     /// from the real backends), crash, or failure-graphics.</summary>
     public void Snapshot(string path, string? state, string? size)
     {
@@ -99,11 +99,11 @@ public partial class MainWindow
                 case "ready":
                     ShowMode(Mode.Ready);
                     break;
-                case "building":
-                    ShowMode(Mode.Building);
+                case "building" or "installing":
+                    ShowMode(Mode.Installing);
                     Progress.Value = 47;
                     PercentText.Text = "47%";
-                    ProgressMessage.Text = "Building the game (812/2140)";
+                    ProgressMessage.Text = "Extracting Forza Horizon disc files…";
                     break;
                 case "settings" or "dlc" or "mods" or "radio" or "android" or "saves":
                     ShowMode(Mode.Ready);
@@ -119,8 +119,8 @@ public partial class MainWindow
                     break;
                 case "failure-graphics":
                     ShowMode(Mode.Ready);
-                    ShowLaunchResult(new CommandResult(1,
-                        JsonDocument.Parse("""{"result":"graphics-unavailable","exit_code":28}""").RootElement, null));
+                    ShowFailure("Update the graphics driver",
+                        "The game could not start the graphics device. It needs a GPU whose driver supports Vulkan 1.3.");
                     break;
             }
             await Task.Delay(400);

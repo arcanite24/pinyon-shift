@@ -102,6 +102,9 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "pinyon.py prepare-shaders exited with $LASTEXITCODE ($output)" }
         } catch { Write-PinyonEvent shaders 0 "Ahead-of-time pipelines were skipped: $($_.Exception.Message)" -JsonEvents:$JsonEvents }
         $stored = @(Get-ChildItem -LiteralPath (Join-Path $cache 'shaders/shareable') -Filter '*.vk.xpso' -File -ErrorAction SilentlyContinue)
+        $aotList = Join-Path $cache 'shaders/shareable/4D5309C9.fbo.aot.xpso'
+        $driverCache = @(Get-ChildItem -LiteralPath (Join-Path $cache 'shaders') -Filter '*.vkpipelinecache.*.bin' -File -ErrorAction SilentlyContinue)
+        $aotReady = (Test-Path -LiteralPath $aotList -PathType Leaf) -and ($driverCache.Count -gt 0)
         # A preparation that failed, or was stopped, for this build is not retried
         # at every start: the attempt is recorded before it runs (#389). The game
         # fills the same storage while it plays.
@@ -109,7 +112,7 @@ try {
         $executable = Get-Item -LiteralPath (Join-Path $BuildDirectory 'pinyon_shift.exe') -ErrorAction SilentlyContinue
         $build = if ($executable) { "$($executable.Length) $($executable.LastWriteTimeUtc.Ticks)" } else { 'none' }
         $previous = Read-Receipt $skipped
-        if ($stored.Count -or ($null -ne $previous -and $previous.build -eq $build)) {
+        if ($stored.Count -or $aotReady -or ($null -ne $previous -and $previous.build -eq $build)) {
             Write-PinyonEvent shaders 100 'Vulkan shaders are prepared.' -JsonEvents:$JsonEvents
             return
         }

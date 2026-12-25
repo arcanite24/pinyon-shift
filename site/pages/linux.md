@@ -7,21 +7,21 @@ description: Build and play Pinyon Shift natively on Linux and the Steam Deck, t
 
 # Linux and Steam Deck
 
-A native Linux build, not Proton. Setup works as on Windows: you choose your own disc image, and the launcher verifies it, builds the game on your machine and starts it.
+A native Linux binary release, not Proton. Download the release archive, import your **Forza Horizon (USA)** ISO (or extracted disc) and **Title Update 4** (`tu00000001_00000000`), and play — no compiler toolchain required.
 
 ## Steam Deck
 
-You need your ISO of the USA retail disc (`MS-2505`), about 45 GB free and a charger. The first build takes about 35 minutes.
+You need your ISO of the USA retail disc (`MS-2505`), Title Update 4 (`tu00000001_00000000`), and about 12 GB free.
 
 1. Hold the power button and choose **Switch to Desktop**.
-2. Copy your ISO onto the Deck, from a USB drive, a microSD card or the network.
+2. Copy your ISO and `tu00000001_00000000` onto the Deck (into one folder works for Easy Setup), from a USB drive, a microSD card or the network.
 3. Download `PinyonShift-Launcher-linux-x86_64.tar.gz` from the [latest release](https://github.com/arcanite24/pinyon-shift/releases/latest).
 4. In Dolphin, right-click it, choose **Extract → Extract archive here**, open `PinyonShift` and double-click `PinyonShiftLauncher`.
-5. Choose your disc image, confirm ownership and choose **Verify and build**.
+5. Choose your ISO and Title Update 4 (or the folder containing both), confirm ownership and choose **Import & Verify**.
 6. Choose **Add to Steam**. Steam restarts with the entry and its artwork.
 7. Return to Gaming Mode. Pinyon Shift is in your library under **Non-Steam**.
 
-Everything installs under `~/.local/share/PinyonShift`. SteamOS needs no unlocking, password or developer mode.
+The archive includes `portable.txt` and `recomplauncher.json`, so all game files and saves stay in `data/` beside the launcher and work automatically with Quiver Launcher and RecompLauncher Easy Setup. SteamOS needs no unlocking, password or developer mode.
 
 The race and free roam hold 60 fps at 1x within the Deck's default 15 W limit. Linux draws the scene's three tiles in one pass (**SINGLE-PASS SCENE** in the graphics settings, on in every preset but PERFORMANCE 120), which takes 2.5-3 ms of CPU a frame off the Deck in a race. Leave **Manual GPU Clock** off in the Performance settings: with it on, Steam can pin the GPU at 200 MHz and the game drops to about 10 fps.
 
@@ -29,7 +29,7 @@ The race and free roam hold 60 fps at 1x within the Deck's default 15 W limit. L
 
 - x86-64 with SSE4.1 (the build uses x86-64-v3 when the CPU has it), and a Vulkan 1.3 driver (RADV from Mesa 23 or newer, or NVIDIA's).
 - glibc 2.31 or newer, `python3` 3.9 or newer, `git` and GLib.
-- About 45 GB free for the first build.
+- About 12 GB free for the extracted game and caches.
 
 Extract the same archive, run `PinyonShiftLauncher` and follow the steps from step 5. The launcher also adds the game to your applications menu.
 

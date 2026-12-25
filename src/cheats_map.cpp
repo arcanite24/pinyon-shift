@@ -131,13 +131,13 @@ constexpr uint32_t kMarkerRemove = FH1_ADDR(0x828E4F58u);
 constexpr uint32_t kBarnFindShowLocation = FH1_ADDR(0x828A5BF8u);
 
 // Host pages found readable during the current pass over the activities
-// (PassPageCache). IsHostReadable is a host page query: about 100 µs each
-// against the guest's mapping on Windows (Ryzen 7 5800X), so the ~450 checks
-// of one collectible count took 17-40 ms of the title thread, a frame spike
-// every two seconds while an achievement was tracked. The pointers share a
-// few pages. Outside a pass every check queries.
+// (PassPageCache). Use a 256-slot linear-probe table instead of a 16-slot
+// direct-mapped cache so scattered heap objects do not thrash and re-query
+// the OS repeatedly. Outside a pass every check queries directly.
+constexpr size_t kReadablePageSlots = 256;
+constexpr size_t kReadablePageProbeLimit = 8;
 thread_local bool g_pass_active = false;
-thread_local std::array<uintptr_t, 16> g_readable_pages{};
+thread_local std::array<uintptr_t, kReadablePageSlots> g_readable_pages{};
 
 struct PassPageCache {
   PassPageCache() {
@@ -153,11 +153,17 @@ struct PassPageCache {
 bool HostPageReadable(const void* host, size_t page_size) {
   if (!g_pass_active) return rex::memory::IsHostReadable(host);
   const uintptr_t page = reinterpret_cast<uintptr_t>(host) / page_size + 1;
-  uintptr_t& slot = g_readable_pages[page % g_readable_pages.size()];
-  if (slot == page) return true;
-  if (!rex::memory::IsHostReadable(host)) return false;
-  slot = page;
-  return true;
+  const size_t start = (page ^ (page >> 8)) & (kReadablePageSlots - 1);
+  for (size_t probe = 0; probe < kReadablePageProbeLimit; ++probe) {
+    uintptr_t& slot = g_readable_pages[(start + probe) & (kReadablePageSlots - 1)];
+    if (slot == page) return true;
+    if (slot == 0) {
+      if (!rex::memory::IsHostReadable(host)) return false;
+      slot = page;
+      return true;
+    }
+  }
+  return rex::memory::IsHostReadable(host);
 }
 
 bool Readable(uint32_t address, uint32_t size) {

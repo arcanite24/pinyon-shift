@@ -61,19 +61,26 @@ class AndroidPortTest(unittest.TestCase):
                        for path in (ROOT / "android").rglob("*") if path.is_file())
         self.assertEqual(files, ["AndroidManifest.xml",
                                  "drivers/turnip-gen8-v37/NOTICE.txt",
+                                 "drivers/turnip-shift-v1/NOTICE.txt",
+                                 "java/studio/deimos/pinyonshift/ConsoleSettingsView.java",
+                                 "java/studio/deimos/pinyonshift/HorizonBackdropView.java",
+                                 "java/studio/deimos/pinyonshift/LauncherConfig.java",
+                                 "java/studio/deimos/pinyonshift/LauncherTheme.java",
                                  "java/studio/deimos/pinyonshift/PinyonShiftActivity.java",
                                  "java/studio/deimos/pinyonshift/SetupActivity.java",
+                                 "res/drawable-nodpi/launcher_logo.png",
+                                 "res/drawable-nodpi/launcher_mark.png",
                                  "res/drawable-xxxhdpi/ic_launcher_foreground.png",
                                  "res/mipmap-anydpi-v26/ic_launcher.xml",
                                  "res/values/ic_launcher_background.xml",
                                  "res/values/strings.xml",
                                  "res/xml/game_mode_config.xml",
                                  "res/xml/shortcuts.xml"])
-        # Small files only, so nothing large hides among them; the setup
-        # screen's source is the one longer file.
+        # Small files only, so nothing large hides among them; the console
+        # launcher activity and vector-derived PNG artwork stay compact.
         for path in (ROOT / "android").rglob("*"):
             if path.is_file():
-                limit = 64 * 1024 if path.suffix == ".java" else 16 * 1024
+                limit = 128 * 1024 if path.suffix in (".java", ".png") else 16 * 1024
                 self.assertLess(path.stat().st_size, limit, path.name)
 
     def test_manifest_asks_only_for_sockets_rumble_and_updates(self):
@@ -119,8 +126,28 @@ class AndroidPortTest(unittest.TestCase):
         self.assertIn('path.startsWith("game/base/") || path.startsWith("state/")', source)
         self.assertIn('part.equals("..")', source)
         self.assertIn("getCanonicalPath()", source)
+        # Standalone setup checks both base disc and required Title Update v4
+        # and imports TU4 folders into state/title-update-v4/.
+        self.assertIn('state/title-update-v4/default.xexp', source)
+        self.assertIn('state/title-update-v4/media.zip', source)
+        self.assertIn('"state/title-update-v4/"', source)
         # The PC's save replaces the device's only after a backup.
         self.assertLess(source.index("backUpSave();"), source.index("fetch(code,"))
+
+    def test_forzatech_native_libraries_and_unified_tu4_preset_are_wired(self):
+        self.assertEqual(
+            pinyon_android.FORZATECH_LIBRARIES,
+            ("libshift_forzatech_render.so", "libshift_forzatech_audio.so"),
+        )
+        self.assertEqual(
+            pinyon_android.preset(mock.Mock(configuration="Release", title_update_v4=True)),
+            "android-arm64-release",
+        )
+        source = (ROOT / "tools" / "pinyon_android.py").read_text(encoding="utf-8")
+        build = source[source.index("def build(args"):source.index("def build_shell")]
+        self.assertIn("build_forzatech(tools, args, environment)", build)
+        pkg = source[source.index("def package("):source.index("def install(")]
+        self.assertIn("FORZATECH_LIBRARIES", pkg)
 
     def test_java_sources_avoid_lambdas(self):
         # javac compiles against android.jar alone, which has no

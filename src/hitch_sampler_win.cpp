@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -50,6 +51,8 @@ constexpr size_t kMaxSamples = 4096;
 std::atomic<int64_t> g_frame_start_ns{0};
 std::atomic<uint64_t> g_frame_seq{0};
 std::atomic<DWORD> g_title_thread_id{0};
+std::mutex g_last_summary_mutex;
+std::string g_last_summary;
 
 int64_t NowNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -215,12 +218,18 @@ void Report(const Symbols& symbols, const Target& target, double frame_ms) {
   const std::string who = target.name.empty() ? "title" : target.name;
   REXLOG_WARN("Hitch: title frame {:.1f} ms, {} samples, {} thread {:X}", frame_ms, n, who,
               target.id);
-  REXLOG_WARN("Hitch:   leaf: {}", Top(leaf, n, 8));
-  if (!guest_leaf.empty()) {
-    REXLOG_WARN("Hitch:   innermost guest: {}", Top(guest_leaf, n, 8));
+  const std::string leaf_top = Top(leaf, n, 8);
+  const std::string guest_top = guest_leaf.empty() ? std::string{} : Top(guest_leaf, n, 8);
+  REXLOG_WARN("Hitch:   leaf: {}", leaf_top);
+  if (!guest_top.empty()) {
+    REXLOG_WARN("Hitch:   innermost guest: {}", guest_top);
     REXLOG_WARN("Hitch:   inclusive guest: {}", Top(inclusive, n, 12));
   }
   REXLOG_WARN("Hitch:   paths: {}", Top(paths, n, 4));
+  if (target.name.empty()) {
+    std::lock_guard<std::mutex> lk(g_last_summary_mutex);
+    g_last_summary = !guest_top.empty() ? guest_top : leaf_top;
+  }
 }
 
 // The process's threads whose description contains one of the words.
@@ -339,6 +348,11 @@ void NoteFrame() {
     return true;
   }();
   (void)started;
+}
+
+std::string LastHitchSummary() {
+  std::lock_guard<std::mutex> lk(g_last_summary_mutex);
+  return g_last_summary;
 }
 
 }  // namespace pinyon_shift::hitch

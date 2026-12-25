@@ -315,39 +315,20 @@ else()
     message(STATUS "Using the prebuilt ShiftGlue kit: ${PINYON_SHIFT_SHIFTGLUE_KIT}")
 endif()
 
-# TITLE_UPDATE_V4_BACKLOG: build the FH1 v4 title update from the USA disc.
-# Its code is generated from the patched executables in a separate tree.
-option(PINYON_SHIFT_TITLE_UPDATE_V4
-    "Build the FH1 v4 title-update executable (separate generated tree)" OFF)
+# FH1 TU4 (0.0.4.10) is the single required build target.
+set(PINYON_SHIFT_TITLE_UPDATE_V4 ON CACHE BOOL
+    "Build the required FH1 TU4 (0.0.4.10) executable" FORCE)
+add_compile_definitions(PINYON_SHIFT_TITLE_UPDATE_V4=1)
 # NEXT_LEVEL_RESEARCH.md NL-0.1: a checking build whose generated code wraps
-# every guest call in PowerPC ABI checks (rex/ppc/abi_poison.h). Its tree is
-# generated into .local/generated-abipoison from its own manifest.
+# every guest call in PowerPC ABI checks (rex/ppc/abi_poison.h).
 option(PINYON_SHIFT_RECOMP_ABI_POISON
     "Checking build: PowerPC ABI preservation checks and register poisoning around guest calls" OFF)
-# Probe build (NEXT_LEVEL_RESEARCH.md NL-2.3): the generated code counts every
-# function entry and records every indirect call's target, and the runtime
-# writes probe.json at exit. Its own tree, .local/generated-probe.
+# Probe build (NEXT_LEVEL_RESEARCH.md NL-2.3): per-function call counts and
+# indirect call targets (probe.json).
 option(PINYON_SHIFT_RECOMP_PROBE
     "Probe build: per-function call counts and indirect call targets (probe.json)" OFF)
-if(PINYON_SHIFT_TITLE_UPDATE_V4 AND PINYON_SHIFT_RECOMP_ABI_POISON)
-    message(FATAL_ERROR "PINYON_SHIFT_RECOMP_ABI_POISON has no v4 manifest; build it from the base game")
-endif()
-set(PINYON_SHIFT_CODEGEN_EXTRA_ARGS)
-if(PINYON_SHIFT_TITLE_UPDATE_V4)
-    set(_pinyon_default_manifest "config/rexglue/pinyon_shift_v4_manifest.toml")
-    set(_pinyon_default_generated ".local/generated-v4")
-    add_compile_definitions(PINYON_SHIFT_TITLE_UPDATE_V4=1)
-    list(APPEND PINYON_SHIFT_CODEGEN_EXTRA_ARGS --xex_apply_patches=true)
-    set(_pinyon_codegen_log_suffix "-v4")
-    # The v4 probe build: v4's call counts for its symbol ordering file (#745).
-    if(PINYON_SHIFT_RECOMP_PROBE)
-        set(_pinyon_default_manifest "config/rexglue/pinyon_shift_v4_probe_manifest.toml")
-        set(_pinyon_default_generated ".local/generated-v4-probe")
-        add_compile_definitions(PINYON_SHIFT_RECOMP_PROBE=1)
-        list(APPEND PINYON_SHIFT_CODEGEN_EXTRA_ARGS --probes)
-        set(_pinyon_codegen_log_suffix "-v4-probe")
-    endif()
-elseif(PINYON_SHIFT_RECOMP_ABI_POISON)
+set(PINYON_SHIFT_CODEGEN_EXTRA_ARGS --xex_apply_patches=true)
+if(PINYON_SHIFT_RECOMP_ABI_POISON)
     set(_pinyon_default_manifest "config/rexglue/pinyon_shift_abipoison_manifest.toml")
     set(_pinyon_default_generated ".local/generated-abipoison")
     add_compile_definitions(PINYON_SHIFT_RECOMP_ABI_POISON=1)
@@ -586,16 +567,6 @@ function(pinyon_shift_attach_rexglue target_name)
         set(_bolt_dir "${PROJECT_SOURCE_DIR}/config/performance/bolt")
         set(_bolt_flags -reorder-blocks=ext-tsp -reorder-functions=cdsort -split-functions
             -split-all-cold -infer-stale-profile)
-        if(NOT PINYON_SHIFT_TITLE_UPDATE_V4)
-            add_custom_command(TARGET ${target_name} POST_BUILD
-                COMMAND ${PINYON_SHIFT_LLVM_BOLT} $<TARGET_FILE:${target_name}>
-                    -o $<TARGET_FILE:${target_name}>.bolt
-                    -data=${_bolt_dir}/pinyon_shift-base.yaml ${_bolt_flags}
-                COMMAND ${CMAKE_COMMAND} -E rename $<TARGET_FILE:${target_name}>.bolt
-                    $<TARGET_FILE:${target_name}>
-                COMMENT "Rewriting the code layout of ${target_name} with llvm-bolt"
-                VERBATIM)
-        endif()
         if(REXSDK_DIR)
             # The SDK's targets live in another directory, so the rewritten
             # copies are made here and staged in their place.
@@ -738,11 +709,26 @@ function(pinyon_shift_add_host_objects target_name)
         "${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/imgui"
         "${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/tomlplusplus/include"
         "${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/renderdoc"
+        "${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/vulkan-headers/include"
         "${PINYON_SHIFT_SDK_SOURCE_DIR}")
     target_link_libraries(pinyon_shift_host PRIVATE rex::runtime rex::gpu-fh1)
     target_compile_definitions(pinyon_shift_host PRIVATE
         PINYON_SHIFT_VERSION="${PINYON_SHIFT_VERSION}"
         REXGLUE_BUILD_CONFIG="$<CONFIG>")
+    if(PINYON_SHIFT_HAS_FORZATECH_RENDER)
+        target_include_directories(pinyon_shift_host PRIVATE
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_render/include")
+        target_compile_definitions(pinyon_shift_host PRIVATE
+            PINYON_SHIFT_HAS_FORZATECH_RENDER=1
+            PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL="${PINYON_SHIFT_FORZATECH_RENDER_DEFAULT_DLL}")
+    endif()
+    if(PINYON_SHIFT_HAS_FORZATECH_AUDIO)
+        target_include_directories(pinyon_shift_host PRIVATE
+            "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_audio/include")
+        target_compile_definitions(pinyon_shift_host PRIVATE
+            PINYON_SHIFT_HAS_FORZATECH_AUDIO=1
+            PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL="${PINYON_SHIFT_FORZATECH_AUDIO_DEFAULT_DLL}")
+    endif()
     rexglue_apply_target_settings(pinyon_shift_host)
     if(target_name)
         target_link_libraries(${target_name} PRIVATE pinyon_shift_host)

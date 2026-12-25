@@ -66,19 +66,29 @@ constexpr uint32_t kAllRevealed = FH1_ADDR(0x828AF780u);
 // sub_828AF6F8(manager): the Treasure Map's reveal.
 constexpr uint32_t kRevealAll = FH1_ADDR(0x828AF6F8u);
 
-// Host pages found readable during the current check. IsHostReadable is a
-// system call, and the activity list's thousands of pointers share a few
-// pages; without this a check cost several milliseconds of the title's main
-// thread every 30 frames. Cleared at the start and end of each check.
-thread_local std::array<uintptr_t, 16> readable_pages{};
+// Host pages found readable during the current check. A 16-slot direct-mapped
+// cache thrashed across 287 heap-allocated activities; use a 256-slot linear-
+// probe table so every distinct page in a pass is probed at most once.
+constexpr size_t kReadablePageSlots = 256;
+constexpr size_t kReadablePageProbeLimit = 8;
+thread_local uint32_t readable_cache_depth = 0;
+thread_local std::array<uintptr_t, kReadablePageSlots> readable_pages{};
+std::atomic<bool> g_invalidate_owned{false};
 
 bool HostPageReadable(const void* host, size_t page_size) {
+  if (readable_cache_depth == 0) return rex::memory::IsHostReadable(host);
   const uintptr_t page = reinterpret_cast<uintptr_t>(host) / page_size + 1;
-  uintptr_t& slot = readable_pages[page % readable_pages.size()];
-  if (slot == page) return true;
-  if (!rex::memory::IsHostReadable(host)) return false;
-  slot = page;
-  return true;
+  const size_t start = (page ^ (page >> 8)) & (kReadablePageSlots - 1);
+  for (size_t probe = 0; probe < kReadablePageProbeLimit; ++probe) {
+    uintptr_t& slot = readable_pages[(start + probe) & (kReadablePageSlots - 1)];
+    if (slot == page) return true;
+    if (slot == 0) {
+      if (!rex::memory::IsHostReadable(host)) return false;
+      slot = page;
+      return true;
+    }
+  }
+  return rex::memory::IsHostReadable(host);
 }
 
 bool Readable(uint32_t address, uint32_t size) {
@@ -148,6 +158,13 @@ std::pair<uint32_t, uint32_t> CountRevealed(uint32_t manager) {
   return {(end - begin) / 4, revealed};
 }
 
+bool HasActivities(uint32_t manager) {
+  const uint32_t begin = Load32(manager + kManagerBegin);
+  const uint32_t end = Load32(manager + kManagerEnd);
+  return end > begin && (end - begin) % 4 == 0 && (end - begin) <= 4 * 4096 &&
+         Readable(begin, 4);
+}
+
 std::atomic<bool> g_queued{false};
 
 // One check, on the title's main thread: reveals everything once, when free
@@ -156,14 +173,24 @@ std::atomic<bool> g_queued{false};
 void ApplyTreasureMap() {
   static uint32_t logged_owned = 0;
   static uint32_t owned_checks = 0;
+  if (g_invalidate_owned.exchange(false, std::memory_order_acq_rel)) {
+    logged_owned = 0;
+    owned_checks = 0;
+  }
   const uint32_t manager = ActivityManager();
   if (manager == 0 || !pinyon_shift::dlc::GameModeReady()) return;
   // Owned stays owned (the profile saves it): look again only every 20th
-  // check, in case another profile is loaded into the same manager.
-  if (manager == logged_owned && ++owned_checks % 20 != 0) return;
+  // check, in case another profile is loaded into the same manager, and skip
+  // walking every activity on re-checks unless ownership is actually lost.
+  const bool same_owned = (manager == logged_owned);
+  if (same_owned && ++owned_checks % 20 != 0) return;
   if ((pinyon_shift::mod::CallGuest(kCollectiblesLive, {0}) & 0xFF) == 0) return;
   // While free roam loads the list is still empty, and sub_828AF780 finds an
   // empty list all revealed.
+  if (same_owned) {
+    if (!HasActivities(manager)) return;
+    if ((pinyon_shift::mod::CallGuest(kAllRevealed, {manager}) & 0xFF) != 0) return;
+  }
   const auto [activities, before] = CountRevealed(manager);
   if (activities == 0) return;
   if ((pinyon_shift::mod::CallGuest(kAllRevealed, {manager}) & 0xFF) != 0) {
@@ -192,11 +219,24 @@ void ApplyTreasureMap() {
 
 namespace pinyon_shift::dlc {
 
+ScopedReadablePageCache::ScopedReadablePageCache() {
+  if (readable_cache_depth++ == 0) readable_pages.fill(0);
+}
+
+ScopedReadablePageCache::~ScopedReadablePageCache() {
+  if (--readable_cache_depth == 0) readable_pages.fill(0);
+}
+
+void InvalidateTreasureMap() {
+  g_invalidate_owned.store(true, std::memory_order_release);
+}
+
 bool GameModeReady() {
   // The world as sub_828BC9D8 reaches it ([[[0x832DF024] + 4] + 4]), and the
   // game mode object at +124 whose +56 sub_824878D0 returns.
   constexpr uint32_t kWorldGameMode = 124;
   constexpr uint32_t kGameModeValue = 56;
+  const ScopedReadablePageCache cache;
   const uint32_t holder = LoadPointer(kGameHolder, kHolderHandle + 4);
   const uint32_t handle = holder ? LoadPointer(holder + kHolderHandle, 8) : 0;
   const uint32_t world = handle ? LoadPointer(handle + 4, kWorldGameMode + 4) : 0;
@@ -210,9 +250,8 @@ void UpdateTreasureMap() {
   frames = 0;
   if (g_queued.exchange(true, std::memory_order_acq_rel)) return;
   pinyon_shift::mod::EnqueueHostGuestTask([] {
-    readable_pages.fill(0);
+    const ScopedReadablePageCache cache;
     ApplyTreasureMap();
-    readable_pages.fill(0);
     g_queued.store(false, std::memory_order_release);
   });
 }

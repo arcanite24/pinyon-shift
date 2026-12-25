@@ -12,16 +12,16 @@ A native build for Apple silicon. The game's Vulkan renderer runs on Metal throu
 ## Requirements
 
 - An Apple silicon Mac (M1 or newer) with macOS 13.3 or newer. Intel Macs have an [experimental build](#intel-macs-experimental).
-- Your ISO of the USA retail disc (`MS-2505`) and about 20 GB free.
-- Apple's Command Line Tools. The launcher offers to install them.
+- Your ISO of the USA retail disc (`MS-2505`), **Title Update 4** (`tu00000001_00000000`, required), and about 12 GB free. No compiler or Command Line Tools install is needed for the binary release.
 
 ## Install and play
 
 1. Download `PinyonShift-Launcher-macos-arm64.zip` from the [latest release](https://github.com/arcanite24/pinyon-shift/releases/latest) and open it.
 2. The app is not notarized, so approve its first start under **System Settings → Privacy & Security → Open Anyway**.
-3. Install the Command Line Tools if the launcher asks for them.
-4. Choose your disc image, confirm ownership and choose **Verify and build**.
-5. Choose **Play**. Press **F6** in game for settings.
+3. Drop your USA ISO and Title Update 4 (or a folder containing both) onto the launcher, confirm ownership and choose **Import & Verify**.
+4. Choose **Play**. Press **F6** in game for settings.
+
+The release includes `recomplauncher.json` for Easy Setup in Quiver Launcher and RecompLauncher.
 
 On the M4 Pro Mac mini, full screen on a 120 Hz 4K TV with the frame-rate
 limits off, a 40 s free-roam drive (2026-11-01) held 120 fps at 1x, with
