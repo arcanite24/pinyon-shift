@@ -743,3 +743,12 @@ what = """In TU4, `0x83539DB0` holds `CPVSManager* g_pvs_manager`, embedded insi
 how = """TU4 PPC analysis of `sub_82E19878`, `sub_82A5ADE8`, `sub_82A59F40`, `sub_82959038`, `sub_82972A38`, `sub_8258B720`, and `sub_8258AF18`; exact parse of `Colorado_00.pvs` and `1,434/1,434` Colorado `.pvsz` files; verified live via `ProbeGuestHiddenWorldOids`, `oid_visibility_ownership_tests`, and `world_visibility_ownership_tests` (`SHIFT_FRAME_FLAG_AUTH_WORLD_OIDS`)."""
 confidence = """confirmed"""
 source = """horizon1-recomp src/native_renderer/forzatech_bridge/forzatech_bridge.cpp; shift-engine libs/world/src/open_world_async_streamer.cpp; shift-engine apps/carview/world_gpu_logic.cpp; shift-engine tests/oid_visibility_ownership_tests.cpp"""
+
+[[finding]]
+group = """Track data and scenery visibility"""
+v4 = """sub_82ECBB08 (world kind-4 .pgeo OEGP + 0x40 texture table -> Colorado_00.pvs PvsObjectTable::textures)"""
+name = """TU4 world kind-4 .pgeo OEGP + 0x40 PVS texture ID table (fairground rides and animated scenery)"""
+what = """World kind-4 `.pgeo` members inside `media/tracks/colorado/bin.zip` (such as the 9 Main Festival Hub fairground attractions: `Anim_ANIM_FRGND_Ferris7`, `Anim_ANIM_ITLY_Ride_Booster6`, `Anim_ANIM_ITLY_Ride_Fan4`, `Anim_ANIM_FRGND_Zipper2`, `Anim_ANIM_ITLY_Ride_NoFear3`, `Anim_ANIM_ITLY_Ride_Roundup5`, `Anim_ANIM_FRGND_InflatableShip14`, `Anim_ANIM_FRGND_InflatableSprayGun15`, and `Anim_ANIM_FRGND_HotAirBalloonCircle8`) leave their embedded `model_hdr + 0x44` `.xds` string-texture count at `0`. Instead, `OEGP + 0x40` stores `n_tex_refs`, followed at `align4(0x60 + name_len)` by `n_tex_refs` 8-byte `(u32 pvs_tex_record_idx, u32 0)` pairs. Each submesh draw record's `tex_index` (`-1`/`0xFFFFFFFF` for legitimately untextured geometry such as 19 submeshes of `Ride_Roundup5`) indexes that table, and each `pvs_tex_record_idx` indexes `Colorado_00.pvs`'s `PvsObjectTable::textures[idx].id` to resolve `_0x%08x.bix` (+ `_0x%08x_b.bix`) or `_0x%08x.bin` inside `tracks/colorado/bin.zip`."""
+how = """Traced TU4 `sub_82ECBB08` (`pinyon_shift_recomp.15.cpp`), verified binary offsets across all 270 Colorado kind-4 `.pgeo` geometry files (`2,003` submeshes), and validated all 9 fairground rides in `pgeo_anim_ownership_tests` and live 4K Fairground captures."""
+confidence = """confirmed"""
+source = """shift-engine libs/world/src/pgeo_anim_parser.cpp; shift-engine apps/carview/render/pgeo_tex_resolve.cpp; shift-engine tests/pgeo_anim_ownership_tests.cpp"""
