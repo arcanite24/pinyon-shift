@@ -223,8 +223,9 @@ REXCVAR_DEFINE_BOOL(pinyon_shift_native_rt_denoise, true, "Graphics",
 REXCVAR_DEFINE_UINT32(
     pinyon_shift_native_renderer_compare, 0, "Graphics",
     "Lockstep Xenos vs Native ForzaTech visual comparison (0=Off, 1=Half-Half Xenos|Native, "
-    "2=Xenos|Diff Heatmap, 3=Full-Res Side-by-Side 2xW, 4=HUD-Only Lockstep Diff)")
-    .range(0, 4)
+    "2=Xenos|Diff Heatmap, 3=Full-Res Side-by-Side 2xW, 4=HUD-Only Lockstep Diff, "
+    "5=HUD-Only Side-by-Side 2xW)")
+    .range(0, 5)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_DOUBLE(
     pinyon_shift_native_renderer_compare_split, 0.5, "Graphics",
@@ -3943,7 +3944,9 @@ void ProbeWorldParticles(rex::memory::Memory* mem, SceneSnapshot& out) {
     }
     const uint32_t em = ReadGuestPtr(mem, node + 40u, 624u);
     if (!em) continue;
-    if (!ReadGuestPtr(mem, em + 36u, 4u) || ReadBeU32(mem, em + 104u) == 0u) continue;
+    // Do not skip em+104 == 0 (post-cull visible count) when rb_count > 0 so frame-0 bursts
+    // spawned after CParticleSystemManagerNew::Update (e.g. 0.10s Backfire0..21) are preserved.
+    if (!ReadGuestPtr(mem, em + 36u, 4u)) continue;
     const uint32_t data_ptr = ReadBeU32(mem, em + 40u);
     const uint32_t rb_head = ReadBeU32(mem, em + 48u);
     const uint32_t rb_cap = ReadBeU32(mem, em + 52u);
@@ -3954,6 +3957,33 @@ void ProbeWorldParticles(rex::memory::Memory* mem, SceneSnapshot& out) {
     char eff_name[48]{};
     ReadGuestMsvcString(mem, node + 12u, eff_name, sizeof(eff_name));
     if (eff_name[0] == '\0') continue;
+    // Playground registers 22 numbered backfire clones ("Backfire0".."Backfire21").
+    // Normalize trailing digits after "Backfire" (case-insensitive) to "Backfire".
+    {
+      auto tolower_ascii = [](char c) -> char {
+        return (c >= 'A' && c <= 'Z') ? char(c + ('a' - 'A')) : c;
+      };
+      constexpr char kPrefix[] = "backfire";
+      bool is_backfire = true;
+      for (size_t k = 0u; k < 8u; ++k) {
+        if (tolower_ascii(eff_name[k]) != kPrefix[k]) {
+          is_backfire = false;
+          break;
+        }
+      }
+      if (is_backfire && eff_name[8] >= '0' && eff_name[8] <= '9') {
+        bool all_digits = true;
+        for (size_t k = 9u; eff_name[k] != '\0'; ++k) {
+          if (eff_name[k] < '0' || eff_name[k] > '9') {
+            all_digits = false;
+            break;
+          }
+        }
+        if (all_digits) {
+          eff_name[8] = '\0';
+        }
+      }
+    }
 
     const uint32_t first_p = out.particle_count;
     const uint32_t n_check = std::min(rb_count, rb_cap);
@@ -3969,16 +3999,20 @@ void ProbeWorldParticles(rex::memory::Memory* mem, SceneSnapshot& out) {
       ps.vel[0] = half_to_float(ReadHostBeU16(p + 16u));
       ps.vel[1] = half_to_float(ReadHostBeU16(p + 18u));
       ps.vel[2] = half_to_float(ReadHostBeU16(p + 20u));
+      // Keep raw retail half-extents (shift-engine applies 2.0x once for [-1,+1] quads).
       ps.size_x = half_to_float(ReadHostBeU16(p + 32u));
       ps.size_y = half_to_float(ReadHostBeU16(p + 34u));
-      ps.age_sec = half_to_float(ReadHostBeU16(p + 36u));
+      // p+36 is normalized age_u in [0.0, 1.0), not seconds.
+      const float age_u = half_to_float(ReadHostBeU16(p + 36u));
       ps.rand_seed = half_to_float(ReadHostBeU16(p + 38u));
       ps.lifetime_sec = half_to_float(ReadHostBeU16(p + 40u));
       ps.rotation_rad = half_to_float(ReadHostBeU16(p + 54u));
       if (!std::isfinite(ps.pos[0]) || !std::isfinite(ps.pos[1]) || !std::isfinite(ps.pos[2]) ||
+          !std::isfinite(age_u) || age_u < 0.0f || age_u >= 1.0f ||
           !std::isfinite(ps.lifetime_sec) || ps.lifetime_sec <= 1e-4f) {
         continue;
       }
+      ps.age_sec = age_u * ps.lifetime_sec;
       out.particles[out.particle_count++] = ps;
       mix(uint64_t(std::llround(double(ps.pos[0]) * 16.0)));
       mix(uint64_t(std::llround(double(ps.age_sec) * 256.0)));
@@ -3990,9 +4024,28 @@ void ProbeWorldParticles(rex::memory::Memory* mem, SceneSnapshot& out) {
       std::memcpy(es.effect_name, eff_name, sizeof(es.effect_name));
       es.first_particle = first_p;
       es.particle_count = emitted;
-      if (ReadU8(mem, em + 536u) != 0u) {
+      float em_mat[16]{};
+      ReadBeMat4(mem, em + 544u, em_mat);
+      bool mat_finite = true;
+      bool mat_is_identity = true;
+      bool mat_nonzero = false;
+      for (uint32_t k = 0u; k < 16u; ++k) {
+        if (!std::isfinite(em_mat[k])) {
+          mat_finite = false;
+          break;
+        }
+        const float expected = (k % 5u == 0u) ? 1.0f : 0.0f;
+        if (std::fabs(em_mat[k] - expected) > 1e-4f) {
+          mat_is_identity = false;
+        }
+        if (std::fabs(em_mat[k]) > 1e-6f) {
+          mat_nonzero = true;
+        }
+      }
+      // Playground cull/render test em+544 != Identity (Backfire0..21 set em+544 without em+536).
+      if (mat_finite && mat_nonzero && (ReadU8(mem, em + 536u) != 0u || !mat_is_identity)) {
         es.flags |= SHIFT_PARTICLE_EMITTER_LOCAL_SPACE;
-        ReadBeMat4(mem, em + 544u, es.world_mat);
+        std::memcpy(es.world_mat, em_mat, sizeof(es.world_mat));
       }
       mix(uint64_t(emitted) | (uint64_t(first_p) << 16u));
     }
@@ -6586,6 +6639,8 @@ class BridgeState {
       for (const auto& s : mod_u8) mod_ptrs.push_back(s.c_str());
 
       ShiftContentMountDesc mdesc{};
+      mdesc.title_id = SHIFT_TITLE_FH1;
+      mdesc.game_id = "fh1";
       mdesc.game_root = game_u8.c_str();
       mdesc.tu_path = tu_u8.empty() ? nullptr : tu_u8.c_str();
       mdesc.dlc_dir = dlc_u8.empty() ? nullptr : dlc_u8.c_str();
@@ -6710,6 +6765,8 @@ class BridgeState {
       for (const auto& s : mod_u8) mod_ptrs.push_back(s.c_str());
 
       ShiftContentMountDesc mdesc{};
+      mdesc.title_id = SHIFT_TITLE_FH1;
+      mdesc.game_id = "fh1";
       mdesc.game_root = game_u8.c_str();
       mdesc.tu_path = tu_u8.empty() ? nullptr : tu_u8.c_str();
       mdesc.dlc_dir = dlc_u8.empty() ? nullptr : dlc_u8.c_str();
@@ -6967,6 +7024,16 @@ class BridgeState {
     fd.camera_mode = psnap.camera_mode;
     fd.is_rewinding = psnap.is_rewinding ? 1u : 0u;
     fd.race_started = psnap.race_started ? 1u : 0u;
+    if (psnap.is_showroom) {
+      fd.gameplay_phase = SHIFT_GAMEPLAY_PHASE_SHOWROOM;
+    } else if (psnap.camera_mode == 6u) {
+      fd.gameplay_phase = SHIFT_GAMEPLAY_PHASE_PHOTO_MODE;
+    } else if (psnap.game_mode == 3u || psnap.game_mode == 18u || psnap.game_mode == 20u) {
+      fd.gameplay_phase =
+          psnap.race_started ? SHIFT_GAMEPLAY_PHASE_RACING : SHIFT_GAMEPLAY_PHASE_PRERACE_GRID;
+    } else {
+      fd.gameplay_phase = SHIFT_GAMEPLAY_PHASE_FREEROAM;
+    }
     if (api_.trigger_world_vfx && (psnap.game_mode == 3u || psnap.game_mode == 18u)) {
       if (psnap.race_started && !prev_race_started_vfx_ && psnap.car_count > 0u) {
         const float up_dir[3] = {0.0f, 1.0f, 0.0f};

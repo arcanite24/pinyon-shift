@@ -27,6 +27,9 @@
 
 #if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
 #include <shift/forzatech_audio_api.h>
+#if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
+#include <shift/forzatech_title_types.h>
+#endif
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -83,6 +86,7 @@ struct AudioApi {
   decltype(&shift_audio_create) create = nullptr;
   decltype(&shift_audio_destroy) destroy = nullptr;
   decltype(&shift_audio_mount_and_open) mount_and_open = nullptr;
+  decltype(&shift_audio_set_world) set_world = nullptr;
   decltype(&shift_audio_swap_car) swap_car = nullptr;
   decltype(&shift_audio_push_vehicle_frame) push_vehicle_frame = nullptr;
   decltype(&shift_audio_push_other_cars) push_other_cars = nullptr;
@@ -188,6 +192,7 @@ struct AudioApi {
     create = reinterpret_cast<decltype(create)>(sym("shift_audio_create"));
     destroy = reinterpret_cast<decltype(destroy)>(sym("shift_audio_destroy"));
     mount_and_open = reinterpret_cast<decltype(mount_and_open)>(sym("shift_audio_mount_and_open"));
+    set_world = reinterpret_cast<decltype(set_world)>(sym("shift_audio_set_world"));
     swap_car = reinterpret_cast<decltype(swap_car)>(sym("shift_audio_swap_car"));
     push_vehicle_frame =
         reinterpret_cast<decltype(push_vehicle_frame)>(sym("shift_audio_push_vehicle_frame"));
@@ -254,6 +259,7 @@ struct AudioApi {
     create = nullptr;
     destroy = nullptr;
     mount_and_open = nullptr;
+    set_world = nullptr;
     swap_car = nullptr;
     push_vehicle_frame = nullptr;
     push_other_cars = nullptr;
@@ -337,6 +343,7 @@ class AudioBridgeState {
           }
           if (api_.sync_dynamics_snapshots && in.has_dyn_snapshots) {
             api_.sync_dynamics_snapshots(ctx_, in.dyn_snapshots);
+            CheckFh1SpeedZoneCueLocked(in);
           }
         }
         if (owned_once_ || hmode > 0) {
@@ -355,6 +362,14 @@ class AudioBridgeState {
     if (!g_ready.load(std::memory_order_acquire)) {
       SetOwned(false);
       return;
+    }
+
+    // Async world swap when switching between Colorado and Rally (ColoradoDirt).
+    const char* want_world = (in.track_id == 1148u) ? "coloradodirt" : "colorado";
+    if (api_.set_world && ctx_ && !last_world_name_.empty() && last_world_name_ != want_world &&
+        !world_swap_busy_.load(std::memory_order_acquire)) {
+      last_world_name_ = want_world;
+      StartAsyncWorldSwap(last_world_name_, in.position);
     }
 
     // Async car swap when player changes vehicles.
@@ -492,6 +507,7 @@ class AudioBridgeState {
         }
         if (api_.sync_dynamics_snapshots && in.has_dyn_snapshots) {
           api_.sync_dynamics_snapshots(ctx_, in.dyn_snapshots);
+          CheckFh1SpeedZoneCueLocked(in);
           if (api_.set_master_gain && std::fabs(last_applied_duck_ - 1.0f) > 0.01f) {
             api_.set_master_gain(ctx_, 1.0f);
             last_applied_duck_ = 1.0f;
@@ -717,6 +733,7 @@ class AudioBridgeState {
     const double red = in.redline_rpm;
     const float sx = in.position[0], sy = in.position[1], sz = in.position[2];
     last_car_media_ = car;
+    last_world_name_ = world;
     init_thread_ = std::thread([this, mount_copy, car, world, idle, red, sx, sy, sz]() {
       if (shutting_down_.load(std::memory_order_acquire)) return;
       if (!api_.Load()) {
@@ -749,6 +766,12 @@ class AudioBridgeState {
       md.dlc_dir = dlc_u8.empty() ? nullptr : dlc_u8.c_str();
       md.cache_dir = cache_u8.empty() ? nullptr : cache_u8.c_str();
       md.world_name = world.c_str();
+      md.game_id = "fh1";
+#if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
+      md.title_id = SHIFT_TITLE_FH1;
+#else
+      md.title_id = 1u;
+#endif
       md.initial_car_media = car.c_str();
       md.idle_rpm = idle;
       md.redline_rpm = red;
@@ -772,6 +795,19 @@ class AudioBridgeState {
       REXLOG_INFO("ForzaTech native audio ready (world={}, car={})", world, car);
       diagnostics::RecordEvent("audio.forzatech_native_ready",
                                {{"world", world}, {"car", car}});
+    });
+  }
+
+  void StartAsyncWorldSwap(const std::string& world, const float pos[3]) {
+    if (world_swap_busy_.exchange(true, std::memory_order_acq_rel)) return;
+    if (world_swap_thread_.joinable()) world_swap_thread_.join();
+    const float sx = pos[0], sy = pos[1], sz = pos[2];
+    world_swap_thread_ = std::thread([this, world, sx, sy, sz]() {
+      if (!shutting_down_.load(std::memory_order_acquire) && ctx_ && api_.set_world) {
+        const float sp[3] = {sx, sy, sz};
+        (void)api_.set_world(ctx_, world.c_str(), nullptr, sp);
+      }
+      world_swap_busy_.store(false, std::memory_order_release);
     });
   }
 
@@ -868,6 +904,7 @@ class AudioBridgeState {
       desc.group_snapshot_ids[g] = in.dyn_snapshots[g];
     }
     api_.sync_auth_mix(ctx_, &desc);
+    CheckFh1SpeedZoneCueLocked(in);
     if (REXCVAR_GET(pinyon_shift_audio_audit)) {
       for (int g = 0; g < 10; ++g) {
         if (in.dyn_snapshots[g] != last_audit_snaps_[g]) {
@@ -880,9 +917,26 @@ class AudioBridgeState {
     }
   }
 
+  void CheckFh1SpeedZoneCueLocked(const DrivingAudioInput& in) {
+    if (!ctx_ || !api_.play_ui_event) return;
+    const int32_t sid = in.dyn_snapshots[4];
+    if (sid < 0 || sid >= 64 || sid == last_speedzone_sid_) return;
+    const int32_t prev_sid = last_speedzone_sid_;
+    last_speedzone_sid_ = sid;
+    if (prev_sid >= 0) {
+      // FH1 Group 4 tracks SpeedZone / AverageSpeed transitions (AverageSpeedEnter=23, AverageSpeedExit=24).
+      if (sid == 23 && prev_sid != 23) {
+        api_.play_ui_event(ctx_, "AverageStart", nullptr, 0.9f);
+      } else if (sid == 24 && prev_sid == 23) {
+        api_.play_ui_event(ctx_, "AverageEnd", nullptr, 0.9f);
+      }
+    }
+  }
+
   void JoinThreads() {
     if (init_thread_.joinable()) init_thread_.join();
     if (swap_thread_.joinable()) swap_thread_.join();
+    if (world_swap_thread_.joinable()) world_swap_thread_.join();
   }
 
   void DetectPhysicsImpulses(const DrivingAudioInput& in) {
@@ -949,13 +1003,17 @@ class AudioBridgeState {
   ShiftAudioContext* ctx_ = nullptr;
   std::thread init_thread_;
   std::thread swap_thread_;
+  std::thread world_swap_thread_;
   std::atomic<bool> init_started_{false};
   std::atomic<bool> swap_busy_{false};
+  std::atomic<bool> world_swap_busy_{false};
   std::atomic<bool> shutting_down_{false};
   std::string last_car_media_;
+  std::string last_world_name_;
   uint32_t last_snap_ = UINT32_MAX;
   int32_t last_race_mode_ = -1;
   int32_t last_homespace_mode_ = -1;
+  int32_t last_speedzone_sid_ = -1;
   int32_t last_audit_snaps_[10]{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
   float duck_gain_ = 1.0f;
   float last_applied_duck_ = 1.0f;

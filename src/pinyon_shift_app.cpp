@@ -2137,6 +2137,30 @@ bool PinyonShiftApp::OnWindowCloseRequested() {
   pinyon_shift::diagnostics::RecordEvent(
       "pgo.profile.dump", {{"result", std::to_string(profile_result)}});
 #endif
+#if REX_PLATFORM_WIN32
+  // ReXApp::OnClosing calls std::_Exit(0), which on Windows calls ExitProcess(0)
+  // and runs DllMain(DLL_PROCESS_DETACH) + static destructors on loaded DLLs.
+  // Because forzatech_bridge::Uninstall(gs) intentionally skips shift_render_destroy
+  // while the swapchain is live to avoid a DWM deadlock in vkDeviceWaitIdle, DLL
+  // detach on shift_forzatech_render.dll can hit std::terminate (0xC0000409) on
+  // unjoined background worker threads. TerminateProcess cleanly skips DLL detach
+  // after all host state, saves, and logs are flushed.
+  if (pinyon_shift::native_renderer::forzatech_bridge::IsDllLoaded()) {
+    if (runtime() && runtime()->kernel_state()) {
+      runtime()->kernel_state()->TerminateTitle();
+    }
+    if (runtime() && rex::ppc::ProbeActive()) {
+      auto path = runtime()->user_data_root() / "logs" / "probe.json";
+      if (rex::ppc::ProbeDump(path)) {
+        REXLOG_INFO("Probe data written to {}", path.string());
+      }
+    }
+    REXLOG_INFO("Title terminated; hard-exiting process.");
+    rex::perf::FlushCsv();
+    rex::FlushLogging();
+    TerminateProcess(GetCurrentProcess(), 0);
+  }
+#endif
   return true;
 }
 
