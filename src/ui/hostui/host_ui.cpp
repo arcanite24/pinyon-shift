@@ -886,17 +886,27 @@ bool HostUi::HasHud() const {
 void HostUi::DrawOverlay(rex::ui::UIDrawContext& context) {
   if (!overlay_source_) return;
   const auto discs = overlay_source_();
+  const auto window_width = window_.GetActualPhysicalWidth();
+  const auto window_height = window_.GetActualPhysicalHeight();
+  if (!window_width || !window_height) return;
   if (discs.empty() || !PrepareCanvas(context)) return;
-  drawer_.Begin(context, float(context.render_target_width()),
-                float(context.render_target_height()));
+  const float target_width = float(context.render_target_width());
+  const float target_height = float(context.render_target_height());
+  // The swapchain can be smaller than the window that receives touch events.
+  const float scale_x = target_width / float(window_width);
+  const float scale_y = target_height / float(window_height);
+  drawer_.Begin(context, target_width, target_height);
   for (const auto& disc : discs) {
-    DrawDisc(disc.x, disc.y, disc.radius, disc.pressed ? Rgba(255, 255, 255, 120)
-                                                       : Rgba(255, 255, 255, 45));
+    const float x = disc.x * scale_x;
+    const float y = disc.y * scale_y;
+    const float radius_y = disc.radius * scale_y;
+    DrawDisc(x, y, disc.radius * scale_x, radius_y,
+             disc.pressed ? Rgba(255, 255, 255, 120) : Rgba(255, 255, 255, 45));
     if (!disc.label.empty()) {
       // Labels in title units: the canvas maps them back to these pixels.
-      const float size = std::max(14.0f, disc.radius / canvas_.scale * 0.55f);
-      DrawText(Face::kLabel, size, disc.label, (disc.x - canvas_.x) / canvas_.scale,
-               (disc.y - canvas_.y) / canvas_.scale + size * 0.35f, Rgba(255, 255, 255, 210),
+      const float size = std::max(14.0f, radius_y / canvas_.scale * 0.55f);
+      DrawText(Face::kLabel, size, disc.label, (x - canvas_.x) / canvas_.scale,
+               (y - canvas_.y) / canvas_.scale + size * 0.35f, Rgba(255, 255, 255, 210),
                0.5f);
     }
   }
@@ -906,7 +916,7 @@ void HostUi::DrawOverlay(rex::ui::UIDrawContext& context) {
   RequestPaint();
 }
 
-void HostUi::DrawDisc(float x, float y, float radius, uint32_t color) {
+void HostUi::DrawDisc(float x, float y, float radius_x, float radius_y, uint32_t color) {
   Batch& batch = BatchFor(white_.get());
   constexpr int kSegments = 32;
   const auto centre = uint16_t(batch.vertices.size());
@@ -914,7 +924,7 @@ void HostUi::DrawDisc(float x, float y, float radius, uint32_t color) {
   for (int i = 0; i <= kSegments; ++i) {
     const float angle = float(i) * 6.2831853f / float(kSegments);
     batch.vertices.push_back(
-        {x + radius * std::cos(angle), y + radius * std::sin(angle), 0.5f, 0.5f, color});
+        {x + radius_x * std::cos(angle), y + radius_y * std::sin(angle), 0.5f, 0.5f, color});
   }
   for (int i = 0; i < kSegments; ++i) {
     batch.indices.push_back(centre);
@@ -1236,8 +1246,9 @@ class ScreenPainter final : public Painter {
   }
   void Disc(float x, float y, float radius, uint32_t color) override {
     const auto& canvas = host_.canvas_;
+    const float scaled_radius = radius * canvas.scale;
     host_.DrawDisc(canvas.x + x * canvas.scale, canvas.y + y * canvas.scale,
-                   radius * canvas.scale, color);
+                   scaled_radius, scaled_radius, color);
   }
   float Text(Font font, float size, std::string_view text, float x, float baseline,
              uint32_t color, float align) override {

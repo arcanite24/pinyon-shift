@@ -180,7 +180,7 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
   Batch& BatchFor(rex::ui::ImmediateTexture* texture);
   void DrawHud(rex::ui::UIDrawContext& context);
   void DrawOverlay(rex::ui::UIDrawContext& context);
-  void DrawDisc(float x, float y, float radius, uint32_t color);
+  void DrawDisc(float x, float y, float radius_x, float radius_y, uint32_t color);
   bool HasHud() const;
   // Sets the canvas for this draw; false while there is nothing to draw to.
   bool PrepareCanvas(rex::ui::UIDrawContext& context);
