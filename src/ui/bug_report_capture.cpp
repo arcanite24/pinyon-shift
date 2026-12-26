@@ -153,7 +153,7 @@ void SaveBugReportPair(rex::ui::Presenter* presenter, BugReportToastFn post_toas
         "  \"native_stats\": {{\"device\": \"{}\", \"msaa\": {}, \"gpu_frame_ms\": {:.2f}, "
         "\"resident_draws\": {}, \"draws_drawn\": {}, \"draws_culled\": {}, \"hiz_culled\": {}, "
         "\"shadow_draws\": {}, \"world_chunks\": {}, \"world_tex_count\": {}, \"upload_queue\": {}, "
-        "\"loaded_cars\": {}, \"vram_used_mb\": {:.1f}, \"vram_budget_mb\": {:.1f}, "
+        "\"loaded_cars\": {}, \"car_procedural_fallbacks\": {}, \"vram_used_mb\": {:.1f}, \"vram_budget_mb\": {:.1f}, "
         "\"adapted_luminance\": {:.4f}}}\n"
         "}}\n",
         meta.frame_seq, JsonEscape(meta.prior_renderer), single_w, h, meta.track_id,
@@ -163,7 +163,7 @@ void SaveBugReportPair(rex::ui::Presenter* presenter, BugReportToastFn post_toas
         JsonEscape(meta.car_media_name), meta.car_world[0], meta.car_world[1], meta.car_world[2],
         JsonEscape(meta.device_name), meta.msaa, meta.gpu_frame_ms, meta.resident_draws,
         meta.draws_drawn, meta.draws_culled, meta.hiz_culled, meta.shadow_draws, meta.world_chunks,
-        meta.world_tex_count, meta.upload_queue, meta.loaded_cars,
+        meta.world_tex_count, meta.upload_queue, meta.loaded_cars, meta.car_procedural_fallbacks,
         double(meta.vram_used_bytes) / (1024.0 * 1024.0),
         double(meta.vram_budget_bytes) / (1024.0 * 1024.0), meta.adapted_luminance);
     {

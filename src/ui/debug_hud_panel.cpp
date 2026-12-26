@@ -791,8 +791,9 @@ class DebugHudState {
       std::snprintf(buf, sizeof(buf), "%u / %u  (Cull %u  HiZ %u  Shdw %u)", nr.draws_drawn,
                     nr.resident_draws, nr.draws_culled, nr.hiz_culled, nr.shadow_draws);
       row("Native Draws", buf);
-      std::snprintf(buf, sizeof(buf), "%.1fK tris  Chunks %u  UploadQ %u  Cars %u",
-                    nr.world_triangles / 1000.0f, nr.world_chunks, nr.upload_queue, nr.loaded_cars);
+      std::snprintf(buf, sizeof(buf), "%.1fK tris  Chunks %u  UploadQ %u  Cars %u (Fb %u)",
+                    nr.world_triangles / 1000.0f, nr.world_chunks, nr.upload_queue, nr.loaded_cars,
+                    nr.car_procedural_fallbacks);
       row("World / Stream", buf);
       std::snprintf(buf, sizeof(buf), "VFX %u  Skids %u  Crowds %u  Debris %u  Brk %u",
                     nr.live_particles, nr.skid_segments, nr.crowd_spectators, nr.active_debris,

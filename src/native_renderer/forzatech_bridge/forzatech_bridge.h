@@ -102,6 +102,7 @@ struct DualCaptureMeta {
   uint32_t world_tex_count = 0u;
   uint32_t upload_queue = 0u;
   uint32_t loaded_cars = 0u;
+  uint32_t car_procedural_fallbacks = 0u;
   uint32_t msaa = 0u;
   uint64_t vram_used_bytes = 0u;
   uint64_t vram_budget_bytes = 0u;
@@ -149,6 +150,7 @@ struct NativeRenderUiSnapshot {
   uint32_t world_tex_count = 0u;
   uint32_t upload_queue = 0u;
   uint32_t loaded_cars = 0u;
+  uint32_t car_procedural_fallbacks = 0u;
   uint32_t live_particles = 0u;
   uint32_t skid_segments = 0u;
   uint32_t crowd_spectators = 0u;
