@@ -1035,10 +1035,17 @@ void PinyonShiftApp::OnPreSetup(rex::RuntimeConfig& config) {
   // 17-28 fps -> locked 60.0 fps, eliminating VK_SUBOPTIMAL_KHR stalls). Keep
   // TU_DEBUG=sysmem available for explicit xenos mode or user TOML overrides.
   if (config.gpu_plugin == "fh1" &&
-      rex::cvar::GetFlagByName("pinyon_shift_native_renderer") != "xenos" &&
-      (!host_config_ || !host_config_->Get("android_gpu_driver_sysmem").has_value())) {
-    rex::cvar::SetFlagByName("android_gpu_driver_sysmem", "false");
-    REXLOG_INFO("Native ForzaTech Android: android_gpu_driver_sysmem=false (GMEM tiling enabled)");
+      rex::cvar::GetFlagByName("pinyon_shift_native_renderer") != "xenos") {
+    if (!host_config_ || !host_config_->Get("android_gpu_driver_sysmem").has_value()) {
+      rex::cvar::SetFlagByName("android_gpu_driver_sysmem", "false");
+      REXLOG_INFO("Native ForzaTech Android: android_gpu_driver_sysmem=false (GMEM tiling enabled)");
+    }
+    // Native ForzaTech runs with 0 Xenos draws; skip Xenos's 256 MB upfront texture prealloc
+    // on unified-RAM Android devices unless explicitly configured by the player.
+    if (!host_config_ || !host_config_->Get("vulkan_texture_memory_prealloc_mb").has_value()) {
+      rex::cvar::SetFlagByName("vulkan_texture_memory_prealloc_mb", "0");
+      REXLOG_INFO("Native ForzaTech Android: vulkan_texture_memory_prealloc_mb=0 (Xenos prealloc disabled)");
+    }
   }
 #endif
   if (REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) {

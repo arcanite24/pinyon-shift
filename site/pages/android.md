@@ -60,8 +60,8 @@ The Android app opens into a console-style, controller-navigable launcher (Play,
 
 | Hardware tier | Example GPUs | Default resolution & AA / upscaler | Quality preset |
 | --- | --- | --- | --- |
-| Android Flagship (8 Elite) | Adreno 830 / 840 | 1080p + Qualcomm SGSR 2 (100% Native AA) | High (2048px shadows, 8x AF, VRS, 60 fps cap) |
-| Android High (8 Gen 2 / 3) | Adreno 740 / 750, Immortalis-G720/G925 | 1080p + Qualcomm SGSR 2 (75% scale) | Medium (1024px shadows, 4x AF, VRS, 60 fps cap) |
+| Android Flagship (8 Elite) | Adreno 830 / 840 | 1080p Native (100% scale, 2x MSAA, no upscaling) | High (2048px shadows, 8x AF, VRS, 60 fps cap) |
+| Android High (8 Gen 2 / 3) | Adreno 740 / 750, Immortalis-G720/G925 | 1080p Native (100% scale, 2x MSAA, no upscaling) | High (1024px shadows, 8x AF, VRS, 60 fps cap) |
 | Android Balanced | Adreno 6xx, mid-range Mali | 720p + Qualcomm SGSR 2 (85% scale) | Low (1024px shadows, 2x AF, VRS, 60 fps cap) |
 
 - **Anti-aliasing & upscaling:** **Qualcomm SGSR 2** (`sgsr2`, 2-pass FP16 mobile temporal AA + upscaler) is the recommended mobile replacement for 1x/2x MSAA, using Native ForzaTech depth, per-pixel motion vectors, and Halton jitter at 1x MSAA bandwidth. Measured side-by-side on the Odin 2 Portal (Adreno 740, `fh1-free-roam.fh1test`, 85% scale `1632x918 -> 1920x1080`), SGSR 2 runs **39% faster than Native TAA** and **5.3x faster than desktop FSR 3** (`1.10 ms` at full 680 MHz clock; `3.36 ms` vs `4.67 ms` TAA vs `17.97 ms` FSR 3 at idle 220 MHz clock) while keeping power lines, car creases, and foliage clean. **Native TAA**, **FSR 1**, **CAS**, **FSR 2 / FSR 3**, and spatial **SMAA 1X** / **FXAA** are also selectable in **SETTINGS > GRAPHICS**.

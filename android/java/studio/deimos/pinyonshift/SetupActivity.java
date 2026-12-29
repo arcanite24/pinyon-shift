@@ -1469,24 +1469,27 @@ public class SetupActivity extends Activity implements View.OnClickListener {
 
     private void refreshSummary() {
         String rendererRaw = config.get("pinyon_shift_native_renderer", "native");
-        String qualityRaw = config.get("pinyon_shift_native_renderer_quality", "1");
+        String qualityRaw = config.get("pinyon_shift_native_renderer_quality", "2");
         String outW = config.get("pinyon_shift_native_target_width", "1920");
         String outH = config.get("pinyon_shift_native_target_height", "1080");
-        String scale = config.get("pinyon_shift_native_render_scale_pct", "75");
-        String upscaler = LauncherConfig.formatUpscaler(config.get("present_effect", "sgsr2"));
+        String scale = config.get("pinyon_shift_native_render_scale_pct", "100");
+        String msaa = config.get("pinyon_shift_native_renderer_msaa", "2");
+        String upscaler = LauncherConfig.formatUpscaler(config.get("present_effect", "none"));
         String fg = LauncherConfig.formatFrameGen(config.get("present_frame_generation", "off"));
-        String fps = LauncherConfig.formatFpsCap(config.get("pinyon_shift_fh1_render_fps_limit", "0"));
+        String fps = LauncherConfig.formatFpsCap(config.get("pinyon_shift_fh1_render_fps_limit", "60"));
         String driver = LauncherConfig.formatDriver(config.get("android_gpu_driver", "auto"));
 
         String shortRenderer = "xenos".equalsIgnoreCase(rendererRaw) ? "Xenos" : "Native";
+        String aaTag = ("100".equals(scale) && !"1".equals(msaa)) ? (msaa + "x MSAA") : (scale + "%");
         LauncherTheme.updateStatusPill(pillProfile,
-                shortRenderer + " · " + outH + "p · " + scale + "%",
+                shortRenderer + " · " + outH + "p · " + aaTag,
                 LauncherTheme.ACCENT);
 
         String shortUpscaler = upscaler.replace("Qualcomm ", "");
+        String msaaPart = "1".equals(msaa) ? "" : (" · " + msaa + "x MSAA");
         String fgPart = "Off".equalsIgnoreCase(fg) ? "" : " · " + fg;
         summaryRenderer.setText(LauncherConfig.formatRenderer(rendererRaw) + " · " + LauncherConfig.formatQuality(qualityRaw));
-        summaryDisplay.setText(outW + " \u00D7 " + outH + " (" + scale + "%) · " + shortUpscaler + fgPart + " · " + fps);
+        summaryDisplay.setText(outW + " \u00D7 " + outH + " (" + scale + "%)" + msaaPart + " · " + shortUpscaler + fgPart + " · " + fps);
         summaryDriver.setText(LauncherConfig.gpuLabel() + " · " + driver);
 
         int mods = config.enabledModCount();

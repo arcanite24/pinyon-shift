@@ -276,7 +276,7 @@ final class GameArchiveImporter {
         incompleteMarker.getParentFile().mkdirs();
         new FileOutputStream(incompleteMarker).close();
 
-        byte[] buffer = new byte[1 << 20];
+        byte[] buffer = new byte[4 << 20];
         ByteBuffer bb = ByteBuffer.wrap(buffer);
         long done = 0;
         int count = entries.size();

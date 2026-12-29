@@ -170,9 +170,14 @@ final class LauncherConfig {
                     {"pinyon_shift_native_target_width", "1920"},
                     {"pinyon_shift_native_target_height", "1080"},
                     {"pinyon_shift_native_render_scale_pct", "100"},
-                    {"present_effect", "\"sgsr2\""},
+                    {"present_effect", "\"none\""},
                     {"present_frame_generation", "\"off\""},
                     {"pinyon_shift_native_renderer_quality", "2"},
+                    {"pinyon_shift_native_renderer_msaa", "2"},
+                    {"pinyon_shift_native_anisotropy", "8"},
+                    {"pinyon_shift_native_renderer_shadow_size", "2048"},
+                    {"pinyon_shift_native_renderer_shadow_cascades", "2"},
+                    {"pinyon_shift_native_vrs", "true"},
                     {"pinyon_shift_fh1_render_fps_limit", "60"},
                     {"android_gpu_driver", "\"auto\""}
             });
@@ -181,10 +186,15 @@ final class LauncherConfig {
                     {"pinyon_shift_native_renderer", "\"native\""},
                     {"pinyon_shift_native_target_width", "1920"},
                     {"pinyon_shift_native_target_height", "1080"},
-                    {"pinyon_shift_native_render_scale_pct", "75"},
-                    {"present_effect", "\"sgsr2\""},
+                    {"pinyon_shift_native_render_scale_pct", "100"},
+                    {"present_effect", "\"none\""},
                     {"present_frame_generation", "\"off\""},
-                    {"pinyon_shift_native_renderer_quality", "1"},
+                    {"pinyon_shift_native_renderer_quality", "2"},
+                    {"pinyon_shift_native_renderer_msaa", "2"},
+                    {"pinyon_shift_native_anisotropy", "8"},
+                    {"pinyon_shift_native_renderer_shadow_size", "1024"},
+                    {"pinyon_shift_native_renderer_shadow_cascades", "2"},
+                    {"pinyon_shift_native_vrs", "true"},
                     {"pinyon_shift_fh1_render_fps_limit", "60"},
                     {"android_gpu_driver", "\"auto\""}
             });
@@ -197,6 +207,11 @@ final class LauncherConfig {
                     {"present_effect", "\"sgsr2\""},
                     {"present_frame_generation", "\"off\""},
                     {"pinyon_shift_native_renderer_quality", "0"},
+                    {"pinyon_shift_native_renderer_msaa", "1"},
+                    {"pinyon_shift_native_anisotropy", "2"},
+                    {"pinyon_shift_native_renderer_shadow_size", "1024"},
+                    {"pinyon_shift_native_renderer_shadow_cascades", "2"},
+                    {"pinyon_shift_native_vrs", "true"},
                     {"pinyon_shift_fh1_render_fps_limit", "60"},
                     {"android_gpu_driver", "\"auto\""}
             });
@@ -217,7 +232,7 @@ final class LauncherConfig {
     }
 
     static String formatUpscaler(String val) {
-        if (val == null) return "SGSR 2";
+        if (val == null) return "Off (Native)";
         switch (val.toLowerCase(Locale.ROOT)) {
             case "sgsr2": return "Qualcomm SGSR 2";
             case "fsr3": return "FSR 3";
@@ -225,7 +240,7 @@ final class LauncherConfig {
             case "taa": return "Native TAA";
             case "fsr": return "FSR 1";
             case "cas": return "CAS";
-            case "none": case "bilinear": return "Off (Bilinear)";
+            case "none": case "bilinear": return "Off (Native)";
             default: return val.toUpperCase(Locale.ROOT);
         }
     }
