@@ -13,7 +13,7 @@ A developer alpha. The Android build is the unified TU4 (`v4`) recompiled game, 
 
 - A Windows PC where the game is already built and plays.
 - About 15 GB free on the PC's install drive. The launcher downloads the pinned Android SDK, NDK and JDK 17 when the PC has none, after you accept the Android SDK license. With Android Studio's SDK already installed, it adds the missing packages to that SDK with its own pinned command-line tools. When the release carries a prebuilt app shell (the app, runtime and renderer, nothing from the game), the launcher downloads only the shell, the NDK and platform-tools: no JDK, no SDK manager, and the PC compiles only the game code. The launcher aligns and signs the APK itself, with the same key as before.
-- An arm64 device with an ARMv8.2 CPU (for example, Cortex-A55 or Cortex-A75), Android 13 or later and a Vulkan 1.3 driver, about 8.5 GB free for the extracted base disc and required Title Update v4 (`default.xexp` + `media.zip`). A later phone release date alone does not establish the CPU's instruction support.
+- An arm64 device with an ARMv8.2 CPU (for example, Cortex-A55 or Cortex-A75), Android 13 or later and a Vulkan 1.3 driver, about 8.5 GB free for the extracted base disc and required Title Update v4 (`default.xexp`, facade `.xexp`s, and `media.zip`). A later phone release date alone does not establish the CPU's instruction support.
 - Tuned for Snapdragon 8 Gen 2 or newer (Adreno 740 and up).
 - **Mali, Tensor, Exynos and Dimensity GPUs** need an opt-in on the app's setup screen before the game starts: tick **Allow GPUs without vertex shader stores** (long-press the icon, **Get files from PC**, scroll to Experimental). The setup screen shows a hint when the device has no Qualcomm GPU driver. See [troubleshooting](#troubleshooting).
 
@@ -23,7 +23,12 @@ Older devices remain unqualified. The [minimum-requirements audit](https://githu
 
 ## Install standalone or over Wi-Fi
 
-Once `pinyon-shift.apk` is installed on the device, you can import your extracted base game (`default.xex`) and required Title Update v4 (`default.xexp` + `media.zip`) completely standalone through the setup screen's **Choose folder…** button (picking either folder separately or one combined folder containing both), or copy them from your PC over Wi-Fi:
+Once `pinyon-shift.apk` is installed on the device, you can import your Forza Horizon (USA, `MS-2505`) base disc and required Title Update 4 (`v4`) completely standalone through the setup screen's **Choose file…** or **Choose folder…** buttons — or copy them from your PC over Wi-Fi:
+
+- **Base disc:** raw Xbox 360 `.iso` (extracted directly on-device via built-in XDVDFS reader with SHA-256 verification of the executables, skipping `$SystemUpdate`), or an already-extracted disc folder (`default.xex`, facades, `media/`).
+- **Title Update 4 (`v4`, required):** a `.zip` containing `tu00000001_00000000` (such as `Forza_Horizon_(World)_(v4)_(4000D145)_(Title_Update).zip` with `4D5309C9/000B0000/tu00000001_00000000`), a `.zip` of the four extracted TU4 files (`default.xexp`, `SpeechFacade_default.xexp`, `XMediaFacade_default.xexp`, `media.zip`), the raw STFS package `tu00000001_00000000`, or an extracted TU4 folder. You can select multiple files at once with **Choose file…** or pick a single folder holding both with **Choose folder…**.
+
+Or copy from your PC over Wi-Fi:
 
 1. In the launcher, choose **Android**, then **Build APK**. The first build takes 20 to 60 minutes.
 2. Choose **Share on Wi-Fi**. Scan the QR code with the device's camera, download the app and open it. Android asks once to allow the browser to install apps; Windows asks once to allow the launcher on private networks.
