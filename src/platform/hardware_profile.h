@@ -44,6 +44,12 @@ struct HardwarePreset {
   std::vector<std::pair<std::string, std::string>> settings;
 };
 
+// Returns true on Android devices with active air/fan cooling (gaming handhelds
+// such as AYN Odin 2/Portal, Retroid Pocket, AYANEO Pocket, RedMagic, or any
+// device exposing a readable thermal/hwmon fan cooling node). Returns false on
+// passively cooled phones and non-Android platforms.
+bool IsAirCooledAndroidDevice();
+
 // Queries the active Vulkan device (or fallback defaults when non-Vulkan).
 HardwareGpuInfo ProbeActiveGpu(const rex::ui::GraphicsProvider* provider);
 

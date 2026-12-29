@@ -39,18 +39,28 @@ final class LauncherConfig {
     }
 
     String get(String key, String fallback) {
-        if (!configFile.isFile()) return fallback;
+        String val = getRaw(key);
+        return (val == null || val.isEmpty()) ? fallback : val;
+    }
+
+    String getOrDefault(String key, String fallback) {
+        String val = getRaw(key);
+        return val != null ? val : fallback;
+    }
+
+    private String getRaw(String key) {
+        if (!configFile.isFile()) return null;
         String text = readFileText(configFile);
-        if (text == null) return fallback;
+        if (text == null) return null;
         Pattern p = Pattern.compile("^[ \\t]*" + Pattern.quote(key) + "[ \\t]*=[ \\t]*([^#\\r\\n]+)",
                 Pattern.MULTILINE);
         Matcher m = p.matcher(text);
-        if (!m.find()) return fallback;
+        if (!m.find()) return null;
         String val = m.group(1).trim();
         if (val.length() >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
             val = val.substring(1, val.length() - 1);
         }
-        return val.isEmpty() ? fallback : val;
+        return val;
     }
 
     boolean set(String key, String rawLiteral) {
@@ -160,17 +170,71 @@ final class LauncherConfig {
         return new File("/sys/class/kgsl/kgsl-3d0").exists() ? "Qualcomm Adreno" : "Non-Adreno GPU";
     }
 
+    private static Boolean cachedAirCooled;
+
+    static boolean isAirCooledDevice() {
+        if (cachedAirCooled != null) return cachedAirCooled;
+        boolean found = detectAirCooledDevice();
+        cachedAirCooled = found;
+        return found;
+    }
+
+    private static boolean detectAirCooledDevice() {
+        for (int i = 0; i < 64; i++) {
+            String type = readFirstLineLower(new File("/sys/class/thermal/cooling_device" + i + "/type"));
+            if (type != null && type.contains("fan")) return true;
+        }
+        for (int i = 0; i < 16; i++) {
+            File dir = new File("/sys/class/hwmon/hwmon" + i);
+            if (new File(dir, "fan1_input").exists()) return true;
+            String name = readFirstLineLower(new File(dir, "name"));
+            if (name != null && name.contains("fan")) return true;
+        }
+        File[] leds = new File("/sys/class/leds").listFiles();
+        if (leds != null) {
+            for (File f : leds) {
+                if (f.getName().toLowerCase(Locale.ROOT).contains("fan")) return true;
+            }
+        }
+        String id = ((Build.MANUFACTURER != null ? Build.MANUFACTURER : "") + " "
+                + (Build.BRAND != null ? Build.BRAND : "") + " "
+                + (Build.MODEL != null ? Build.MODEL : "") + " "
+                + (Build.DEVICE != null ? Build.DEVICE : "") + " "
+                + (Build.BOARD != null ? Build.BOARD : "")).toLowerCase(Locale.ROOT);
+        String[] fanDevices = new String[] {
+                "ayn", "odin", "thor", "retroid", "rp4", "rp5", "pocket 4", "pocket 5",
+                "pocket mini", "pocket flip", "ayaneo", "redmagic", "nx709", "nx719",
+                "nx729", "nx769", "nx789", "np05j", "rg556", "rg557", "rg406", "rg cube",
+                "rgcube", "razer edge", "pimax", "abxylute", "onexplayer", "duel 2", "l70081"
+        };
+        for (String needle : fanDevices) {
+            if (id.contains(needle)) return true;
+        }
+        return id.contains("gpd") && (id.contains("xp") || id.contains("q9"));
+    }
+
+    private static String readFirstLineLower(File file) {
+        if (!file.isFile()) return null;
+        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
+            String line = reader.readLine();
+            return line != null ? line.toLowerCase(Locale.ROOT) : null;
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
     boolean applyRecommendedHardwareDefaults() {
         String adreno = detectAdrenoModel();
         boolean isElite = adreno != null && adreno.startsWith("8");
         boolean isHigh = adreno != null && (adreno.startsWith("73") || adreno.startsWith("74") || adreno.startsWith("75"));
+        String turboLit = isAirCooledDevice() ? "true" : "false";
         if (isElite) {
             return setBatch(new String[][] {
                     {"pinyon_shift_native_renderer", "\"native\""},
                     {"pinyon_shift_native_target_width", "1920"},
                     {"pinyon_shift_native_target_height", "1080"},
                     {"pinyon_shift_native_render_scale_pct", "100"},
-                    {"present_effect", "\"none\""},
+                    {"present_effect", "\"bilinear\""},
                     {"present_frame_generation", "\"off\""},
                     {"pinyon_shift_native_renderer_quality", "2"},
                     {"pinyon_shift_native_renderer_msaa", "2"},
@@ -179,7 +243,8 @@ final class LauncherConfig {
                     {"pinyon_shift_native_renderer_shadow_cascades", "2"},
                     {"pinyon_shift_native_vrs", "true"},
                     {"pinyon_shift_fh1_render_fps_limit", "60"},
-                    {"android_gpu_driver", "\"auto\""}
+                    {"android_gpu_driver", "\"auto\""},
+                    {"android_gpu_turbo", turboLit}
             });
         } else if (isHigh) {
             return setBatch(new String[][] {
@@ -187,7 +252,7 @@ final class LauncherConfig {
                     {"pinyon_shift_native_target_width", "1920"},
                     {"pinyon_shift_native_target_height", "1080"},
                     {"pinyon_shift_native_render_scale_pct", "100"},
-                    {"present_effect", "\"none\""},
+                    {"present_effect", "\"bilinear\""},
                     {"present_frame_generation", "\"off\""},
                     {"pinyon_shift_native_renderer_quality", "2"},
                     {"pinyon_shift_native_renderer_msaa", "2"},
@@ -196,7 +261,8 @@ final class LauncherConfig {
                     {"pinyon_shift_native_renderer_shadow_cascades", "2"},
                     {"pinyon_shift_native_vrs", "true"},
                     {"pinyon_shift_fh1_render_fps_limit", "60"},
-                    {"android_gpu_driver", "\"auto\""}
+                    {"android_gpu_driver", "\"auto\""},
+                    {"android_gpu_turbo", turboLit}
             });
         } else {
             return setBatch(new String[][] {
@@ -213,7 +279,8 @@ final class LauncherConfig {
                     {"pinyon_shift_native_renderer_shadow_cascades", "2"},
                     {"pinyon_shift_native_vrs", "true"},
                     {"pinyon_shift_fh1_render_fps_limit", "60"},
-                    {"android_gpu_driver", "\"auto\""}
+                    {"android_gpu_driver", "\"auto\""},
+                    {"android_gpu_turbo", turboLit}
             });
         }
     }
@@ -257,12 +324,17 @@ final class LauncherConfig {
     }
 
     static String formatDriver(String val) {
-        if (val == null || val.isEmpty() || "auto".equalsIgnoreCase(val)) {
+        if (val == null || "auto".equalsIgnoreCase(val)) {
             String rec = recommendedDriver(detectAdrenoModel());
             return rec != null ? "Auto (" + rec + ")" : "Auto (System)";
         }
-        if ("system".equalsIgnoreCase(val)) return "System Driver";
+        if (val.isEmpty() || "system".equalsIgnoreCase(val)) return "System Driver";
         return val;
+    }
+
+    static String formatGpuTurboShort(String val) {
+        boolean on = "true".equalsIgnoreCase(val);
+        return on ? "GPU Turbo On" : "DVFS";
     }
 
     private static String readFileText(File file) {

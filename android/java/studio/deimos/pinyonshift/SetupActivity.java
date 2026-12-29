@@ -1474,10 +1474,12 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         String outH = config.get("pinyon_shift_native_target_height", "1080");
         String scale = config.get("pinyon_shift_native_render_scale_pct", "100");
         String msaa = config.get("pinyon_shift_native_renderer_msaa", "2");
-        String upscaler = LauncherConfig.formatUpscaler(config.get("present_effect", "none"));
+        String upscaler = LauncherConfig.formatUpscaler(config.get("present_effect", "bilinear"));
         String fg = LauncherConfig.formatFrameGen(config.get("present_frame_generation", "off"));
         String fps = LauncherConfig.formatFpsCap(config.get("pinyon_shift_fh1_render_fps_limit", "60"));
-        String driver = LauncherConfig.formatDriver(config.get("android_gpu_driver", "auto"));
+        String driver = LauncherConfig.formatDriver(config.getOrDefault("android_gpu_driver", "auto"));
+        String turbo = LauncherConfig.formatGpuTurboShort(
+                config.get("android_gpu_turbo", LauncherConfig.isAirCooledDevice() ? "true" : "false"));
 
         String shortRenderer = "xenos".equalsIgnoreCase(rendererRaw) ? "Xenos" : "Native";
         String aaTag = ("100".equals(scale) && !"1".equals(msaa)) ? (msaa + "x MSAA") : (scale + "%");
@@ -1490,7 +1492,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         String fgPart = "Off".equalsIgnoreCase(fg) ? "" : " · " + fg;
         summaryRenderer.setText(LauncherConfig.formatRenderer(rendererRaw) + " · " + LauncherConfig.formatQuality(qualityRaw));
         summaryDisplay.setText(outW + " \u00D7 " + outH + " (" + scale + "%)" + msaaPart + " · " + shortUpscaler + fgPart + " · " + fps);
-        summaryDriver.setText(LauncherConfig.gpuLabel() + " · " + driver);
+        summaryDriver.setText(LauncherConfig.gpuLabel() + " · " + driver + " · " + turbo);
 
         int mods = config.enabledModCount();
         summaryMods.setText(mods == 0 ? "None enabled" : mods + (mods == 1 ? " mod enabled" : " mods enabled"));
