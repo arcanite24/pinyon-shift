@@ -26,6 +26,7 @@ param(
     [switch]$VerifyRally,
     [switch]$RenderTestIncludeOpeningMovies,
     [switch]$DirectChildProcess,
+    [switch]$RecordSession,
     [string[]]$GameArguments = @(),
     [string]$GameArgumentsJson,
     [switch]$Json,
@@ -211,6 +212,15 @@ try {
     if ($CollectFh1PassInventory) {
         $normalizedGameArguments += '--pinyon_shift_fh1_gpu_corpus=true'
     }
+    $sessionDir = $null
+    if ($RecordSession) {
+        $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
+        $sessionDir = Join-Path $resolvedStateRoot ("sessions\fh1_" + $stamp)
+        [void](New-Item -ItemType Directory -Force -Path $sessionDir)
+        $normalizedGameArguments += '--pinyon_shift_session_record=true'
+        $normalizedGameArguments += ('--pinyon_shift_session_dir=' + $sessionDir)
+        Write-Host ("Session recording enabled: " + $sessionDir)
+    }
     if ($normalizedGameArguments.Count -ne 0) {
         $start.ArgumentList = $normalizedGameArguments
     }
@@ -347,5 +357,17 @@ $result = [ordered]@{
     exit_code = $exitCode
     native_shader_pack = $stagedNativeShaderPack
     native_pipeline_cache = $stagedNativePipelineCache
+}
+if ($sessionDir) {
+    $analyzer = 'C:\Users\neri\code\shift-engine\tools\analyze-playtest-session.py'
+    if (Test-Path -LiteralPath $analyzer -PathType Leaf) {
+        & (Get-PinyonPython) $analyzer $sessionDir
+        $reportMd = Join-Path $sessionDir 'SESSION_REPORT.md'
+        Write-Host ("Session triage report: file:///" + ($reportMd -replace '\\', '/'))
+        $result['session_dir'] = $sessionDir
+        $result['session_report'] = $reportMd
+    } else {
+        Write-Warning "Session analyzer not found at $analyzer"
+    }
 }
 if ($Json) { $result | ConvertTo-Json -Compress } else { $result }

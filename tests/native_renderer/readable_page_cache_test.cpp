@@ -1,11 +1,16 @@
 #include "native_renderer/forzatech_bridge/bridge_view_policy.h"
 #include "native_renderer/forzatech_bridge/coherent_pose_snapshot.h"
 #include "native_renderer/forzatech_bridge/readable_page_cache.h"
+#include "native_renderer/forzatech_bridge/ui4_stream_latch.h"
 
 #include <atomic>
 #include <cassert>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <set>
+#include <sstream>
+#include <string>
 #include <thread>
 
 using pinyon_shift::native_renderer::forzatech_bridge::CoherentCarPose;
@@ -422,9 +427,16 @@ void TestBridgeViewPolicyMapUnlockCinematic() {
   // Hub/cutscene with narrow_view=true and active pass9 -> Native allowed.
   assert(ShouldAllowNativeValid3d(true, true, true, false, false, false, false, true, false, true,
                                   true, false));
+  // Positive control (Barn Find / scripted cutscene 24-frame debounce window):
+  // game_view_active dropped (>6 frames) while narrow_view is still false (<30 frames)
+  // and TU4 is actively rendering pass 9 world 3D -> Native MUST stay allowed!
+  assert(ShouldAllowNativeValid3d(true, true, true, false, false, false, false, false, false, true,
+                                  true, false));
   // Negative control (f59830 post-race World Map unlock cinematic): game_mode=17,
   // is_paused=false, map_active=false, narrow_view=true, pass9 stopped -> MUST yield to Xenos.
   assert(!ShouldAllowNativeValid3d(true, true, true, false, false, false, false, true, false, true,
+                                   false, false));
+  assert(!ShouldAllowNativeValid3d(true, true, true, false, false, false, false, false, false, true,
                                    false, false));
   // Negative control: even if game_view_active stays stale-true after pass9 stops -> MUST yield.
   assert(!ShouldAllowNativeValid3d(true, true, true, false, false, false, true, false, false, true,
@@ -432,9 +444,45 @@ void TestBridgeViewPolicyMapUnlockCinematic() {
   // Negative control: map_active=true always yields even in showroom/pause.
   assert(!ShouldAllowNativeValid3d(true, true, true, true, true, true, true, false, false, true,
                                    true, true));
-  // Negative control: host_ui_open with narrow_view & !game_view yields.
+  // Negative control: host_ui_open with !game_view yields (both narrow_view true and false).
   assert(!ShouldAllowNativeValid3d(true, true, true, false, false, false, false, true, true, true,
                                    true, false));
+  assert(!ShouldAllowNativeValid3d(true, true, true, false, false, false, false, false, true, true,
+                                   true, false));
+}
+
+void TestBarnFindZeroXenosBlackScreenRegression() {
+  using pinyon_shift::native_renderer::forzatech_bridge::ResolveHudOnlyDiffMode;
+  using pinyon_shift::native_renderer::forzatech_bridge::ShouldAllow2dUi4Only;
+  using pinyon_shift::native_renderer::forzatech_bridge::ShouldEnableUi4ZeroXenosBypass;
+
+  // Positive control: under ui4_zero_xenos (normal native gameplay with UI4 elision),
+  // keeping valid_3d=true during a Barn Find cutscene MUST NOT route to 2D-only black
+  // background (allow_2d_ui4_only=false, hud_only_diff_mode=2 -> full 3D + UI4 HUD).
+  assert(ShouldEnableUi4ZeroXenosBypass(true, true, true, 0u, false, false));
+  const bool allow_2d_healthy = ShouldAllow2dUi4Only(true, true, 0u, true, true);
+  assert(!allow_2d_healthy);
+  assert(ResolveHudOnlyDiffMode(allow_2d_healthy, false, true) == 2u);
+
+  // Negative control: deliberately dropping valid_3d=false under ui4_zero_xenos proves
+  // the exact failure mechanism routes to allow_2d_ui4_only=true -> hud_only_diff_mode=1
+  // (2D-only black framebuffer behind H_BARN_FIND_HUD).
+  const bool allow_2d_broken = ShouldAllow2dUi4Only(false, true, 0u, true, true);
+  assert(allow_2d_broken);
+  assert(ResolveHudOnlyDiffMode(allow_2d_broken, false, true) == 1u);
+
+  // Source regression guard: forzatech_bridge.cpp must no longer skip barn_find_
+  // kind-4/5 animated .pgeo stems or drop valid_3d via skinned_cutscene_active.
+  const auto bridge_path =
+      std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "src" /
+      "native_renderer" / "forzatech_bridge" / "forzatech_bridge.cpp";
+  std::ifstream bf(bridge_path, std::ios::binary);
+  assert(bf.good());
+  std::ostringstream ss;
+  ss << bf.rdbuf();
+  const std::string src = ss.str();
+  assert(src.find("skinned_cutscene_active") == std::string::npos);
+  assert(src.find("\"barn_find_\"") == std::string::npos);
 }
 
 void TestBridgeNativeHudPolicyDualCapture() {
@@ -455,6 +503,137 @@ void TestBridgeNativeHudPolicyDualCapture() {
   assert(ShouldDrawNativeHud(5u, false, 4u, false, false, false, true, true));
 }
 
+void TestMinimapCarBlipColorPolicy() {
+  using pinyon_shift::native_renderer::forzatech_bridge::ResolveMinimapCarBlipColorRgba;
+  // Free roam: both civilian traffic and roaming AI cars use neutral grey/white (MapProfileMinimap.xml:154-170).
+  assert(ResolveMinimapCarBlipColorRgba(true, false) == 0xE8D8D8D8u);
+  assert(ResolveMinimapCarBlipColorRgba(false, false) == 0xE8D8D8D8u);
+  // In race: civilian traffic stays neutral; active race opponents keep rival magenta.
+  assert(ResolveMinimapCarBlipColorRgba(true, true) == 0xE8D8D8D8u);
+  assert(ResolveMinimapCarBlipColorRgba(false, true) == 0xFFF90064u);
+}
+
+void TestLoadingScreenHoldPolicy() {
+  using pinyon_shift::native_renderer::forzatech_bridge::ShouldHoldLoadingScreenForPriming;
+  // Normal gameplay (compare=0) and 3D lockstep parity (compare=3) hold loading screen until primed.
+  assert(ShouldHoldLoadingScreenForPriming(true, 0u, true));
+  assert(ShouldHoldLoadingScreenForPriming(true, 3u, true));
+  // Negative controls: UI4-only (4/5), bisect (1/2), non-native, or undecrypted save MUST NOT hold.
+  assert(!ShouldHoldLoadingScreenForPriming(true, 4u, true));
+  assert(!ShouldHoldLoadingScreenForPriming(true, 5u, true));
+  assert(!ShouldHoldLoadingScreenForPriming(true, 1u, true));
+  assert(!ShouldHoldLoadingScreenForPriming(true, 2u, true));
+  assert(!ShouldHoldLoadingScreenForPriming(false, 0u, true));
+  assert(!ShouldHoldLoadingScreenForPriming(false, 3u, true));
+  assert(!ShouldHoldLoadingScreenForPriming(true, 0u, false));
+  assert(!ShouldHoldLoadingScreenForPriming(true, 3u, false));
+}
+
+void TestRaceCentralNewBadgePolicy() {
+  using pinyon_shift::native_renderer::forzatech_bridge::ShouldMarkRaceCentralNew;
+  // TU4 sub_82A682A8 Branch 3:
+  // - Absent profile handle or resume_data+88==0 -> NEW when [0x833F4A80]+40==2.
+  assert(ShouldMarkRaceCentralNew(true, 2u, false, false, false, 0));
+  assert(ShouldMarkRaceCentralNew(true, 2u, true, false, false, 5));
+  // - When resume_data+88!=0, fallback vt[+40](&count) shows NEW iff ok && count <= 0.
+  assert(ShouldMarkRaceCentralNew(true, 2u, true, true, true, 0));
+  assert(ShouldMarkRaceCentralNew(true, 2u, true, true, true, -1));
+  // Negative controls:
+  // - users invalid or career state != 2 MUST hide NEW even when resume+88==0.
+  assert(!ShouldMarkRaceCentralNew(false, 2u, false, false, true, 0));
+  assert(!ShouldMarkRaceCentralNew(true, 1u, false, false, true, 0));
+  assert(!ShouldMarkRaceCentralNew(true, 0u, true, false, true, 0));
+  // - resume+88!=0 with fallback count > 0 or failed query MUST hide NEW.
+  assert(!ShouldMarkRaceCentralNew(true, 2u, true, true, true, 1));
+  assert(!ShouldMarkRaceCentralNew(true, 2u, true, true, false, 0));
+}
+
+void TestSeparateLegacyHudOverlayPolicy() {
+  using pinyon_shift::native_renderer::forzatech_bridge::ShouldRecordSeparateLegacyHudOverlay;
+  using pinyon_shift::native_renderer::forzatech_bridge::ShouldUseSeparateLegacyHudOverlay;
+  // Positive control: legacy Stage 4 HUD overlay stays enabled under SGSR2/FG when
+  // UI4 native elision is OFF and no UI4 stream was submitted for the frame.
+  assert(ShouldUseSeparateLegacyHudOverlay(true, false, true, true, true, false));
+  assert(ShouldRecordSeparateLegacyHudOverlay(true, false));
+  // Regression guard (Odin 2 Portal SGSR2 + ui4_native_elide=true double-tach fix):
+  // when UI4 owns the HUD or a UI4 stream was submitted, legacy record_hud_overlay
+  // MUST be suppressed so the 10k synthesized dial never composites over UI4 0..8.
+  assert(!ShouldUseSeparateLegacyHudOverlay(true, false, true, true, true, true));
+  assert(!ShouldRecordSeparateLegacyHudOverlay(true, true));
+  // Negative controls: compare!=0, host UI open, draw_native_hud=false, missing API,
+  // or no temporal upscaler/FG MUST NOT enable separate legacy HUD overlay.
+  assert(!ShouldUseSeparateLegacyHudOverlay(false, false, true, true, true, false));
+  assert(!ShouldUseSeparateLegacyHudOverlay(true, true, true, true, true, false));
+  assert(!ShouldUseSeparateLegacyHudOverlay(true, false, false, true, true, false));
+  assert(!ShouldUseSeparateLegacyHudOverlay(true, false, true, false, true, false));
+  assert(!ShouldUseSeparateLegacyHudOverlay(true, false, true, true, false, false));
+  assert(!ShouldRecordSeparateLegacyHudOverlay(false, false));
+}
+
+void TestHudOnlyDiffModeAndUi4LatchCarry() {
+  using pinyon_shift::native_renderer::forzatech_bridge::ResolveHudOnlyDiffMode;
+  using pinyon_shift::native_renderer::forzatech_bridge::Ui4StreamLatchRing;
+  // compare=4/5 takes priority (mode 1).
+  assert(ResolveHudOnlyDiffMode(true, false, false) == 1u);
+  assert(ResolveHudOnlyDiffMode(true, true, true) == 1u);
+  // Both separate_hud_overlay and ui4_owns_hud suppress legacy game_hud_core (mode 2)
+  // so ui4_native_elide=true never falls back to the generic 0 2 4 6 8 10 dial.
+  assert(ResolveHudOnlyDiffMode(false, true, false) == 2u);
+  assert(ResolveHudOnlyDiffMode(false, false, true) == 2u);
+  assert(ResolveHudOnlyDiffMode(false, false, false) == 0u);
+
+  struct DummyStream {
+    uint64_t frame_index = 0u;
+    uint32_t command_count = 0u;
+    const uint8_t* command_bytes = nullptr;
+    uint32_t command_bytes_size = 0u;
+  };
+  Ui4StreamLatchRing<DummyStream> ring;
+  const uint8_t payload[4] = {1u, 2u, 3u, 4u};
+  DummyStream non_empty{10u, 3u, payload, 4u};
+  DummyStream empty_near{12u, 0u, nullptr, 0u};
+  DummyStream empty_far{25u, 0u, nullptr, 0u};
+  ring.Publish(non_empty);
+  ring.Publish(empty_near);
+  ring.Publish(empty_far);
+
+  DummyStream out{};
+  std::vector<uint8_t> bytes;
+  // Free-running (lockstep_exact=false): near empty frame (12, gap 2 <= 8) carries non-empty 10.
+  assert(ring.SelectForFrame(12u, false, out, bytes));
+  assert(out.frame_index == 10u && out.command_count == 3u && bytes.size() == 4u);
+  // Negative control (lockstep_exact=true): compare=4/5 MUST return exact empty slot 12!
+  assert(ring.SelectForFrame(12u, true, out, bytes));
+  assert(out.frame_index == 12u && out.command_count == 0u && bytes.empty());
+  // Negative control (gap > kMaxFreeRunEmptyCarryFrames=8): frame 25 stays empty even free-running.
+  assert(ring.SelectForFrame(25u, false, out, bytes));
+  assert(out.frame_index == 25u && out.command_count == 0u && bytes.empty());
+  // Loading-screen carry (gap 15 <= kMaxLoadingEmptyCarryFrames=300): carries non-empty 10 free-running.
+  assert(ring.SelectForFrame(25u, false, out, bytes,
+                             Ui4StreamLatchRing<DummyStream>::kMaxLoadingEmptyCarryFrames));
+  assert(out.frame_index == 10u && out.command_count == 3u && bytes.size() == 4u);
+  // Negative control: lockstep_exact=true MUST ignore kMaxLoadingEmptyCarryFrames and return empty 25.
+  assert(ring.SelectForFrame(25u, true, out, bytes,
+                             Ui4StreamLatchRing<DummyStream>::kMaxLoadingEmptyCarryFrames));
+  assert(out.frame_index == 25u && out.command_count == 0u && bytes.empty());
+}
+
+void TestCockpitSteerWheelPolicy() {
+  using pinyon_shift::native_renderer::forzatech_bridge::ResolveCockpitSteerWheelRad;
+  constexpr float kHalfPi = 1.5707963f;
+  // Full +/-90 deg steering from authoritative TU4 dynamics.controls.steer (not tiny front_steer_rad).
+  assert(std::fabs(ResolveCockpitSteerWheelRad(1.0f, true, 0.04f) - kHalfPi) < 1e-4f);
+  assert(std::fabs(ResolveCockpitSteerWheelRad(-1.0f, true, -0.04f) + kHalfPi) < 1e-4f);
+  assert(std::fabs(ResolveCockpitSteerWheelRad(0.5f, true, 0.02f) - 0.5f * kHalfPi) < 1e-4f);
+  // Clamp beyond [-1, +1].
+  assert(std::fabs(ResolveCockpitSteerWheelRad(2.5f, false, 0.0f) - kHalfPi) < 1e-4f);
+  assert(std::fabs(ResolveCockpitSteerWheelRad(-2.5f, false, 0.0f) + kHalfPi) < 1e-4f);
+  // Negative control: NaN steer_in falls back cleanly to clamped front_steer_rad * 2.4f.
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  assert(std::fabs(ResolveCockpitSteerWheelRad(nan, true, 0.25f) - 0.6f) < 1e-4f);
+  assert(std::fabs(ResolveCockpitSteerWheelRad(nan, false, 0.25f)) < 1e-4f);
+}
+
 }  // namespace
 
 int main() {
@@ -472,6 +651,13 @@ int main() {
   TestCoherentPoseRingTornReadRejectionAndFallback();
   TestCoherentPoseRingConcurrentWriterReader();
   TestBridgeViewPolicyMapUnlockCinematic();
+  TestBarnFindZeroXenosBlackScreenRegression();
   TestBridgeNativeHudPolicyDualCapture();
+  TestMinimapCarBlipColorPolicy();
+  TestLoadingScreenHoldPolicy();
+  TestRaceCentralNewBadgePolicy();
+  TestSeparateLegacyHudOverlayPolicy();
+  TestHudOnlyDiffModeAndUi4LatchCarry();
+  TestCockpitSteerWheelPolicy();
   return 0;
 }

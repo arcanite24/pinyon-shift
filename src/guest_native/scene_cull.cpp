@@ -55,6 +55,7 @@
 #include <rex/system/fh1_occlusion_grid.h>
 #include <rex/system/xmemory.h>
 
+#include "diagnostics/cpu_profiler.h"
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
 #include "guest_native/render_profile.h"
@@ -1518,6 +1519,7 @@ Replacement cull_replacement = {
     .native = CullNative,
     .written = nullptr,
     .verify = VerifyCull,
+    .cpu_prof_stage = static_cast<uint8_t>(diagnostics::CpuStage::kSceneCull) + 1u,
 };
 
 bool SkipAsset(PPCContext&, uint8_t*) { return true; }
@@ -1554,6 +1556,7 @@ Replacement model_cull_replacement = {
     .native = ModelCullNative,
     .written = nullptr,
     .verify = VerifyModelCull,
+    .cpu_prof_stage = static_cast<uint8_t>(diagnostics::CpuStage::kSceneCull) + 1u,
 };
 
 Replacement model_push_recorder = {
@@ -1653,6 +1656,8 @@ extern "C" REX_FUNC(sub_82EABD18) {
 extern "C" REX_FUNC(__imp__sub_8246E078);
 extern "C" REX_FUNC(__imp__sub_82E41818);
 extern "C" REX_FUNC(sub_8246E078) {
+  ::pinyon_shift::diagnostics::ScopedCpuStageTimer cpu_prof_timer(
+      ::pinyon_shift::diagnostics::CpuStage::kSceneCull);
   using ::pinyon_shift::guest_native::GuestCall;
   using ::pinyon_shift::guest_native::Mem;
   const uint32_t scene_ctx = ctx.r3.u32;
@@ -1731,6 +1736,8 @@ extern "C" REX_FUNC(sub_8246E078) {
 // so Native 3D consumes exact TU4 lighting, fog, sun-scatter, and emissive thresholds.
 extern "C" REX_FUNC(__imp__sub_82469B18);
 extern "C" REX_FUNC(sub_82469B18) {
+  ::pinyon_shift::diagnostics::ScopedCpuStageTimer cpu_prof_timer(
+      ::pinyon_shift::diagnostics::CpuStage::kSceneCull);
   const uint32_t self = ctx.r3.u32;
   const uint32_t pass_id = ctx.r5.u32;
   const uint32_t sub_pass = ctx.r6.u32;

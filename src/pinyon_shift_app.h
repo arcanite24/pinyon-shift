@@ -115,6 +115,8 @@ class PinyonShiftApp final : public rex::ReXApp {
   // Created on first use: the presenter and input system it needs exist only
   // after runtime setup.
   std::unique_ptr<pinyon_shift::hostui::HostUi> host_ui_;
+  std::unique_ptr<rex::ui::ImGuiDialog> session_overlay_;
+  std::unique_ptr<rex::ui::ImGuiDialog> cpu_profiler_overlay_;
   // The XAM message box and keyboard drawn by host_ui_ (NP-5.2).
   std::unique_ptr<rex::kernel::xam::XamUiProvider> xam_dialogs_;
   // The achievements screen's icons (with grey copies and the packages'

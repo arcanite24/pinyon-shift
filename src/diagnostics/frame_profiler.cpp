@@ -1,5 +1,6 @@
 #include "diagnostics/frame_profiler.h"
 
+#include "diagnostics/cpu_profiler.h"
 #include "hitch_sampler.h"
 #include "pinyon_shift_diagnostics.h"
 
@@ -144,12 +145,14 @@ class FrameProfilerState {
   void Install() {
     if (installed_.exchange(true, std::memory_order_acq_rel)) return;
     start_ns_ = SteadyNowNs();
+    InstallCpuProfiler();
     rex::ui::RegisterDebugOverlaySection("frame_profiler", [this] { DrawOverlay(); });
   }
 
   void Uninstall() {
     if (!installed_.exchange(false, std::memory_order_acq_rel)) return;
     rex::ui::UnregisterDebugOverlaySection("frame_profiler");
+    UninstallCpuProfiler();
     rex::perf::SetAllThreadCpuTracking(false);
     {
       std::lock_guard<std::mutex> lk(dump_thread_mutex_);
@@ -171,8 +174,9 @@ class FrameProfilerState {
   void RecordFrame(uint64_t frame_seq, float capture_guest_ms, bool native_active) {
     const int64_t now_ns = SteadyNowNs();
     const bool trace_on = REXCVAR_GET(pinyon_shift_perf_trace);
+    const bool cpu_prof_on = IsCpuProfilerEnabled();
     const bool overlay_on = (now_ns <= overlay_active_until_ns_.load(std::memory_order_relaxed));
-    rex::perf::SetAllThreadCpuTracking(trace_on || overlay_on);
+    rex::perf::SetAllThreadCpuTracking(trace_on || overlay_on || cpu_prof_on);
 
     float frame_ms = 0.0f;
     if (last_frame_ns_ > 0) {
@@ -286,7 +290,7 @@ class FrameProfilerState {
     rec.xenos_hud_gpu_ms = std::max(0.0f, rec.total_gpu_ms - nat_ref - rec.present_gpu_ms);
 
     // Top per-thread CPU on Windows/Linux (sampled by ShiftGlue ResetFrameCounters).
-    if (trace_on || overlay_on) {
+    if (trace_on || overlay_on || cpu_prof_on) {
       rex::perf::NamedThreadCpuSample raw[64]{};
       const size_t n = rex::perf::GetNamedThreadCpuSnapshot(raw, 64);
       std::array<ThreadSample, 64> sorted{};
@@ -306,6 +310,32 @@ class FrameProfilerState {
       }
       rec.thread_count = uint32_t(keep);
       for (uint32_t i = 0; i < rec.thread_count; ++i) rec.threads[i] = sorted[i];
+    }
+
+    if (cpu_prof_on) {
+      CpuProfileFrame cpf{};
+      cpf.frame_seq = rec.frame_seq;
+      cpf.timestamp_us = rec.timestamp_us;
+      cpf.native_active = rec.native_active;
+      cpf.total_frame_ms = rec.frame_ms;
+      cpf.present_ms = rec.present_ms;
+      cpf.streaming_io_ms = rec.file_io_ms + rec.lzx_ms;
+      cpf.capture_guest_ms = rec.capture_guest_ms;
+      cpf.mutex_wait_ms = rec.mutex_wait_ms;
+      cpf.livery_sync_ms = rec.livery_sync_ms;
+      cpf.tod_lut_ms = rec.tod_lut_ms;
+      cpf.stream_poll_ms = rec.stream_poll_ms;
+      cpf.car_drain_ms = rec.car_drain_ms;
+      cpf.world_life_ms = rec.world_life_ms;
+      cpf.hud_build_ms = rec.hud_build_ms;
+      cpf.vk_record_ms = rec.vk_record_ms;
+      cpf.total_native_cpu_ms = rec.native_cpu_total_ms;
+      cpf.draw_count = uint32_t(std::max<int64_t>(0, rec.draw_calls));
+      if (rec.thread_count > 0u) {
+        std::memcpy(cpf.top_thread_name, rec.threads[0].name, sizeof(cpf.top_thread_name));
+        cpf.top_thread_ms = rec.threads[0].cpu_ms;
+      }
+      RecordCpuProfilerFrame(cpf);
     }
 
     // Hitch classification & sticky banner.

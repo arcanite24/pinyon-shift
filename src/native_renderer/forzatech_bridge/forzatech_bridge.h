@@ -5,9 +5,14 @@
 #include <string_view>
 #include <vector>
 
+#include "diagnostics/session_event.h"
+
 namespace rex::system {
 class IGraphicsSystem;
 }
+
+struct ShiftUi4FixedFuncCommandStream;
+struct ShiftCarThumbnailDesc;
 
 namespace pinyon_shift::native_renderer::forzatech_bridge {
 
@@ -54,9 +59,13 @@ void CloseNativeFmv();
 bool IsDllLoaded();
 bool IsNativeActive();
 bool IsNativeFullBypassActive();
+bool IsNativePureDrivingActive();
+bool IsNativeUi4ExecutorReady();
 
 // Track 2 instant save-load Native priming hooks.
 void NotifySaveDecrypted();
+void NotifyGuestLiveryBakeCompleted() noexcept;
+uint64_t GetGuestLiveryBakeGeneration() noexcept;
 void PrewarmPlayerCar(int32_t car_id, const char* media_name, uint64_t stable_id);
 bool ShouldHoldLoadingScreenForPriming();
 void RegisterLoadingScreenDeadline(uint32_t renderer_guest_addr);
@@ -83,6 +92,7 @@ struct GuestProfileHudSettings {
 };
 void PublishGuestProfileSettings(const GuestProfileHudSettings& settings);
 void PublishGuestWristbandTier(uint8_t tier);
+void PublishGuestRaceCentralNewState(bool valid, bool is_new);
 
 // Lockstep dual-renderer (Xenos + Native) bug-report capture coordination.
 struct DualCaptureMeta {
@@ -102,6 +112,7 @@ struct DualCaptureMeta {
   uint32_t world_tex_count = 0u;
   uint32_t upload_queue = 0u;
   uint32_t loaded_cars = 0u;
+  uint32_t car_procedural_fallbacks = 0u;
   uint32_t msaa = 0u;
   uint64_t vram_used_bytes = 0u;
   uint64_t vram_budget_bytes = 0u;
@@ -149,6 +160,7 @@ struct NativeRenderUiSnapshot {
   uint32_t world_tex_count = 0u;
   uint32_t upload_queue = 0u;
   uint32_t loaded_cars = 0u;
+  uint32_t car_procedural_fallbacks = 0u;
   uint32_t live_particles = 0u;
   uint32_t skid_segments = 0u;
   uint32_t crowd_spectators = 0u;
@@ -184,5 +196,28 @@ void PublishCoherentSimPoseSnapshot();
 
 // Requests a named Paired Parity Bundle dump when pinyon_shift_parity_bundle_dir is set.
 void RequestParityBundle(std::string_view name);
+
+// Submits an opt-in Wave P2-2 Anark UI4 fixed-function command stream to
+// shift_forzatech_render.dll (Render ABI v27+). Returns true on acceptance.
+bool SubmitUi4CommandStream(const ::ShiftUi4FixedFuncCommandStream& stream);
+
+// When HostUi displays a full-screen native retail UI4 menu (e.g., Settings),
+// suppress guest UI4 stream playback (and legacy HUD overlay) so 925_PAUSE_MENU
+// does not bleed underneath; restore immediately on close.
+void SetHostUiSuppressingGuestUi4(bool suppress) noexcept;
+bool IsHostUiSuppressingGuestUi4() noexcept;
+
+// Renders a native Vulkan car thumbnail (UIThumBig 303 / UIThumbnail 302) to
+// tightly packed straight-alpha RGBA8 pixels (serialized under ctx_mutex_).
+bool RenderNativeCarThumbnailRgba(const ::ShiftCarThumbnailDesc& desc,
+                                  std::vector<uint8_t>& out_rgba,
+                                  std::string* err_out = nullptr);
+
+// Render ABI v28+ playtest session recording & frame manifest dump.
+uint32_t GetRenderAbiVersion();
+void SetSessionRecordingEnabled(bool enabled);
+uint32_t DrainRenderMissingEvents(std::vector<diagnostics::SessionMissingEvent>& out,
+                                    uint32_t max_events = 512u);
+bool DumpNativeFrameManifest(const std::filesystem::path& output_dir, bool include_depth = false);
 
 }  // namespace pinyon_shift::native_renderer::forzatech_bridge

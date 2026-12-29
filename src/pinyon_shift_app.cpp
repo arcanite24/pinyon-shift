@@ -57,6 +57,7 @@
 #include "native_renderer/forzatech_bridge/forzatech_bridge.h"
 #include "native_renderer/guest_output_renderer.h"
 #include "native_renderer/shader_capture.h"
+#include "native_renderer/ui4_bridge/ui4_passive_hooks.h"
 #include "pinyon_shift_diagnostics.h"
 #include "platform/display_hdr.h"
 #include "platform/graphics_probe.h"
@@ -81,7 +82,11 @@
 #include "ui/achievements_menu.h"
 #include "ui/photo_export.h"
 #include "ui/bug_report_capture.h"
+#include "ui/cpu_profiler_overlay.h"
 #include "ui/debug_hud_panel.h"
+#include "ui/session_overlay.h"
+#include "diagnostics/cpu_profiler.h"
+#include "diagnostics/session_recorder.h"
 #if !defined(__ANDROID__)
 #include "ui/frame_inspector.h"
 #endif
@@ -248,7 +253,7 @@ std::string DefaultConfigText() {
             "present_effect = \"bilinear\"\n"
             "swap_post_effect = \"none\"\n"
             "disable_bloom = true\n"
-            "disable_motion_blur = true\n"
+            "disable_motion_blur = false\n"
             "disable_depth_of_field = true\n"
             "fh1_msaa_single_sample = true\n"
             "draw_resolution_scale_x = 1\n"
@@ -643,7 +648,7 @@ bool EnsureSupportedConfig(const std::filesystem::path& path, bool& created,
         {"anisotropic_override", "anisotropic_override = -1\n"},
         {"swap_post_effect", "swap_post_effect = \"none\"\n"},
         {"disable_bloom", "disable_bloom = true\n"},
-        {"disable_motion_blur", "disable_motion_blur = true\n"},
+        {"disable_motion_blur", "disable_motion_blur = false\n"},
         {"disable_depth_of_field", "disable_depth_of_field = true\n"},
         {"fh1_msaa_single_sample", "fh1_msaa_single_sample = true\n"},
         {"draw_resolution_scale_x", "draw_resolution_scale_x = 1\n"},
@@ -887,6 +892,8 @@ void PinyonShiftApp::OnConfigurePaths(rex::PathConfig& paths) {
 
   config_created_ = config_created;
   g_user_data_root = paths.user_data_root;
+  pinyon_shift::native_renderer::ui4_bridge::Ui4PassiveBridge::Instance().SetUserDataRoot(
+      paths.user_data_root);
   if (REXCVAR_GET(log_file).empty()) {
     REXCVAR_SET(log_file, rex::path_to_utf8(state_root / "logs" / "runtime.log"));
   }
@@ -1022,6 +1029,19 @@ void PinyonShiftApp::OnPreSetup(rex::RuntimeConfig& config) {
     pinyon_shift::diagnostics::RecordEvent("config.gpu_backend_defaulted",
                                            {{"from", "any"}, {"to", "vulkan"}});
   }
+#if defined(__ANDROID__)
+  // Native ForzaTech benefits from Adreno GMEM tile memory; ShiftGlue's legacy
+  // Xenos-oriented default (TU_DEBUG=sysmem) disabled tiling and tripled FH1's
+  // scene pass GPU time on Odin 2 Portal (Adreno 740: ~20 ms -> ~7 ms,
+  // 17-28 fps -> locked 60.0 fps, eliminating VK_SUBOPTIMAL_KHR stalls). Keep
+  // TU_DEBUG=sysmem available for explicit xenos mode or user TOML overrides.
+  if (config.gpu_plugin == "fh1" &&
+      rex::cvar::GetFlagByName("pinyon_shift_native_renderer") != "xenos" &&
+      (!host_config_ || !host_config_->Get("android_gpu_driver_sysmem").has_value())) {
+    rex::cvar::SetFlagByName("android_gpu_driver_sysmem", "false");
+    REXLOG_INFO("Native ForzaTech Android: android_gpu_driver_sysmem=false (GMEM tiling enabled)");
+  }
+#endif
   if (REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) {
     rex::cvar::SetFlagByName("vulkan_aot_pipelines", "true");
     rex::cvar::SetFlagByName("vulkan_aot_prewarm_threads", "-1");
@@ -1523,15 +1543,19 @@ void PinyonShiftApp::OnPostSetup() {
                         "Your music: previous track", [] { pinyon_shift::music::Previous(); });
   rex::ui::RegisterBind("bind_quit", pinyon_shift::config::kQuitKeys, "Quit the game",
                         [this] { QuitFromMenu(); });
-  rex::ui::RegisterBind("bind_fullscreen", pinyon_shift::config::kFullscreenKeys,
-                        "Toggle fullscreen", [this] {
+  auto toggle_fullscreen = [this] {
     const bool fullscreen = !REXCVAR_GET(fullscreen);
     rex::cvar::SetFlagByName("fullscreen", fullscreen ? "true" : "false");
     if (host_config_ && host_config_->Load()) {
       host_config_->Set("fullscreen", fullscreen ? "true" : "false");
       host_config_->Save();
     }
-  });
+  };
+  const bool session_rec_enabled =
+      (rex::cvar::GetFlagByName("pinyon_shift_session_record") == "true");
+  rex::ui::RegisterBind("bind_fullscreen",
+                        session_rec_enabled ? "Alt+Return" : pinyon_shift::config::kFullscreenKeys,
+                        "Toggle fullscreen", toggle_fullscreen);
   auto toggle_renderer = [this] {
     if (pinyon_shift::native_renderer::forzatech_bridge::IsDualCaptureActive()) {
       PostToast("3D RENDERER", "Capture in progress", "Wait for dual capture to finish");
@@ -1557,18 +1581,99 @@ void PinyonShiftApp::OnPostSetup() {
     auto* presenter = (runtime() && runtime()->graphics_system())
                           ? runtime()->graphics_system()->presenter()
                           : nullptr;
-    pinyon_shift::ui::SaveBugReportPair(
-        presenter, [this](std::string heading, std::string title, std::string detail) {
+    bool deep = false;
+#if defined(_WIN32)
+    deep = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+#endif
+    pinyon_shift::ui::SaveSessionBookmark(
+        presenter, deep, false,
+        [this](std::string heading, std::string title, std::string detail) {
+          PostToast(std::move(heading), std::move(title), std::move(detail));
+        });
+  };
+  auto capture_deep_pair = [this] {
+    if (host_ui_ && host_ui_->is_open()) {
+      host_ui_->Close();
+    }
+    auto* presenter = (runtime() && runtime()->graphics_system())
+                          ? runtime()->graphics_system()->presenter()
+                          : nullptr;
+    pinyon_shift::ui::SaveSessionBookmark(
+        presenter, true, false,
+        [this](std::string heading, std::string title, std::string detail) {
+          PostToast(std::move(heading), std::move(title), std::move(detail));
+        });
+  };
+  auto capture_audio_clip = [this] {
+    pinyon_shift::ui::SaveSessionBookmark(
+        nullptr, false, true,
+        [this](std::string heading, std::string title, std::string detail) {
           PostToast(std::move(heading), std::move(title), std::move(detail));
         });
   };
   rex::ui::RegisterBind("bind_renderer_toggle", pinyon_shift::config::kRendererToggleKeys,
                         "Toggle live between Xenos and Native ForzaTech renderers",
                         toggle_renderer);
+  // Register Shift+F12 BEFORE F12 so modifier chords are never shadowed by bare F12.
+  rex::ui::RegisterBind("bind_session_capture_deep", "Shift+F12",
+                        "Capture deep RE bookmark (depth + manifest + paired 10 s audio)",
+                        capture_deep_pair);
   rex::ui::RegisterBind("bind_renderer_capture", pinyon_shift::config::kRendererCaptureKeys,
                         "Capture paired Xenos + Native bug-report screenshots",
                         capture_dual_pair);
-  pinyon_shift::ui::InstallDebugHudPanel({toggle_renderer, capture_dual_pair});
+  pinyon_shift::ui::InstallDebugHudPanel(
+      {toggle_renderer, capture_dual_pair, capture_deep_pair, capture_audio_clip});
+  rex::ui::RegisterBind(
+      "bind_cpu_profiler_dump", pinyon_shift::config::kCpuProfilerDumpKeys,
+      "Dump CPU Profiler Mode JSON/CSV spike report", [this] {
+        if (!pinyon_shift::diagnostics::IsCpuProfilerEnabled()) {
+          PostToast("CPU PROFILER", "Profiler is OFF", "Press Shift+F3 to enable first");
+          return;
+        }
+        pinyon_shift::diagnostics::RequestCpuProfilerDump("hotkey");
+        PostToast("CPU PROFILER", "Spike report queued", "Writing JSON/CSV to logs/");
+      });
+  rex::ui::RegisterBind(
+      "bind_cpu_profiler", pinyon_shift::config::kCpuProfilerKeys,
+      "Toggle live CPU Profiler Mode (zero overhead when off)", [this] {
+        const bool next = !pinyon_shift::diagnostics::IsCpuProfilerEnabled();
+        pinyon_shift::diagnostics::SetCpuProfilerEnabled(next);
+        if (next) {
+          PostToast("CPU PROFILER", "ON (Shift+F3)", "Tracking per-stage CPU + world spikes");
+        } else {
+          const std::string dumped = pinyon_shift::diagnostics::LastCpuProfilerDumpPath();
+          const std::string fname =
+              dumped.empty() ? "No frames captured"
+                             : std::filesystem::path(dumped).filename().string();
+          PostToast("CPU PROFILER", "OFF — Report Saved", fname);
+        }
+      });
+  if (window()) {
+    window()->app_context().CallInUIThreadDeferred([this] {
+      if (!cpu_profiler_overlay_ && imgui_drawer()) {
+        cpu_profiler_overlay_ = pinyon_shift::ui::CreateCpuProfilerOverlay(imgui_drawer());
+      }
+    });
+  }
+  if (session_rec_enabled) {
+    // Route F11 to audio-only 10 s paired clip while recording (Alt+Return stays fullscreen).
+    rex::ui::RegisterBind("bind_session_audio_clip", "F11",
+                          "Capture paired 10 s audio-only clip when session recording is active",
+                          capture_audio_clip);
+    pinyon_shift::diagnostics::StartPlaytestSession();
+    if (window()) {
+      window()->app_context().CallInUIThreadDeferred(
+          [this, capture_dual_pair, capture_deep_pair, capture_audio_clip] {
+            if (!session_overlay_ && imgui_drawer()) {
+              session_overlay_ = pinyon_shift::ui::CreateSessionOverlay(
+                  imgui_drawer(),
+                  runtime() ? static_cast<rex::input::InputSystem*>(runtime()->input_system())
+                            : nullptr,
+                  {capture_dual_pair, capture_deep_pair, capture_audio_clip});
+            }
+          });
+    }
+  }
   // ResizeBuffers cannot toggle tearing: a changed preference makes the
   // presenter recreate its swap chain on the next surface update, which is
   // requested outside any drawing.
@@ -2118,6 +2223,9 @@ bool PinyonShiftApp::OnWindowCloseRequested() {
   // ReXGlue 0.9 deliberately hard-exits after accepting a window-close
   // request, so OnDestroy/OnShutdown are not reached on that path. Record the
   // clean qualification boundary before allowing the SDK to terminate.
+  pinyon_shift::ui::WaitForBugReportCapture();
+  pinyon_shift::diagnostics::FlushCpuProfilerOnShutdown();
+  pinyon_shift::diagnostics::StopPlaytestSession();
   pinyon_shift::native_audio::forzatech_audio_bridge::Uninstall();
   pinyon_shift::native_renderer::forzatech_bridge::Uninstall(
       runtime() ? runtime()->graphics_system() : nullptr);
@@ -2210,6 +2318,11 @@ void PinyonShiftApp::OnShutdown() {
   rex::ui::UnregisterBind("bind_fullscreen");
   rex::ui::UnregisterBind("bind_renderer_toggle");
   rex::ui::UnregisterBind("bind_renderer_capture");
+  rex::ui::UnregisterBind("bind_session_capture_deep");
+  rex::ui::UnregisterBind("bind_session_audio_clip");
+  rex::ui::UnregisterBind("bind_cpu_profiler");
+  rex::ui::UnregisterBind("bind_cpu_profiler_dump");
+  cpu_profiler_overlay_.reset();
   pinyon_shift::ui::UninstallDebugHudPanel();
   rex::ui::UnregisterBind("bind_quit");
   rex::ui::UnregisterBind("bind_photo");
@@ -2220,6 +2333,9 @@ void PinyonShiftApp::OnShutdown() {
   pinyon_shift::music::Shutdown();
   pinyon_shift::cheats::SetAppliedCallback(nullptr);
   pinyon_shift::ui::WaitForBugReportCapture();
+  pinyon_shift::diagnostics::FlushCpuProfilerOnShutdown();
+  pinyon_shift::diagnostics::StopPlaytestSession();
+  session_overlay_.reset();
   pinyon_shift::ui::WaitForPhoto();
   PinyonShiftSetPauseSettingsHandler(nullptr);
   rex::cvar::UnregisterChangeCallbacks("d3d12_allow_variable_refresh_rate_and_tearing");
@@ -2240,6 +2356,9 @@ void PinyonShiftApp::OnShutdown() {
   save_backups_.reset();
   ExportSaveSync();
   pinyon_shift::fh1_render_test::Stop();
+  pinyon_shift::ui::WaitForBugReportCapture();
+  pinyon_shift::diagnostics::FlushCpuProfilerOnShutdown();
+  pinyon_shift::diagnostics::StopPlaytestSession();
   pinyon_shift::native_audio::forzatech_audio_bridge::Uninstall();
   pinyon_shift::native_renderer::forzatech_bridge::Uninstall(
       runtime() ? runtime()->graphics_system() : nullptr);

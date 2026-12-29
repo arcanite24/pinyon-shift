@@ -15,11 +15,11 @@ input 2200 1000 0 0 0 0 0 0
 input 2212 0000 0 0 0 0 0 0
 input 2400 1000 0 0 0 0 0 0
 input 2412 0000 0 0 0 0 0 0
-capture 2750 race_01_grid_flyby
 input 2900 1000 0 0 0 0 0 0
 input 2912 0000 0 0 0 0 0 0
 input 3100 1000 0 0 0 0 0 0
 input 3112 0000 0 0 0 0 0 0
+capture 3250 race_01_grid_flyby
 capture 3500 race_02_grid_car
 input 3600 1000 0 0 0 0 0 0
 input 3612 0000 0 0 0 0 0 0

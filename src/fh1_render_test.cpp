@@ -191,6 +191,7 @@ struct Capture {
   uint64_t frame = 0;
   std::string name;
   uint64_t trigger_output_frame = 0;
+  uint64_t trigger_source_frame = 0;
   uint64_t trigger_elapsed_us = 0;
   uint64_t capture_begin_elapsed_us = 0;
   // Renderer that produced the triggering output frame.
@@ -768,6 +769,7 @@ void RecordCaptureEvent(const Capture& capture, uint32_t width, uint32_t height,
        // The trigger is the current output callback. The image may come from
        // an earlier published resource, so this is not its source-frame ID.
        {"trigger_output_frame", std::to_string(capture.trigger_output_frame)},
+       {"trigger_source_frame", std::to_string(capture.trigger_source_frame)},
        {"trigger_elapsed_us", std::to_string(capture.trigger_elapsed_us)},
 #if defined(REXGLUE_ENABLE_CS_PROBES)
        {"logical_ns", std::to_string(rex::cs_scheduler::Now())},
@@ -1352,6 +1354,8 @@ bool ObserveOutput(
            : sequence == g_test.captures[g_test.next_capture].frame + 1)) {
     auto& capture = g_test.captures[g_test.next_capture];
     capture.trigger_output_frame = context.frame_sequence;
+    capture.trigger_source_frame = uint64_t(
+        rex::perf::GetTotalCounter(rex::perf::CounterId::kSourceFrameCount));
     capture.presenter = context.presenter;
     rex::perf::TraceCriticalPath(
         "render_test_capture",

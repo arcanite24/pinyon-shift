@@ -27,6 +27,9 @@
 
 #if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
 #include <shift/forzatech_audio_api.h>
+#include <shift/forzatech_audio_session_api.h>
+static_assert(SHIFT_FORZATECH_AUDIO_ABI_VERSION >= 10u,
+              "horizon1-recomp native audio bridge requires ForzaTech Audio ABI v10+");
 #if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
 #include <shift/forzatech_title_types.h>
 #endif
@@ -74,6 +77,7 @@ namespace {
 
 std::atomic<bool> g_ready{false};
 std::atomic<bool> g_active{false};
+std::atomic<bool> g_audio_session_recording{false};
 
 #if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
 
@@ -114,8 +118,12 @@ struct AudioApi {
   decltype(&shift_audio_set_ambience_state) set_ambience_state = nullptr;
   decltype(&shift_audio_push_showcase) push_showcase = nullptr;
   decltype(&shift_audio_trigger_firework) trigger_firework = nullptr;
+  decltype(&shift_audio_set_pa_emitter) set_pa_emitter = nullptr;
   decltype(&shift_audio_render_stereo) render_stereo = nullptr;
   decltype(&shift_audio_get_stats) get_stats = nullptr;
+  decltype(&shift_audio_set_session_recording) set_session_recording = nullptr;
+  decltype(&shift_audio_copy_recent_pcm) copy_recent_pcm = nullptr;
+  decltype(&shift_audio_drain_missing_events) drain_missing_events = nullptr;
 
   bool Load() {
     if (handle) return true;
@@ -238,8 +246,16 @@ struct AudioApi {
         reinterpret_cast<decltype(push_showcase)>(sym("shift_audio_push_showcase"));
     trigger_firework =
         reinterpret_cast<decltype(trigger_firework)>(sym("shift_audio_trigger_firework"));
+    set_pa_emitter =
+        reinterpret_cast<decltype(set_pa_emitter)>(sym("shift_audio_set_pa_emitter"));
     render_stereo = reinterpret_cast<decltype(render_stereo)>(sym("shift_audio_render_stereo"));
     get_stats = reinterpret_cast<decltype(get_stats)>(sym("shift_audio_get_stats"));
+    set_session_recording = reinterpret_cast<decltype(set_session_recording)>(
+        sym("shift_audio_set_session_recording"));
+    copy_recent_pcm =
+        reinterpret_cast<decltype(copy_recent_pcm)>(sym("shift_audio_copy_recent_pcm"));
+    drain_missing_events = reinterpret_cast<decltype(drain_missing_events)>(
+        sym("shift_audio_drain_missing_events"));
     if (!create || !destroy || !mount_and_open || !push_vehicle_frame || !render_stereo) {
       Unload();
       return false;
@@ -287,6 +303,7 @@ struct AudioApi {
     set_ambience_state = nullptr;
     push_showcase = nullptr;
     trigger_firework = nullptr;
+    set_pa_emitter = nullptr;
     render_stereo = nullptr;
     get_stats = nullptr;
   }
@@ -574,6 +591,11 @@ class AudioBridgeState {
     SetOwned(true);
   }
 
+  void TriggerUiCue(uint32_t cue) {
+    if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.trigger_ui) return;
+    api_.trigger_ui(ctx_, cue);
+  }
+
   void PlayUiEvent(const char* play_name, const char* scene, float gain) {
     if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.play_ui_event) return;
     api_.play_ui_event(ctx_, play_name, scene, gain);
@@ -698,6 +720,46 @@ class AudioBridgeState {
     }
   }
 
+  void SetSessionRecording(bool enabled) {
+    g_audio_session_recording.store(enabled, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (ctx_ && api_.set_session_recording) {
+      api_.set_session_recording(ctx_, enabled ? 1u : 0u);
+    }
+  }
+
+  uint32_t CopyRecentPcm(float* out_lr, uint32_t max_frames, uint32_t* out_sample_rate) {
+    if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.copy_recent_pcm) {
+      if (out_sample_rate) *out_sample_rate = 48000u;
+      return 0u;
+    }
+    return api_.copy_recent_pcm(ctx_, out_lr, max_frames, out_sample_rate);
+  }
+
+  uint32_t DrainMissingEvents(std::vector<diagnostics::SessionMissingEvent>& out,
+                              uint32_t max_events) {
+    if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.drain_missing_events ||
+        max_events == 0u) {
+      return 0u;
+    }
+    std::vector<ShiftAudioMissingEvent> raw(max_events);
+    const uint32_t n = api_.drain_missing_events(ctx_, raw.data(), max_events);
+    out.reserve(out.size() + n);
+    for (uint32_t i = 0u; i < n; ++i) {
+      diagnostics::SessionMissingEvent ev{};
+      ev.category = raw[i].category;
+      ev.count = raw[i].count;
+      ev.first_frame = raw[i].first_frame;
+      ev.last_frame = raw[i].last_frame;
+      ev.car_id = raw[i].car_id;
+      std::memcpy(ev.world_pos, raw[i].world_pos, sizeof(ev.world_pos));
+      std::memcpy(ev.key, raw[i].key, sizeof(ev.key));
+      std::memcpy(ev.detail, raw[i].detail, sizeof(ev.detail));
+      out.push_back(ev);
+    }
+    return n;
+  }
+
  private:
   static int RenderStereoThunk(void* user, float* out_lr, int frames) {
     auto* self = static_cast<AudioBridgeState*>(user);
@@ -791,6 +853,9 @@ class AudioBridgeState {
         return;
       }
       ctx_ = c;
+      if (g_audio_session_recording.load(std::memory_order_acquire) && api_.set_session_recording) {
+        api_.set_session_recording(ctx_, 1u);
+      }
       g_ready.store(true, std::memory_order_release);
       REXLOG_INFO("ForzaTech native audio ready (world={}, car={})", world, car);
       diagnostics::RecordEvent("audio.forzatech_native_ready",
@@ -1072,6 +1137,14 @@ void NotifyNotDriving() {
 #endif
 }
 
+void TriggerUiCue(uint32_t cue) {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
+  State().TriggerUiCue(cue);
+#else
+  (void)cue;
+#endif
+}
+
 void PlayUiEvent(const char* play_name, const char* scene, float gain) {
 #if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
   State().PlayUiEvent(play_name, scene, gain);
@@ -1173,5 +1246,44 @@ void PressRadioFromUi(int dir) {
 bool IsReady() { return g_ready.load(std::memory_order_acquire); }
 
 bool IsActive() { return g_active.load(std::memory_order_acquire); }
+
+uint32_t GetAudioAbiVersion() {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
+  return SHIFT_FORZATECH_AUDIO_ABI_VERSION;
+#else
+  return 0u;
+#endif
+}
+
+void SetAudioSessionRecordingEnabled(bool enabled) {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
+  State().SetSessionRecording(enabled);
+#else
+  (void)enabled;
+#endif
+}
+
+uint32_t CopyRecentNativePcm(float* out_interleaved_lr, uint32_t max_frames,
+                             uint32_t* out_sample_rate) {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
+  return State().CopyRecentPcm(out_interleaved_lr, max_frames, out_sample_rate);
+#else
+  (void)out_interleaved_lr;
+  (void)max_frames;
+  if (out_sample_rate) *out_sample_rate = 48000u;
+  return 0u;
+#endif
+}
+
+uint32_t DrainAudioMissingEvents(std::vector<diagnostics::SessionMissingEvent>& out,
+                                   uint32_t max_events) {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_AUDIO) && PINYON_SHIFT_HAS_FORZATECH_AUDIO
+  return State().DrainMissingEvents(out, max_events);
+#else
+  (void)out;
+  (void)max_events;
+  return 0u;
+#endif
+}
 
 }  // namespace pinyon_shift::native_audio::forzatech_audio_bridge

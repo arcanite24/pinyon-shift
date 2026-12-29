@@ -155,6 +155,106 @@ std::string FrameGeneratorLabel(std::string_view id) {
   return Upper(std::string(id));
 }
 
+void ApplyRowDescriptions(std::vector<MenuRow>& rows) {
+  static constexpr std::pair<std::string_view, std::string_view> kDescriptions[] = {
+      {"RESUME", "Close settings and return to the game."},
+      {"DISPLAY", "Window mode, monitor, resolution, refresh rate, VSync, HDR, and camera."},
+      {"GRAPHICS", "Renderer backend, quality preset, upscaling, frame generation, shadows, and effects."},
+      {"AUDIO", "Master volume, native ForzaTech audio engine, category mix, and custom music."},
+      {"CONTROLS", "Controller layout, steering wheel, deadzones, DualSense, and head tracking."},
+      {"PROFILE", "Gamertag, language, local save backups, and save synchronization."},
+      {"CHEATS", "Optional gameplay cheats and unlock toggles."},
+      {"MOD ACTIONS", "Custom actions exposed by active mods."},
+      {"MODS", "Enable or disable installed community mods."},
+      {"ACHIEVEMENTS", "View unlocked achievements and milestone progress."},
+      {"TRAINER", "Live developer and sandbox controls for player, vehicle, and world."},
+      {"SAVE PHOTO", "Save the current frame cleanly without the menu overlay."},
+      {"GAMEPLAY", "Treasure map, intro skips, telemetry output, and AI opponent behavior."},
+      {"RETURN TO LAUNCHER", "Exit the active session back to the Pinyon Shift launcher."},
+      {"QUIT GAME", "Save and exit Forza Horizon."},
+      {"EXIT APP", "Close the application."},
+      {"3D RENDERER", "Switch between Native ForzaTech (Vulkan 1.3) and legacy Xenos PM4 emulation."},
+      {"RECOMMENDED DEFAULTS", "Apply balanced graphics settings detected for this GPU and display."},
+      {"QUALITY PRESET", "Overall rendering quality tier (Retail Pure matches original Xbox 360; Next-Gen enables FH2 Xbox One upgrades)."},
+      {"DYNAMIC WEATHER", "3-stage road dampness, standing puddles with SSR reflections, raindrop ripples, car beading, and GPU rain VFX."},
+      {"WEATHER PRESET", "Select Dynamic cycle, Dry, Overcast, Rain, or Storm (applies live on Next-Gen and Custom presets)."},
+      {"SURFACE WETNESS", "Use automatic weather wetness or pin road and car surface wetness manually from 0% to 100%."},
+      {"ATMOSPHERE SKY", "Physical Rayleigh and Mie scattering sky with night airglow, moon halo, and post-storm rainbow."},
+      {"CLOUD SHADOWS", "World-space scrolling cloud shadows projected across Colorado terrain and roads."},
+      {"PBR / IBL UPGRADE", "Shadowed IBL clamp, Lagarde roughness Fresnel, specular AA, and dual-lobe clearcoat car paint."},
+      {"FOLIAGE SSS & WIND", "Backlit leaf subsurface translucency and 4-harmonic wind sway for trees and shrubs."},
+      {"HDR AA RESOLVE", "Perceptual Hable tonemap-aware HDR MSAA resolve to suppress specular firefly aliasing."},
+      {"BLOOM & GRADING", "Hue-preserving dual-band bloom, wet surface grading shift, and cockpit exposure curve."},
+      {"HEADLIGHT SHADOWS", "Dynamic spot shadow maps for player and nearest AI vehicle headlights at night."},
+      {"WATER SHADING", "4-octave animated water normals with depth-based absorption and reflections."},
+      {"TARGET RESOLUTION", "Internal native 3D render resolution before upscaling or presentation."},
+      {"UPSCALER", "Image reconstruction method used to scale the rendered image to output size."},
+      {"UPSCALING PRESET", "Trade off internal render scale for sharper image quality or higher FPS."},
+      {"ANTI-ALIASING", "Edge smoothing method for geometry and fine foliage detail."},
+      {"FRAME GENERATION", "Generate intermediate frames to increase perceived smoothness."},
+      {"MOTION BLUR", "Select off, retail 5-tap object + camera blur, or high-quality McGuire motion blur."},
+      {"MSAA", "Multisample anti-aliasing sample count for native geometry edges."},
+      {"SHADOW RESOLUTION", "Sun shadow cascade map resolution. Higher values sharpen distant shadows."},
+      {"SHADOW CASCADES", "Number of cascaded shadow splits extending outward from the camera."},
+      {"ANISOTROPIC FILTERING", "Improves road and texture sharpness at shallow viewing angles."},
+      {"RAY TRACING", "Experimental hardware ray tracing mode for supported Vulkan GPUs."},
+      {"DISPLAY MODE", "Choose borderless fullscreen, exclusive fullscreen, or windowed mode."},
+      {"MONITOR", "Select which display monitor presents the game window."},
+      {"REFRESH RATE", "Preferred display refresh rate in exclusive fullscreen mode."},
+      {"VSYNC", "Synchronize frame presentation with the display refresh rate to prevent tearing."},
+      {"FRAME RATE LIMIT", "Cap output frames per second, or leave unlocked for minimum latency."},
+      {"ASPECT RATIO", "Override viewport aspect ratio or follow the current window shape."},
+      {"HDR", "Enable high dynamic range output on compatible displays."},
+      {"HDR CALIBRATION", "Adjust peak brightness and paper-white levels using test patterns."},
+      {"FOV SCALE", "Adjust driving camera field of view relative to the retail camera."},
+      {"CAMERA EDITOR", "Fine-tune cockpit, chase, hood, and bumper camera offsets."},
+      {"MASTER VOLUME", "Overall game audio output level."},
+      {"MUTE", "Silence all audio output."},
+      {"NATIVE AUDIO", "Use the native Shift Engine FMOD audio backend for lower latency."},
+      {"ENGINE", "Adjust player engine, exhaust, and induction mix level."},
+      {"OTHER CARS", "Adjust opponent and traffic vehicle volume."},
+      {"TYRES", "Adjust tire scrub, drift, and road surface volume."},
+      {"WIND", "Adjust high-speed wind rush volume."},
+      {"AMBIENCE", "Adjust festival crowd and environmental ambience volume."},
+      {"GAME MUSIC", "Adjust in-game radio and menu soundtrack volume."},
+      {"FULL DYNAMIC RANGE", "Disable dynamic range compression for wide-headroom speakers."},
+      {"YOUR MUSIC", "Play local audio files instead of the in-game radio stations."},
+      {"MUSIC VOLUME", "Volume level for custom user music playback."},
+      {"SHUFFLE", "Randomize custom music track order."},
+      {"NEXT TRACK", "Skip to the next custom music track."},
+      {"PREVIOUS TRACK", "Return to the previous custom music track."},
+      {"TREASURE MAP", "Reveal bonus boards and barn finds across Colorado on the map."},
+      {"SKIP VOICE-OVERS WITH A", "Allow pressing A to dismiss dialogs before voice-over finishes."},
+      {"AUTOMATIC CAR RESET", "Automatically reset the car to the road when straying off-course."},
+      {"REPLAY INTRO WHEN IDLE", "Replay the attract-mode intro movie while idle at the title screen."},
+      {"SKIP INTRO MOVIES", "Bypass startup splash videos when launching the game."},
+      {"SKIP COPYRIGHT SCREEN", "Skip the boot legal disclaimer screen on launch."},
+      {"START IN SINGLE PLAYER", "Advance past Press Start straight into single player on boot."},
+      {"PHOTO CAMERA THROUGH WALLS", "Remove wall and terrain collision limits in Photo Mode."},
+      {"TELEMETRY OUT (UDP)", "Broadcast Forza Data Out packets for dashboards and motion rigs."},
+      {"AI OPPONENTS", "Choose stock AI, no rubber-banding, or higher race difficulty."},
+      {"GAMERTAG", "Set your local profile display name (takes effect after restart)."},
+      {"LANGUAGE", "Select the active game text and voice-over language (requires restart)."},
+      {"SAVE BACKUPS", "Inspect or restore automatic local profile backups."},
+      {"SAVE SYNC", "Synchronize your local ForzaProfile with configured remote storage."},
+  };
+  for (MenuRow& row : rows) {
+    if (!row.description.empty()) continue;
+    for (const auto& [label, desc] : kDescriptions) {
+      if (row.label == label) {
+        row.description = desc;
+        break;
+      }
+    }
+  }
+}
+
+std::unique_ptr<MenuScreen> MakeSettingsScreen(std::string title, std::vector<MenuRow> rows,
+                                               std::function<std::string()> note = nullptr) {
+  ApplyRowDescriptions(rows);
+  return std::make_unique<MenuScreen>(std::move(title), std::move(rows), std::move(note));
+}
+
 // Screens of one opening of the menu. The root screen's rows own the pages
 // (every other screen sits above the root on the host UI's stack), so each
 // function here may capture `this`.
@@ -773,7 +873,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
     }
     return native_active ? NativeSummaryLine() : ResolutionLine();
   };
-  return std::make_unique<MenuScreen>("DISPLAY", std::move(rows), std::move(note));
+  return MakeSettingsScreen("DISPLAY", std::move(rows), std::move(note));
 }
 
 std::unique_ptr<MenuScreen> SettingsPages::CameraEditor() {
@@ -1113,8 +1213,59 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     }
 #endif
 
-    // 3. Quality Preset (Retail Pure / Low / Medium / High / Ultra / Custom)
+    // 3. Quality Preset (Retail Pure / Low / Medium / High / Ultra / Next-Gen / Custom)
+    const std::string saved_q = Unquote(Saved("pinyon_shift_native_renderer_quality"));
     {
+      auto seed_custom_from = [this](const std::string& prev_q) {
+#if defined(__ANDROID__)
+        constexpr bool kMobile = true;
+#else
+        constexpr bool kMobile = false;
+#endif
+        auto set_both = [this](const char* key, const char* literal) {
+          config_.Set(key, literal);
+          rex::cvar::SetFlagByName(key, Unquote(literal));
+        };
+        const bool is_ultra = (prev_q == "3" || prev_q == "6");
+        const bool is_high = (prev_q == "2");
+        const bool is_med = (prev_q == "1");
+        const bool is_retail = (prev_q == "4");
+        set_both("pinyon_shift_native_ssao",
+                 is_ultra ? (kMobile ? "3" : "3") : is_high ? (kMobile ? "1" : "3") : (is_med && !kMobile) ? "1" : "0");
+        set_both("pinyon_shift_native_contact_shadows",
+                 (is_ultra || (is_high && !kMobile) || (is_med && !kMobile)) ? "true" : "false");
+        set_both("pinyon_shift_native_ssr",
+                 kMobile ? "0" : is_ultra ? "2" : is_high ? "1" : "0");
+        set_both("pinyon_shift_native_volumetric_fog",
+                 kMobile ? (is_ultra ? "1" : "0") : is_ultra ? "2" : is_high ? "1" : "0");
+        set_both("pinyon_shift_native_shadow_pcss",
+                 (is_ultra || is_high || (is_med && !kMobile)) ? "true" : "false");
+        set_both("pinyon_shift_native_shadow_distance", is_ultra ? "2" : is_high ? "1" : "0");
+        if (Unquote(Saved("pinyon_shift_native_velocity_blur")).empty()) {
+          set_both("pinyon_shift_native_velocity_blur",
+                   is_retail ? "3" : is_ultra ? (kMobile ? "1" : "2") : (is_high && !kMobile) ? "1" : "0");
+        }
+        set_both("pinyon_shift_native_vrs", (is_retail || is_ultra) ? "false" : "true");
+        set_both("pinyon_shift_native_tonemapper", "0");
+        set_both("pinyon_shift_native_hex_tiling", (!kMobile && (is_ultra || is_high)) ? "true" : "false");
+        set_both("pinyon_shift_native_model_lod",
+                 (is_ultra || (is_retail && !kMobile)) ? "3" : is_high ? "2" : (is_med || is_retail) ? "1" : "0");
+        set_both("pinyon_shift_native_draw_distance",
+                 (is_ultra || (is_retail && !kMobile)) ? "3" : is_high ? "2" : (is_med || is_retail) ? "1" : "0");
+        set_both("pinyon_shift_native_car_detail",
+                 (is_ultra || (is_retail && !kMobile) || (is_high && !kMobile)) ? "true" : "false");
+        set_both("pinyon_shift_native_max_lod", is_ultra ? "true" : "false");
+        const bool is_nextgen = (prev_q == "6");
+        set_both("pinyon_shift_native_weather", is_nextgen ? (kMobile ? "2" : "3") : "0");
+        set_both("pinyon_shift_native_atmosphere", is_nextgen ? "2" : "0");
+        set_both("pinyon_shift_native_cloud_shadows", is_nextgen ? (kMobile ? "1" : "2") : "0");
+        set_both("pinyon_shift_native_pbr_ibl", is_nextgen ? "2" : "0");
+        set_both("pinyon_shift_native_foliage", is_nextgen ? "2" : "0");
+        set_both("pinyon_shift_native_hdr_aa", is_nextgen ? "1" : "0");
+        set_both("pinyon_shift_native_bloom_grading", is_nextgen ? "2" : "0");
+        set_both("pinyon_shift_native_headlight_shadows", is_nextgen ? (kMobile ? "1" : "2") : "0");
+        set_both("pinyon_shift_native_water", is_nextgen ? "1" : "0");
+      };
       const size_t q_idx = rows.size();
       MenuRow q_row = Setting("QUALITY PRESET",
                               {{"RETAIL PURE", {{"pinyon_shift_native_renderer_quality", "4"}}},
@@ -1122,15 +1273,39 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                                {"MEDIUM", {{"pinyon_shift_native_renderer_quality", "1"}}},
                                {"HIGH", {{"pinyon_shift_native_renderer_quality", "2"}}},
                                {"ULTRA", {{"pinyon_shift_native_renderer_quality", "3"}}},
+                               {"NEXT-GEN", {{"pinyon_shift_native_renderer_quality", "6"}}},
                                {"CUSTOM", {{"pinyon_shift_native_renderer_quality", "5"}}}});
       auto base_adjust = std::move(q_row.adjust);
-      q_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), q_idx](int dir) {
+      q_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), seed_custom_from,
+                      q_idx](int dir) {
+        const std::string prev_q = Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
         base(dir);
+        const std::string new_q = Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
+        if (new_q == "5" && prev_q != "5") {
+          seed_custom_from(prev_q);
+          self->Save();
+        }
         auto next = self->Graphics();
         next->SetFocus(q_idx);
         self->host_ui_.ReplaceTop(std::move(next));
       };
       rows.push_back(std::move(q_row));
+    }
+    // Live Weather Preset & Surface Wetness controls directly on NEXT-GEN (hidden on Retail Pure..Ultra).
+    if (SameValue(saved_q, "6")) {
+      rows.push_back(Setting("WEATHER PRESET",
+                             {{"DRY", {{"pinyon_shift_native_weather_preset", "0"}}},
+                              {"DYNAMIC", {{"pinyon_shift_native_weather_preset", "1"}}},
+                              {"OVERCAST", {{"pinyon_shift_native_weather_preset", "2"}}},
+                              {"RAIN", {{"pinyon_shift_native_weather_preset", "3"}}},
+                              {"STORM", {{"pinyon_shift_native_weather_preset", "4"}}}}));
+      rows.push_back(Setting("SURFACE WETNESS",
+                             {{"AUTO (WEATHER)", {{"pinyon_shift_native_wetness_override", "-1.0"}}},
+                              {"0% DRY", {{"pinyon_shift_native_wetness_override", "0.0"}}},
+                              {"25% DAMP", {{"pinyon_shift_native_wetness_override", "0.25"}}},
+                              {"50% WET", {{"pinyon_shift_native_wetness_override", "0.5"}}},
+                              {"75% PUDDLES", {{"pinyon_shift_native_wetness_override", "0.75"}}},
+                              {"100% SOAKED", {{"pinyon_shift_native_wetness_override", "1.0"}}}}));
     }
 
     // 4. Smart AA Coupling (MSAA + Post-Process AA together, both managed when
@@ -1174,6 +1349,19 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                             {"3", {{"pinyon_shift_native_renderer_shadow_cascades", "3"}}}}));
     rows.push_back(Toggle("BLOOM", "pinyon_shift_native_bloom"));
     rows.push_back(Toggle("DEPTH OF FIELD", "pinyon_shift_native_dof"));
+    rows.push_back(Setting("MOTION BLUR",
+                           {{"OFF",
+                             {{"pinyon_shift_native_velocity_blur", "0"},
+                              {"disable_motion_blur", "true"}}},
+                            {"RETAIL",
+                             {{"pinyon_shift_native_velocity_blur", "3"},
+                              {"disable_motion_blur", "false"}}},
+                            {"SOTA (LOW)",
+                             {{"pinyon_shift_native_velocity_blur", "1"},
+                              {"disable_motion_blur", "false"}}},
+                            {"SOTA (HIGH)",
+                             {{"pinyon_shift_native_velocity_blur", "2"},
+                              {"disable_motion_blur", "false"}}}}));
 #if !defined(__ANDROID__)
     rows.push_back(Setting("RAY TRACING",
                            {{"OFF", {{"pinyon_shift_native_renderer_rt", "0"}}},
@@ -1212,10 +1400,6 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                          {{"DEFAULT", {{"pinyon_shift_native_shadow_distance", "0"}}},
                           {"FAR", {{"pinyon_shift_native_shadow_distance", "1"}}},
                           {"ULTRA", {{"pinyon_shift_native_shadow_distance", "2"}}}});
-      add_custom_setting("VELOCITY MOTION BLUR",
-                         {{"OFF", {{"pinyon_shift_native_velocity_blur", "0"}}},
-                          {"LOW", {{"pinyon_shift_native_velocity_blur", "1"}}},
-                          {"HIGH", {{"pinyon_shift_native_velocity_blur", "2"}}}});
       add_custom_setting("VARIABLE RATE SHADING",
                          {{"OFF", {{"pinyon_shift_native_vrs", "false"}}},
                           {"ON", {{"pinyon_shift_native_vrs", "true"}}}});
@@ -1248,6 +1432,56 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       add_custom_setting("HEX TILING",
                          {{"OFF", {{"pinyon_shift_native_hex_tiling", "false"}}},
                           {"ON", {{"pinyon_shift_native_hex_tiling", "true"}}}});
+      add_custom_setting("DYNAMIC WEATHER",
+                         {{"OFF (RETAIL)", {{"pinyon_shift_native_weather", "0"}}},
+                          {"WETNESS ONLY", {{"pinyon_shift_native_weather", "1"}}},
+                          {"PUDDLES + SSR", {{"pinyon_shift_native_weather", "2"}}},
+                          {"FULL (RAIN/BEADS)", {{"pinyon_shift_native_weather", "3"}}}});
+      add_custom_setting("WEATHER PRESET",
+                         {{"DRY", {{"pinyon_shift_native_weather_preset", "0"}}},
+                          {"DYNAMIC", {{"pinyon_shift_native_weather_preset", "1"}}},
+                          {"OVERCAST", {{"pinyon_shift_native_weather_preset", "2"}}},
+                          {"RAIN", {{"pinyon_shift_native_weather_preset", "3"}}},
+                          {"STORM", {{"pinyon_shift_native_weather_preset", "4"}}}});
+      add_custom_setting("SURFACE WETNESS",
+                         {{"AUTO (WEATHER)", {{"pinyon_shift_native_wetness_override", "-1.0"}}},
+                          {"0% DRY", {{"pinyon_shift_native_wetness_override", "0.0"}}},
+                          {"25% DAMP", {{"pinyon_shift_native_wetness_override", "0.25"}}},
+                          {"50% WET", {{"pinyon_shift_native_wetness_override", "0.5"}}},
+                          {"75% PUDDLES", {{"pinyon_shift_native_wetness_override", "0.75"}}},
+                          {"100% SOAKED", {{"pinyon_shift_native_wetness_override", "1.0"}}}});
+      add_custom_setting("ATMOSPHERE SKY",
+                         {{"RETAIL", {{"pinyon_shift_native_atmosphere", "0"}}},
+                          {"RAYLEIGH + MIE", {{"pinyon_shift_native_atmosphere", "1"}}},
+                          {"FULL (+AIRGLOW/BOW)", {{"pinyon_shift_native_atmosphere", "2"}}}});
+      add_custom_setting("CLOUD SHADOWS",
+                         {{"OFF", {{"pinyon_shift_native_cloud_shadows", "0"}}},
+                          {"SINGLE LAYER", {{"pinyon_shift_native_cloud_shadows", "1"}}},
+                          {"DUAL LAYER", {{"pinyon_shift_native_cloud_shadows", "2"}}}});
+      add_custom_setting("PBR / IBL UPGRADE",
+                         {{"RETAIL", {{"pinyon_shift_native_pbr_ibl", "0"}}},
+                          {"SHADOW CLAMP + FRESNEL", {{"pinyon_shift_native_pbr_ibl", "1"}}},
+                          {"FULL (DUAL CLEARCOAT)", {{"pinyon_shift_native_pbr_ibl", "2"}}}});
+      add_custom_setting("FOLIAGE SSS & WIND",
+                         {{"RETAIL", {{"pinyon_shift_native_foliage", "0"}}},
+                          {"BACKLIT SSS", {{"pinyon_shift_native_foliage", "1"}}},
+                          {"SSS + 4-HARMONIC WIND", {{"pinyon_shift_native_foliage", "2"}}}});
+      add_custom_setting("HDR AA RESOLVE",
+                         {{"LINEAR MSAA", {{"pinyon_shift_native_hdr_aa", "0"}}},
+                          {"TONEMAP MSAA (XB1)", {{"pinyon_shift_native_hdr_aa", "1"}}},
+                          {"TAA NATIVE", {{"pinyon_shift_native_hdr_aa", "2"}}},
+                          {"UPSCALER NATIVE AA", {{"pinyon_shift_native_hdr_aa", "3"}}}});
+      add_custom_setting("BLOOM & GRADING",
+                         {{"RETAIL", {{"pinyon_shift_native_bloom_grading", "0"}}},
+                          {"DUAL-BAND HUE CAP", {{"pinyon_shift_native_bloom_grading", "1"}}},
+                          {"FULL (+WET/COCKPIT)", {{"pinyon_shift_native_bloom_grading", "2"}}}});
+      add_custom_setting("HEADLIGHT SHADOWS",
+                         {{"OFF", {{"pinyon_shift_native_headlight_shadows", "0"}}},
+                          {"PLAYER ONLY (2)", {{"pinyon_shift_native_headlight_shadows", "1"}}},
+                          {"PLAYER + NEAREST (4)", {{"pinyon_shift_native_headlight_shadows", "2"}}}});
+      add_custom_setting("WATER SHADING",
+                         {{"RETAIL", {{"pinyon_shift_native_water", "0"}}},
+                          {"ENHANCED (4-OCTAVE)", {{"pinyon_shift_native_water", "1"}}}});
     }
 
     // Colour LUT (LUT STRENGTH shown only when a LUT is active)
@@ -1328,7 +1562,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       return NativeSummaryLine();
 #endif
     };
-    return std::make_unique<MenuScreen>("GRAPHICS", std::move(rows), std::move(note));
+    return MakeSettingsScreen("GRAPHICS", std::move(rows), std::move(note));
   }
 
   // Legacy Xenos renderer settings (shown only when 3D RENDERER = XENOS).
@@ -1640,7 +1874,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     return ResolutionLine();
 #endif
   };
-  return std::make_unique<MenuScreen>("GRAPHICS", std::move(rows), std::move(note));
+  return MakeSettingsScreen("GRAPHICS", std::move(rows), std::move(note));
 }
 
 std::unique_ptr<MenuScreen> SettingsPages::Hud() {
@@ -1702,7 +1936,8 @@ std::unique_ptr<MenuScreen> SettingsPages::Gameplay() {
                          {{"STOCK", {{"pinyon_shift_ai_opponents", "\"stock\""}}},
                           {"NO RUBBER-BANDING", {{"pinyon_shift_ai_opponents", "\"fair\""}}},
                           {"HARD", {{"pinyon_shift_ai_opponents", "\"hard\""}}}}));
-  return std::make_unique<MenuScreen>("GAMEPLAY", std::move(rows), [] {
+  rows.push_back(Toggle("CPU PROFILER (SHIFT+F3)", "pinyon_shift_cpu_profiler"));
+  return MakeSettingsScreen("GAMEPLAY", std::move(rows), [] {
     return std::string("AI OPPONENTS APPLIES FROM THE NEXT EVENT");
   });
 }
@@ -1757,7 +1992,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Audio() {
     const std::string pending = restart ? restart() : std::string();
     return pending.empty() ? music::StatusLine() : pending;
   };
-  return std::make_unique<MenuScreen>("AUDIO", std::move(rows), std::move(note));
+  return MakeSettingsScreen("AUDIO", std::move(rows), std::move(note));
 }
 
 // The controller mapping assistant (#432): for a controller SDL's database
@@ -2493,7 +2728,25 @@ std::unique_ptr<MenuScreen> SettingsPages::TrainerWorld() {
   // Events load without their class, make, year and other car limits (FB-12.3);
   // an event's ticket picks it up the next time it loads.
   rows.push_back(Toggle("ANY CAR IN ANY EVENT", "cheat_any_car_events"));
-  return std::make_unique<MenuScreen>("WORLD", std::move(rows));
+  if (IsNativeRendererSelected()) {
+    const std::string q = Unquote(Saved("pinyon_shift_native_renderer_quality"));
+    if (SameValue(q, "6") || SameValue(q, "5")) {
+      rows.push_back(Setting("WEATHER PRESET",
+                             {{"DRY", {{"pinyon_shift_native_weather_preset", "0"}}},
+                              {"DYNAMIC", {{"pinyon_shift_native_weather_preset", "1"}}},
+                              {"OVERCAST", {{"pinyon_shift_native_weather_preset", "2"}}},
+                              {"RAIN", {{"pinyon_shift_native_weather_preset", "3"}}},
+                              {"STORM", {{"pinyon_shift_native_weather_preset", "4"}}}}));
+      rows.push_back(Setting("SURFACE WETNESS",
+                             {{"AUTO (WEATHER)", {{"pinyon_shift_native_wetness_override", "-1.0"}}},
+                              {"0% DRY", {{"pinyon_shift_native_wetness_override", "0.0"}}},
+                              {"25% DAMP", {{"pinyon_shift_native_wetness_override", "0.25"}}},
+                              {"50% WET", {{"pinyon_shift_native_wetness_override", "0.5"}}},
+                              {"75% PUDDLES", {{"pinyon_shift_native_wetness_override", "0.75"}}},
+                              {"100% SOAKED", {{"pinyon_shift_native_wetness_override", "1.0"}}}}));
+    }
+  }
+  return MakeSettingsScreen("WORLD", std::move(rows));
 }
 
 std::unique_ptr<MenuScreen> SettingsPages::TrainerVehicle() {
@@ -2568,6 +2821,7 @@ std::unique_ptr<MenuScreen> SettingsPages::TrainerGraphics() {
 std::unique_ptr<MenuScreen> SettingsPages::TrainerDebug() {
   std::vector<MenuRow> rows;
   rows.push_back(Toggle("LOG FILE OPENS", "fh1_render_test_log_file_opens"));
+  rows.push_back(Toggle("CPU PROFILER (SHIFT+F3)", "pinyon_shift_cpu_profiler"));
   return std::make_unique<MenuScreen>("DEBUG", std::move(rows));
 }
 
@@ -2960,7 +3214,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Controls() {
     Save();
   };
   rows.push_back(std::move(reset));
-  return std::make_unique<MenuScreen>("CONTROLS", std::move(rows));
+  return MakeSettingsScreen("CONTROLS", std::move(rows));
 }
 
 std::unique_ptr<MenuScreen> SettingsPages::Gamertag() {
@@ -3072,7 +3326,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Profile() {
     sync.activate = [this] { host_ui_.Push(Sync()); };
     rows.push_back(std::move(sync));
   }
-  return std::make_unique<MenuScreen>("PROFILE", std::move(rows));
+  return MakeSettingsScreen("PROFILE", std::move(rows));
 }
 
 // "20260929T074240Z-session" as "2026-09-29 07:42 SESSION START".
@@ -3305,7 +3559,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Root() {
     };
     rows.push_back(std::move(row));
   }
-  return std::make_unique<MenuScreen>("SETTINGS", std::move(rows));
+  return MakeSettingsScreen("SETTINGS", std::move(rows));
 }
 
 }  // namespace

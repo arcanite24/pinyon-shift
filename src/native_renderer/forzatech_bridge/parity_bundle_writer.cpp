@@ -283,6 +283,7 @@ void ApplyStrictRetailGraphics(ShiftNativeGraphicsDesc& d) {
   d.volumetric_fog = 0u;
   d.shadow_pcss = 0u;
   d.shadow_distance = 0u;
+  d.velocity_blur = 3u;
   d.vrs = 0u;
   d.tonemapper = 0u;
   d.car_detail = 1u;
@@ -291,6 +292,17 @@ void ApplyStrictRetailGraphics(ShiftNativeGraphicsDesc& d) {
   d.draw_distance = 3u;
   d.max_lod = 0u;
   d.rt_mode = SHIFT_RENDER_RT_OFF;
+  d.weather_quality = 0u;
+  d.weather_preset = 0u;
+  d.atmosphere_quality = 0u;
+  d.cloud_shadows = 0u;
+  d.pbr_ibl_quality = 0u;
+  d.foliage_quality = 0u;
+  d.hdr_aa_mode = 0u;
+  d.bloom_grading_mode = 0u;
+  d.headlight_shadows = 0u;
+  d.water_quality = 0u;
+  d.wetness_override = -1.0f;
 }
 
 bool WriteGuestParityBundleFiles(const std::filesystem::path& bundle_dir,
