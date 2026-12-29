@@ -55,8 +55,7 @@ struct SettingsServices {
   // active GPU (powers one-click RECOMMENDED DEFAULTS in F6 > GRAPHICS).
   std::function<platform::HardwarePreset()> recommended_preset;
   // SAVE PHOTO: the frame behind the menu as a PNG, as F8 saves it; no row
-  // without it. With the trainer, TRAINER (F10) opens it while cheats are
-  // on. Both reach a controller-only or touch-only player (AP-4.4).
+  // without it (AP-4.4).
   std::function<void()> save_photo;
   // RETURN TO LAUNCHER: flushes saves/photos/shutdown and opens the launcher
   // (Android SetupActivity in the same app task, or desktop launcher when
@@ -65,16 +64,19 @@ struct SettingsServices {
   // QUIT GAME / EXIT APP: closes cleanly so photos, save backups and mods
   // finish first; no row without it.
   std::function<void()> quit;
-  bool trainer = false;
 };
 
 std::unique_ptr<hostui::MenuScreen> CreateSettingsMenu(hostui::HostUi& host_ui,
                                                        config::HostConfig& config,
                                                        SettingsServices services = {});
 
-// The trainer (NP-8.2): World, Vehicle, Graphics and Debug pages, opened
-// with F10 while cheats are on. Changes apply at once and are saved; each is
-// logged as cheat.changed.
+// Unified Cheats menu (F7 / F10 or F6 > CHEATS): Player & Progression,
+// Vehicle & Driving, Teleport & Travel, World & Weather, AI & Race, and
+// Camera & Visuals. Applies live to the active profile with no restart.
+std::unique_ptr<hostui::MenuScreen> CreateCheatsMenu(hostui::HostUi& host_ui,
+                                                     config::HostConfig& config);
+
+// Compatibility alias for CreateCheatsMenu.
 std::unique_ptr<hostui::MenuScreen> CreateTrainerMenu(hostui::HostUi& host_ui,
                                                       config::HostConfig& config);
 

@@ -16,10 +16,10 @@
 #include "pinyon_shift_diagnostics.h"
 #include "save/profile_body.h"
 
-REXCVAR_DEFINE_BOOL(pinyon_shift_cheats, false, "Cheats",
-                    "Enable the trainer (F10). The title then plays the separate modded profile "
-                    "(<state>/user-modded), so cheated progress never reaches the player's own save")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(pinyon_shift_cheats, true, "Cheats",
+                    "Enable the unified cheats menu (F7 / F10). Changes apply live to the active "
+                    "profile without requiring a restart or separate profile")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_DOUBLE(cheat_time_scale, 1.0, "Cheats",
                       "Game speed: the title's gameplay delta is multiplied by this (0.25 to 2)")
     .range(0.25, 2.0)
@@ -47,11 +47,28 @@ REXCVAR_DEFINE_BOOL(cheat_fast_travel_anywhere, false, "Cheats",
                     "Allow the map's fast travel to any road, using the title's loading and "
                     "streaming sequence; races and scripted travel locks still apply")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(cheat_no_damage, false, "Cheats",
+                    "Continuously clear visual body deformation, glass damage, and detached parts "
+                    "on the player's car")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(cheat_always_clean, false, "Cheats",
+                    "Continuously keep dirt and mud accumulation at zero on the player's car")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(cheat_endless_skill_chain, false, "Cheats",
+                    "Keep active free-roam skill chain pending timers topped up so chains do not "
+                    "expire until banked or cancelled")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(cheat_freeze_ai_cars, false, "Cheats",
+                    "Hold linear velocity at zero for AI opponent and traffic vehicles")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(cheat_freeze_player_car, false, "Cheats",
+                    "Hold the player car's world position and linear velocity frozen in place")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_STRING(cheat_set_profile_fields, "", "Cheats",
                       "Set these profile fields when it next loads, once, as "
                       "Path/Name=value pairs separated by commas (for example "
                       "Main/XP=450000); \"\" leaves them. Main/CareerCar=0 alone "
-                      "recovers the isolated profile without enabling the trainer")
+                      "recovers the isolated profile without enabling cheats")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_INT32(cheat_set_credits, -1, "Cheats",
                      "Set the profile's credits to this, once: at once while it is loaded, "
@@ -75,6 +92,15 @@ std::mutex g_credits_mutex;
 CreditsChange g_credits_change;
 std::atomic<bool> g_credits_pending{false};
 std::atomic<int64_t> g_credits_added{0};
+
+// Live vehicle, fame, wristband, and skill chain action queues.
+std::mutex g_action_mutex;
+std::optional<VehicleActionRequest> g_vehicle_action;
+std::atomic<bool> g_vehicle_action_pending{false};
+std::atomic<uint32_t> g_pending_fame{0};
+std::atomic<int32_t> g_pending_wristband{0};
+std::optional<SkillChainBoostRequest> g_skill_boost;
+std::atomic<bool> g_skill_boost_pending{false};
 
 void CallApplied(std::string_view setting) {
   std::function<void(std::string_view)> applied;
@@ -101,7 +127,7 @@ bool CarRecoveryRequested() {
 
 void SetProfileIsolated() { g_profile_isolated.store(true, std::memory_order_release); }
 
-bool Enabled() { return Requested() && g_profile_isolated.load(std::memory_order_acquire); }
+bool Enabled() { return Requested(); }
 
 double TimeScale() {
   if (!Enabled()) return 1.0;
@@ -127,38 +153,212 @@ bool FreeCamera() { return Enabled() && REXCVAR_GET(cheat_free_camera); }
 
 bool AnyCarInEvents() { return Enabled() && REXCVAR_GET(cheat_any_car_events); }
 bool FastTravelAnywhere() { return Enabled() && REXCVAR_GET(cheat_fast_travel_anywhere); }
+bool NoDamage() { return Enabled() && REXCVAR_GET(cheat_no_damage); }
+bool AlwaysClean() { return Enabled() && REXCVAR_GET(cheat_always_clean); }
+bool EndlessSkillChain() { return Enabled() && REXCVAR_GET(cheat_endless_skill_chain); }
+bool FreezeAiCars() { return Enabled() && REXCVAR_GET(cheat_freeze_ai_cars); }
+bool FreezePlayerCar() { return Enabled() && REXCVAR_GET(cheat_freeze_player_car); }
+
+bool RequestVehicleAction(VehicleAction action, float param) {
+  if (!Enabled()) return false;
+  if (action == VehicleAction::kSpeedBoost) {
+    if (!std::isfinite(param)) return false;
+    param = std::clamp(param, 5.0f, 80.0f);
+  } else {
+    param = 0.0f;
+  }
+  {
+    std::lock_guard lock(g_action_mutex);
+    g_vehicle_action = VehicleActionRequest{action, param};
+    g_vehicle_action_pending.store(true, std::memory_order_release);
+  }
+  diagnostics::RecordEvent("cheat.changed",
+                           {{"name", "cheat_vehicle_action"},
+                            {"action", fmt::format("{}", static_cast<int>(action))},
+                            {"param", fmt::format("{:.2f}", param)}});
+  return true;
+}
+
+std::optional<VehicleActionRequest> TakePendingVehicleAction() {
+  if (!g_vehicle_action_pending.load(std::memory_order_acquire)) return std::nullopt;
+  std::lock_guard lock(g_action_mutex);
+  const auto req = g_vehicle_action;
+  g_vehicle_action.reset();
+  g_vehicle_action_pending.store(false, std::memory_order_release);
+  return req;
+}
+
+bool VehicleActionPending() {
+  return g_vehicle_action_pending.load(std::memory_order_acquire) && Enabled();
+}
+
+bool RequestAddFame(uint32_t amount) {
+  if (!Enabled() || amount == 0) return false;
+  const uint32_t clamped = std::clamp<uint32_t>(amount, 1u, 10'000'000u);
+  uint32_t cur = g_pending_fame.load(std::memory_order_acquire);
+  while (true) {
+    const uint64_t next = std::min<uint64_t>(uint64_t(cur) + clamped, 10'000'000ull);
+    if (g_pending_fame.compare_exchange_weak(cur, static_cast<uint32_t>(next),
+                                             std::memory_order_acq_rel)) {
+      break;
+    }
+  }
+  diagnostics::RecordEvent("cheat.changed",
+                           {{"name", "cheat_add_fame"}, {"value", fmt::format("{}", clamped)}});
+  return true;
+}
+
+uint32_t TakePendingFame() { return g_pending_fame.exchange(0u, std::memory_order_acq_rel); }
+
+void ReturnPendingFame(uint32_t amount) {
+  if (amount == 0) return;
+  uint32_t cur = g_pending_fame.load(std::memory_order_acquire);
+  while (true) {
+    const uint64_t next = std::min<uint64_t>(uint64_t(cur) + amount, 10'000'000ull);
+    if (g_pending_fame.compare_exchange_weak(cur, static_cast<uint32_t>(next),
+                                             std::memory_order_acq_rel)) {
+      break;
+    }
+  }
+}
+
+bool FamePending() { return g_pending_fame.load(std::memory_order_acquire) != 0 && Enabled(); }
+
+bool RequestSetWristbandLevel(uint32_t level) {
+  if (!Enabled()) return false;
+  const uint32_t clamped = std::clamp<uint32_t>(level, 1u, 8u);
+  g_pending_wristband.store(static_cast<int32_t>(clamped), std::memory_order_release);
+  diagnostics::RecordEvent(
+      "cheat.changed", {{"name", "cheat_set_wristband"}, {"value", fmt::format("{}", clamped)}});
+  return true;
+}
+
+std::optional<uint32_t> TakePendingWristbandLevel() {
+  const int32_t level = g_pending_wristband.exchange(0, std::memory_order_acq_rel);
+  if (level < 1 || level > 8) return std::nullopt;
+  return static_cast<uint32_t>(level);
+}
+
+void ReturnPendingWristbandLevel(uint32_t level) {
+  if (level < 1 || level > 8) return;
+  int32_t expected = 0;
+  g_pending_wristband.compare_exchange_strong(expected, static_cast<int32_t>(level),
+                                              std::memory_order_acq_rel);
+}
+
+bool WristbandPending() {
+  return g_pending_wristband.load(std::memory_order_acquire) > 0 && Enabled();
+}
+
+bool RequestSkillChainBoost(int32_t add_points, float min_multiplier) {
+  if (!Enabled()) return false;
+  if (!std::isfinite(min_multiplier)) return false;
+  const int32_t pts = std::clamp<int32_t>(add_points, 0, 1'000'000);
+  const float mult = std::clamp(min_multiplier, 1.0f, 10.0f);
+  if (pts == 0 && mult <= 1.0f) return false;
+  {
+    std::lock_guard lock(g_action_mutex);
+    if (g_skill_boost) {
+      g_skill_boost->add_points =
+          std::min<int32_t>(g_skill_boost->add_points + pts, 1'000'000);
+      g_skill_boost->min_multiplier = std::max(g_skill_boost->min_multiplier, mult);
+    } else {
+      g_skill_boost = SkillChainBoostRequest{pts, mult};
+    }
+    g_skill_boost_pending.store(true, std::memory_order_release);
+  }
+  diagnostics::RecordEvent("cheat.changed",
+                           {{"name", "cheat_skill_chain_boost"},
+                            {"points", fmt::format("{}", pts)},
+                            {"mult", fmt::format("{:.1f}", mult)}});
+  return true;
+}
+
+std::optional<SkillChainBoostRequest> TakePendingSkillChainBoost() {
+  if (!g_skill_boost_pending.load(std::memory_order_acquire)) return std::nullopt;
+  std::lock_guard lock(g_action_mutex);
+  const auto req = g_skill_boost;
+  g_skill_boost.reset();
+  g_skill_boost_pending.store(false, std::memory_order_release);
+  return req;
+}
+
+bool SkillChainBoostPending() {
+  return g_skill_boost_pending.load(std::memory_order_acquire) && Enabled();
+}
+
+double StepTimeOfDay(double delta_hours) {
+  if (!Enabled() || !std::isfinite(delta_hours)) return -1.0;
+  double current = REXCVAR_GET(cheat_time_of_day);
+  if (!std::isfinite(current) || current < 0.0) {
+    current = 12.0;
+  }
+  double next = std::fmod(current + delta_hours, 24.0);
+  if (next < 0.0) next += 24.0;
+  rex::cvar::SetFlagByName("cheat_time_of_day", fmt::format("{:.2f}", next));
+  return next;
+}
+
+void ResetAllCheats() {
+  rex::cvar::SetFlagByName("cheat_time_scale", "1.0");
+  rex::cvar::SetFlagByName("cheat_time_of_day", "-1.0");
+  rex::cvar::SetFlagByName("cheat_day_length_minutes", "0.0");
+  rex::cvar::SetFlagByName("cheat_free_camera", "false");
+  rex::cvar::SetFlagByName("cheat_any_car_events", "false");
+  rex::cvar::SetFlagByName("cheat_fast_travel_anywhere", "false");
+  rex::cvar::SetFlagByName("cheat_show_collectibles", "false");
+  rex::cvar::SetFlagByName("cheat_no_damage", "false");
+  rex::cvar::SetFlagByName("cheat_always_clean", "false");
+  rex::cvar::SetFlagByName("cheat_endless_skill_chain", "false");
+  rex::cvar::SetFlagByName("cheat_freeze_ai_cars", "false");
+  rex::cvar::SetFlagByName("cheat_freeze_player_car", "false");
+  {
+    std::lock_guard lock(g_action_mutex);
+    g_vehicle_action.reset();
+    g_vehicle_action_pending.store(false, std::memory_order_release);
+    g_skill_boost.reset();
+    g_skill_boost_pending.store(false, std::memory_order_release);
+  }
+  g_pending_fame.store(0u, std::memory_order_release);
+  g_pending_wristband.store(0, std::memory_order_release);
+  diagnostics::RecordEvent("cheat.reset_all", {});
+}
 
 void GpsDestinationApplied() { CallApplied("cheat_gps_destination"); }
 void TeleportDestinationApplied() { CallApplied("cheat_teleport_destination"); }
 
 std::string Active() {
   std::string active;
+  auto append = [&](std::string entry) {
+    active += fmt::format("{}{}", active.empty() ? "" : ",", entry);
+  };
   if (TimeScale() != 1.0) {
-    active += fmt::format("time_scale={:.2f}", TimeScale());
+    append(fmt::format("time_scale={:.2f}", TimeScale()));
   }
-  if (FreeCamera()) {
-    active += fmt::format("{}free_camera", active.empty() ? "" : ",");
-  }
-  if (AnyCarInEvents()) {
-    active += fmt::format("{}any_car_events", active.empty() ? "" : ",");
-  }
-  if (FastTravelAnywhere()) active += fmt::format("{}fast_travel_anywhere", active.empty() ? "" : ",");
+  if (FreeCamera()) append("free_camera");
+  if (AnyCarInEvents()) append("any_car_events");
+  if (FastTravelAnywhere()) append("fast_travel_anywhere");
+  if (NoDamage()) append("no_damage");
+  if (AlwaysClean()) append("always_clean");
+  if (EndlessSkillChain()) append("endless_skill_chain");
+  if (FreezeAiCars()) append("freeze_ai_cars");
+  if (FreezePlayerCar()) append("freeze_player_car");
   if (const double seconds = TimeOfDaySeconds(); seconds >= 0.0) {
-    active += fmt::format("{}time_of_day={:.2f}", active.empty() ? "" : ",", seconds / 3600.0);
+    append(fmt::format("time_of_day={:.2f}", seconds / 3600.0));
   } else if (const double minutes = DayLengthMinutes(); minutes != 0.0) {
-    active += fmt::format("{}day_length={}", active.empty() ? "" : ",",
-                          minutes < 0.0 ? std::string("local") : fmt::format("{:g}", minutes));
+    append(fmt::format("day_length={}",
+                       minutes < 0.0 ? std::string("local") : fmt::format("{:g}", minutes)));
   }
   if (const int32_t credits = g_set_credits_value.load(std::memory_order_acquire);
       credits >= 0) {
-    active += fmt::format("{}set_credits={}", active.empty() ? "" : ",", credits);
+    append(fmt::format("set_credits={}", credits));
   }
   if (const int64_t added = g_credits_added.load(std::memory_order_acquire); added != 0) {
-    active += fmt::format("{}add_credits={}", active.empty() ? "" : ",", added);
+    append(fmt::format("add_credits={}", added));
   }
   if (g_fields_applied.load(std::memory_order_acquire)) {
     std::lock_guard lock(g_fields_mutex);
-    active += fmt::format("{}set_profile_fields={}", active.empty() ? "" : ",", g_fields_value);
+    append(fmt::format("set_profile_fields={}", g_fields_value));
   }
   return active;
 }
@@ -343,14 +543,17 @@ void SetAppliedCallback(std::function<void(std::string_view setting)> callback) 
 }
 
 void InstallChangeLog() {
-  // Every setting the trainer changes, including the graphics and debug ones
-  // it shares with SETTINGS.
-  for (const char* name : {"cheat_time_scale", "cheat_time_of_day", "cheat_day_length_minutes",
-                           "cheat_free_camera",
+  // Every setting the cheats menu changes, including graphics and debug ones
+  // shared with SETTINGS.
+  for (const char* name : {"pinyon_shift_cheats", "cheat_time_scale", "cheat_time_of_day",
+                           "cheat_day_length_minutes", "cheat_free_camera",
                            "cheat_any_car_events", "cheat_show_collectibles",
                            "cheat_fast_travel_anywhere", "cheat_saved_destination",
-                           "disable_motion_blur", "disable_depth_of_field",
-                           "force_trilinear_filtering", "fh1_render_test_log_file_opens"}) {
+                           "cheat_no_damage", "cheat_always_clean",
+                           "cheat_endless_skill_chain", "cheat_freeze_ai_cars",
+                           "cheat_freeze_player_car", "disable_bloom", "disable_motion_blur",
+                           "disable_depth_of_field", "force_trilinear_filtering",
+                           "fh1_render_test_log_file_opens", "pinyon_shift_cpu_profiler"}) {
     rex::cvar::RegisterChangeCallback(name, [](std::string_view name, std::string_view value) {
       diagnostics::RecordEvent("cheat.changed", {{"name", name}, {"value", value}});
     });

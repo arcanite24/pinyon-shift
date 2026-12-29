@@ -48,6 +48,7 @@
 #include <rex/system/xmemory.h>
 #include <rex/ui/upscaler.h>
 
+#include "cheats_actions.h"
 #include "pinyon_shift_diagnostics.h"
 #include "diagnostics/cpu_profiler.h"
 #include "head_tracking/head_tracking.h"
@@ -5959,6 +5960,7 @@ void PinyonShiftTraceFrameTelemetry(PPCRegister& r28, PPCRegister& r31) {
   // The achievements screen's collectible count (AC-4.1).
   pinyon_shift::achievements::Update();
   pinyon_shift::cheats::UpdateDestinations();
+  pinyon_shift::cheats::UpdateLiveActions();
   // The Treasure Map add-on's reveal, when the setting owns it.
   pinyon_shift::dlc::UpdateTreasureMap();
   UpdateMapView();

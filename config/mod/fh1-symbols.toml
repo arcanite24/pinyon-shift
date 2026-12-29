@@ -312,3 +312,13 @@ sha256 = "74B033805AB1BCAA"  # verified FH1 TU4 (0.0.4.10) image SHA-256 prefix
 "ui4.presentation.slot_is_ready" = 0x826F2DD8         # CPresentationSlot::IsReady checks slot+46, slot+4, sc_mgr+48/+49/+50, car sub_826F2B20
 "ui4.scene_manager.is_ready" = 0x826EAA50             # CSceneManager::IsReady returns (+48 && +49 && +50)
 "ui4.scene_manager.on_event" = 0x826F9BE8             # CSceneManager::OnEvent: type=10 id=0x00010005 sets +50=1 when +49!=0 (no other effect)
+
+# Live cheats: profile CValueTree u32 writer and CFameManager award path
+"profile.holder" = 0x833F4A80                         # Profile holder global ([0x833F4A80] -> sub_82915BE0 -> profile)
+"profile.get" = 0x82915BE0                            # Returns active profile object from [0x833F4A80]
+"profile.value_make_u32" = 0x82CC7318                 # Constructs CValueTree u32 variant (type 3, vtable 0x821551C0)
+"profile.value_destroy" = 0x82CC6A30                  # Destroys CValueTree variant in place
+"profile.value_tree_set" = 0x8255E4D0                 # Sets named field path on profile->vt[+88](profile) live
+"fame.construct_reason_string" = 0x82480600           # Constructs reason string object passed to CFameManager::vt[+32]
+"fame.reason_skill_literal" = 0x8203D878              # Static ASCII reason literal used by sub_826C4FA8
+"fame.release_resource_ptr" = 0x824CEAB0              # Releases smart pointer returned in out-buffer by CFameManager::vt[+32]

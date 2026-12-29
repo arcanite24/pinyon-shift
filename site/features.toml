@@ -98,9 +98,9 @@ pinyon = "A screen in the game's own style: wristband tiers, categories, progres
 
 [[original]]
 feature = "Cheats"
-link = "playing.md#trainer"
+link = "playing.md#cheats"
 xbox = "None"
-pinyon = "A trainer on a separate profile: credits, wristbands, game speed, time of day, day length, free camera, collectibles on the map, any car in any event; experimental map travel and saved GPS targets"
+pinyon = "Unified live Cheats menu (F7 / F10, enabled by default, no restart): credits, popularity/fame, live wristband level, skill chain boost/endless chain, instant repair/wash, no damage, speed boost, flip/unstick, freeze car/AI, landmarks & all 9 barn finds, time of day, weather/wetness, free camera, collectibles, and any car in any event"
 
 [[original]]
 feature = "AI opponents"

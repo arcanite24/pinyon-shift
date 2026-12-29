@@ -15,15 +15,15 @@ Most settings live in the game, on <kbd>F6</kbd>, and apply at once. MSAA and th
 | --- | --- |
 | <kbd>F6</kbd> | Settings. Also **SETTINGS** in the pause menu |
 | <kbd>F3</kbd> | Performance panel: the game's frame rate, the frames shown (real and generated with frame generation), render and output size, HDR and V-sync, the build line (version, commits, build time) to quote in a bug report, the live **Frame Profiler & Hitch Detector** (sticky last-hitch culprit, GPU pass ms breakdown, Native vs Xenos CPU ms budget, Windows per-thread CPU ms, **Trace Mode** toggle and **Dump Trace** button writing Perfetto/Chrome JSON traces to `logs\traces`), and—when the optional Native ForzaTech 3D renderer is enabled—its live VRAM, draw/cull, world-chunk, crowd, VFX and Time-of-Day telemetry. It grows with the window; `debug_overlay_scale` sets its size |
-| <kbd>F7</kbd> | [Achievements](#achievements) |
+| <kbd>F7</kbd> / <kbd>F10</kbd> | [Cheats](#cheats): unified live menu for credits, fame, wristband, vehicle repair/boost, landmarks/barn finds, time, weather, AI, and camera (enabled by default, no restart) |
+| <kbd>Shift</kbd>+<kbd>F7</kbd> | [Achievements](#achievements) (also in **F6 > ACHIEVEMENTS**) |
 | <kbd>F2</kbd> | Hide or show the HUD (minimap, speedometer, banners), for screenshots. Menus and photo mode still draw |
 | <kbd>F8</kbd> | Save the current frame as a PNG photo |
-| <kbd>F10</kbd> | [Trainer](#trainer): credits, game speed, time of day and day length, free camera, any car in any event. Needs cheats on |
 | <kbd>F11</kbd> | Fullscreen. Also <kbd>Alt</kbd>+<kbd>Enter</kbd> |
 
 To quit, choose **QUIT GAME** at the bottom of <kbd>F6</kbd>, or close the window. Both finish a photo in progress and the save backup first.
 
-On a Mac, where the F-keys are media keys, use <kbd>Cmd</kbd>+<kbd>,</kbd> for the settings, <kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+<kbd>F</kbd> for fullscreen, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> for a photo, <kbd>Cmd</kbd>+<kbd>T</kbd> for the trainer and <kbd>Cmd</kbd>+<kbd>Q</kbd> to quit.
+On a Mac, where the F-keys are media keys, use <kbd>Cmd</kbd>+<kbd>,</kbd> for the settings, <kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+<kbd>F</kbd> for fullscreen, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> for a photo, <kbd>Cmd</kbd>+<kbd>T</kbd> for cheats and <kbd>Cmd</kbd>+<kbd>Q</kbd> to quit.
 
 Mac fullscreen uses a borderless window on the current desktop. If an older
 build turns black when changing fullscreen, rebuild; the presenter now keeps
@@ -252,36 +252,20 @@ The previous Pinyon Shift save is kept; `-Restore` switches back to it.
 
 A save from Xenia running title update v4 needs the [v4 build](dlc.md#title-update-v4): the base build can't load it, and the game would ask for an update from Xbox Live. The import says so, and so does **Play** while the base build is chosen.
 
-## Trainer
+## Cheats
 
-Turn cheats on in **SETTINGS > CHEATS** and restart. The game then plays a separate copy of your profile (`user-modded` in the state folder), so cheated progress never reaches your own save. <kbd>F10</kbd> opens the trainer:
+Cheats are enabled by default and apply **live** to your active profile with no restart or separate modded profile required (automatic **Save Backups** under **F6 > PROFILE > SAVE BACKUPS** continue protecting your saves). Open the unified **CHEATS** menu anytime with <kbd>F7</kbd>, <kbd>F10</kbd>, or **F6 > CHEATS**:
 
-- **PLAYER**: set or add credits, set the wristband level.
-- **WORLD**: game speed, time of day, **DAY LENGTH** (how many real minutes 24 game hours take, from 12 minutes to 24 hours, or this PC's clock; events that set their own time still do), live **WEATHER PRESET** and **SURFACE WETNESS** overrides when Native ForzaTech **NEXT-GEN** or **CUSTOM** is active, free camera, collectibles on the map, and **ANY CAR IN ANY EVENT**. With it on, events drop their class, make, year and other car limits, so the car you drive is eligible as it is. Turn it on before you drive up to the event.
-- **GRAPHICS** and **DEBUG**: bloom, motion blur, depth of field, filtering, a file-open log.
+- **CHEATS ENABLED**: live master toggle (turns all cheats on or off immediately without restarting).
+- **PLAYER & PROGRESSION**: set or add credits, award Popularity / Fame live, set Horizon Wristband Level (1–8) live, boost active skill chains, and toggle **ENDLESS SKILL CHAIN**.
+- **VEHICLE & DRIVING**: **INSTANT REPAIR & WASH**, continuous **NO CAR DAMAGE**, **ALWAYS CLEAN CAR**, forward **SPEED BOOST** (+50 / +100 / +150 km/h), **INSTANT STOP**, **FLIP / UNSTICK CAR**, and **FREEZE CAR POSITION**.
+- **TELEPORT & TRAVEL**: **FAST TRAVEL ANYWHERE**, **SHOW COLLECTIBLES**, **TREASURE MAP**, **TELEPORT / GPS TO LANDMARK** (10 verified Colorado landmarks), **BARN FINDS (ALL 9)** (teleport or set GPS directly to any of the 9 retail barn finds), and saved/last map road actions.
+- **WORLD & WEATHER**: game speed (0.25x–2.0x), time of day, **STEP TIME ±1 HOUR**, **DAY LENGTH** (12 minutes to 24 hours, or PC clock), and live **WEATHER PRESET** / **SURFACE WETNESS** overrides on Native ForzaTech.
+- **AI & RACE**: **ANY CAR IN ANY EVENT**, **FREEZE AI & TRAFFIC CARS**, and **AI OPPONENTS** difficulty.
+- **CAMERA & VISUALS**: **FREE CAMERA**, **PHOTO CAMERA THROUGH WALLS**, post-processing toggles (bloom, motion blur, depth of field, trilinear filtering), **CPU PROFILER (SHIFT+F3)**, and file-open diagnostics.
+- **RESET ALL CHEATS**: resets all active cheat toggles and overrides back to stock defaults in one click.
 
-**VEHICLE** has an experimental **FAST TRAVEL ANYWHERE** option, off by default.
-Open the game's map, choose a road and press <kbd>X</kbd> to use the game's
-normal travel confirmation, loading screen and streaming wait. A marker the
-game can already travel to, such as an outpost or the festival, keeps its
-normal arrival spot; any other marker takes you to its nearest road. Races and
-scripted travel locks still apply. This temporary trainer option is separate
-from v4's Fast Travel Anywhere ownership setting.
-
-After selecting a road on the map, **GPS TO LAST MAP ROAD** requests guidance
-there. **SAVE LAST MAP ROAD** remembers that road in the settings file;
-**GPS TO SAVED ROAD** reuses it after a restart. Advanced users can request a
-custom target once with `cheat_gps_destination = "x,y,z"` (world metres).
-Launch requests wait for the first free roam; requests during races are rejected.
-The title's destination lock still applies. A saved
-point also has a separate **TELEPORT TO SAVED ROAD** action. Open the game's
-full map (A from the pause menu's MAP page) before opening the trainer for a teleport; the request expires after ten
-seconds if the map cannot accept it. Confirm the title's travel dialog with A.
-Explicit trainer travel
-snaps to a road, uses the title's heading and charges no credits. Centre the
-map on a collectible's marker to travel to a road nearby. Advanced users can request it once
-with `cheat_teleport_destination = "x,y,z"`. Twenty consecutive landings and custom route guidance were tested on Windows
-with both the base game and v4. Other platforms are not qualified; details are in [the research notes](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/research/TRAVEL_DESTINATIONS.md).
+For map teleports (landmarks, barn finds, or saved roads), open the game's full map (A from the pause menu's MAP page) first so Colorado streams the target road cleanly; the request expires after ten seconds if the map cannot accept it. Confirm the title's travel dialog with A. Advanced users can also request one-shot routes with `cheat_gps_destination = "x,y,z"` or `cheat_teleport_destination = "x,y,z"`. Details are in [the research notes](https://github.com/arcanite24/pinyon-shift/blob/dev/docs/research/TRAVEL_DESTINATIONS.md).
 
 ## Telemetry out
 

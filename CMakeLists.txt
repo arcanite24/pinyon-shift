@@ -54,6 +54,7 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/save_sync.cpp
     src/cvar_cycle.cpp
     src/cheats.cpp
+    src/cheats_actions.cpp
     src/cheats_map.cpp
     src/audio_mix.cpp
     src/dev_options.cpp
@@ -338,6 +339,11 @@ add_executable(pinyon_shift_car_recovery_tests EXCLUDE_FROM_ALL
 target_include_directories(pinyon_shift_car_recovery_tests PRIVATE src)
 target_link_libraries(pinyon_shift_car_recovery_tests PRIVATE rex::runtime)
 
+add_executable(pinyon_shift_cheats_rework_tests EXCLUDE_FROM_ALL
+    tests/cheats/cheats_rework_test.cpp src/cheats.cpp src/save/profile_body.cpp)
+target_include_directories(pinyon_shift_cheats_rework_tests PRIVATE src)
+target_link_libraries(pinyon_shift_cheats_rework_tests PRIVATE rex::runtime)
+
 add_executable(pinyon_shift_car_cards_tests EXCLUDE_FROM_ALL
     tests/save/car_cards_test.cpp
     src/save/car_cards.cpp
@@ -458,6 +464,7 @@ add_dependencies(pinyon_shift_host_tests
     pinyon_shift_host_config_tests
     pinyon_shift_profile_body_tests
     pinyon_shift_car_recovery_tests
+    pinyon_shift_cheats_rework_tests
     pinyon_shift_car_cards_tests
     pinyon_shift_save_backups_tests
     pinyon_shift_content_roots_tests
