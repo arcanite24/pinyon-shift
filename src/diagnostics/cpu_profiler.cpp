@@ -176,14 +176,16 @@ float CpuFrameMetricValue(const CpuProfileFrame& f, CpuMetricId id) noexcept {
 
 void ClassifyDominantCpuStage(const CpuProfileFrame& f, char out_name[32],
                               float& out_ms) noexcept {
-  // Rank concrete leaf stages (excluding total_frame_ms and total_native_cpu_ms).
+  // Rank concrete critical-path leaf stages (excluding total_frame_ms,
+  // total_native_cpu_ms, and off-critical-path kAudioUpdate on CAudioThread
+  // whose 10.67 ms cadence wait does not stall frame pacing).
   static constexpr CpuMetricId kLeafStages[] = {
-      CpuMetricId::kSimStep,      CpuMetricId::kUiUpdate,   CpuMetricId::kAudioUpdate,
-      CpuMetricId::kSceneCull,    CpuMetricId::kSqlQuery,   CpuMetricId::kStreamingIo,
-      CpuMetricId::kCaptureGuest, CpuMetricId::kMutexWait,  CpuMetricId::kLiverySync,
-      CpuMetricId::kUi4Record,    CpuMetricId::kTodLut,     CpuMetricId::kStreamPoll,
-      CpuMetricId::kCarDrain,     CpuMetricId::kWorldLife,  CpuMetricId::kHudBuild,
-      CpuMetricId::kVkRecord,     CpuMetricId::kPresent,
+      CpuMetricId::kSimStep,      CpuMetricId::kUiUpdate,   CpuMetricId::kSceneCull,
+      CpuMetricId::kSqlQuery,     CpuMetricId::kStreamingIo, CpuMetricId::kCaptureGuest,
+      CpuMetricId::kMutexWait,    CpuMetricId::kLiverySync, CpuMetricId::kUi4Record,
+      CpuMetricId::kTodLut,       CpuMetricId::kStreamPoll, CpuMetricId::kCarDrain,
+      CpuMetricId::kWorldLife,    CpuMetricId::kHudBuild,   CpuMetricId::kVkRecord,
+      CpuMetricId::kPresent,
   };
   const char* best_name = "unknown";
   float best_ms = 0.0f;
@@ -295,14 +297,15 @@ CpuProfilerSummary CpuProfilerCore::ComputeSummary(double spike_threshold_ms,
     st.peak_hold_ms = peak_hold_[m];
   }
 
-  // Dominant leaf stage by rolling p95.
+  // Dominant critical-path leaf stage by rolling p95 (kAudioUpdate runs off
+  // the critical path on CAudioThread and stays visible in the table/JSON).
   static constexpr CpuMetricId kLeafStages[] = {
-      CpuMetricId::kSimStep,      CpuMetricId::kUiUpdate,   CpuMetricId::kAudioUpdate,
-      CpuMetricId::kSceneCull,    CpuMetricId::kSqlQuery,   CpuMetricId::kStreamingIo,
-      CpuMetricId::kCaptureGuest, CpuMetricId::kMutexWait,  CpuMetricId::kLiverySync,
-      CpuMetricId::kUi4Record,    CpuMetricId::kTodLut,     CpuMetricId::kStreamPoll,
-      CpuMetricId::kCarDrain,     CpuMetricId::kWorldLife,  CpuMetricId::kHudBuild,
-      CpuMetricId::kVkRecord,     CpuMetricId::kPresent,
+      CpuMetricId::kSimStep,      CpuMetricId::kUiUpdate,   CpuMetricId::kSceneCull,
+      CpuMetricId::kSqlQuery,     CpuMetricId::kStreamingIo, CpuMetricId::kCaptureGuest,
+      CpuMetricId::kMutexWait,    CpuMetricId::kLiverySync, CpuMetricId::kUi4Record,
+      CpuMetricId::kTodLut,       CpuMetricId::kStreamPoll, CpuMetricId::kCarDrain,
+      CpuMetricId::kWorldLife,    CpuMetricId::kHudBuild,   CpuMetricId::kVkRecord,
+      CpuMetricId::kPresent,
   };
   const char* best_name = "none";
   float best_p95 = 0.0f;

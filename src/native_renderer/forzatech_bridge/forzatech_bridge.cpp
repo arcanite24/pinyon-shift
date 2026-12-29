@@ -5,6 +5,7 @@
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
 #include "native_audio/forzatech_audio_bridge.h"
+#include "native_renderer/forzatech_bridge/bridge_probe_throttle.h"
 #include "native_renderer/forzatech_bridge/bridge_view_policy.h"
 #include "native_renderer/forzatech_bridge/coherent_pose_snapshot.h"
 #include "native_renderer/forzatech_bridge/parity_bundle_writer.h"
@@ -3502,8 +3503,43 @@ void ProbeGuestHiddenWorldOids(rex::memory::Memory* mem, uint64_t seq, uint32_t 
   }
 }
 
+struct WorldAnimProbeCache {
+  bool crowd_valid = false;
+  uint64_t last_crowd_ns = 0u;
+  double last_crowd_x = 0.0;
+  double last_crowd_z = 0.0;
+  uint32_t last_crowd_track = 0u;
+  uint32_t last_crowd_mode = 0u;
+  uint8_t last_show_extra_crowds = 0u;
+  uint64_t cached_crowd_hash = 0u;
+  std::vector<ShiftCrowdSpectatorState> cached_crowds;
+
+  bool anim_valid = false;
+  uint64_t last_anim_ns = 0u;
+  double last_anim_x = 0.0;
+  double last_anim_z = 0.0;
+  uint32_t last_anim_track = 0u;
+  uint32_t last_anim_mode = 0u;
+  uint32_t last_skip_airborne = 0u;
+  std::vector<ShiftAnimatedObjectState> cached_anims;
+};
+
+struct RetailMapPoiCache {
+  bool valid = false;
+  bool got_retail_map = false;
+  uint64_t last_ns = 0u;
+  double last_x = 0.0;
+  double last_z = 0.0;
+  uint32_t last_track = 0u;
+  uint32_t last_mode = 0u;
+  uint8_t last_rc_state = 0u;
+  std::vector<ShiftMinimapBlip> cached_poib;
+  std::vector<ShiftMinimapBarnFindZone> cached_zones;
+};
+
 void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double focus_z,
-                              uint32_t skip_airborne_scene, SceneSnapshot& out) {
+                              uint32_t skip_airborne_scene, WorldAnimProbeCache& cache,
+                              SceneSnapshot& out) {
   if (!mem) return;
   const uint32_t mgr_slot = pinyon_shift::fh1::kTitleUpdateV4 ? 0x833CAAD8u : 0x832DF018u;
   const uint32_t mgr = ReadGuestPtr(mem, mgr_slot, 464u);
@@ -3512,10 +3548,51 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
   if (!view_head) return;
   out.frame_flags |= SHIFT_FRAME_FLAG_AUTH_ANIM_PGEO | SHIFT_FRAME_FLAG_AUTH_CROWDS;
 
+  const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::steady_clock::now().time_since_epoch())
+                                       .count());
+  const uint8_t show_extra_byte = (ReadU8(mem, 0x835A2256u) != 0u) ? 1u : 0u;
+  const bool refresh_crowds = ShouldRefreshCrowdProbe(
+      cache.crowd_valid, now_ns, cache.last_crowd_ns, focus_x, focus_z, cache.last_crowd_x,
+      cache.last_crowd_z, out.track_id, cache.last_crowd_track, out.game_mode,
+      cache.last_crowd_mode, show_extra_byte, cache.last_show_extra_crowds, out.is_showroom);
+  const bool refresh_anims = ShouldRefreshAnimSceneProbe(
+      cache.anim_valid, now_ns, cache.last_anim_ns, focus_x, focus_z, cache.last_anim_x,
+      cache.last_anim_z, out.track_id, cache.last_anim_track, out.game_mode, cache.last_anim_mode,
+      skip_airborne_scene, cache.last_skip_airborne, out.is_showroom);
+
+  // Fast path: on intermediate 144 Hz frames where both 33 Hz crowds and 71 Hz
+  // animated scenes are still fresh, copy cached snapshots without re-walking up
+  // to 4,096 world tile slots + 4,300 spectators, keeping crowd_layout_hash steady.
+  if (!refresh_crowds && !refresh_anims) {
+    const uint32_t nc = uint32_t(std::min<size_t>(cache.cached_crowds.size(),
+                                                  SceneSnapshot::kMaxCrowdSpectators));
+    if (nc > 0u) {
+      std::memcpy(out.crowd_spectators, cache.cached_crowds.data(),
+                  nc * sizeof(ShiftCrowdSpectatorState));
+    }
+    out.crowd_spectator_count = nc;
+    out.crowd_layout_hash = cache.cached_crowd_hash;
+
+    const uint32_t base_anim = out.animated_object_count;
+    const uint32_t room =
+        (base_anim < SceneSnapshot::kMaxAnimatedObjects)
+            ? (SceneSnapshot::kMaxAnimatedObjects - base_anim)
+            : 0u;
+    const uint32_t na = uint32_t(std::min<size_t>(cache.cached_anims.size(), room));
+    if (na > 0u) {
+      std::memcpy(out.animated_objects + base_anim, cache.cached_anims.data(),
+                  na * sizeof(ShiftAnimatedObjectState));
+      out.animated_object_count = base_anim + na;
+    }
+    return;
+  }
+
+  const uint32_t anim_base_before = out.animated_object_count;
   constexpr double kMaxDist2 = 1100.0 * 1100.0;
   constexpr double kCrowdMaxDist = 420.0;
   constexpr double kCrowdMaxDist2 = kCrowdMaxDist * kCrowdMaxDist;
-  const bool show_extra_crowds = (ReadU8(mem, 0x835A2256u) != 0u);
+  const bool show_extra_crowds = (show_extra_byte != 0u);
   uint64_t crowd_hash = 14695981039346656037ull;
   auto hash_mix = [&](uint64_t v) {
     crowd_hash ^= v;
@@ -3747,9 +3824,9 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
           const uint32_t hdr = ReadGuestPtr(mem, pgeo + 4u, 96u);
           if (!hdr) continue;
           const uint32_t kind = ReadBeU32(mem, hdr + 48u);
-          if (kind == 5u) emit_kind5_scene(pgeo);
-          else if (kind == 4u) emit_kind4_object(pgeo);
-          else if (kind == 3u) emit_kind3_crowd(pgeo, hdr);
+          if (refresh_anims && kind == 5u) emit_kind5_scene(pgeo);
+          else if (refresh_anims && kind == 4u) emit_kind4_object(pgeo);
+          else if (refresh_crowds && kind == 3u) emit_kind3_crowd(pgeo, hdr);
         }
       }
       // Dynamic animated-object handle list (sentinel at scene_ctx + 2916).
@@ -3763,16 +3840,63 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
           const uint32_t pgeo = hwrap ? ReadGuestPtr(mem, hwrap + 8u, 156u) : 0u;
           const uint32_t hdr = pgeo ? ReadGuestPtr(mem, pgeo + 4u, 96u) : 0u;
           const uint32_t kind = hdr ? ReadBeU32(mem, hdr + 48u) : 0u;
-          if (kind == 5u) emit_kind5_scene(pgeo);
-          else if (kind == 4u) emit_kind4_object(pgeo);
-          else if (kind == 3u) emit_kind3_crowd(pgeo, hdr);
+          if (refresh_anims && kind == 5u) emit_kind5_scene(pgeo);
+          else if (refresh_anims && kind == 4u) emit_kind4_object(pgeo);
+          else if (refresh_crowds && kind == 3u) emit_kind3_crowd(pgeo, hdr);
         }
         dnode = ReadGuestPtr(mem, dnode + 0u, 12u);
       }
     }
     vnode = ReadGuestPtr(mem, vnode + 0u, 20u);
   }
-  out.crowd_layout_hash = crowd_hash ^ (uint64_t(out.crowd_spectator_count) << 32u);
+  if (refresh_crowds) {
+    out.crowd_layout_hash = crowd_hash ^ (uint64_t(out.crowd_spectator_count) << 32u);
+    cache.crowd_valid = true;
+    cache.last_crowd_ns = now_ns;
+    cache.last_crowd_x = focus_x;
+    cache.last_crowd_z = focus_z;
+    cache.last_crowd_track = out.track_id;
+    cache.last_crowd_mode = out.game_mode;
+    cache.last_show_extra_crowds = show_extra_byte;
+    cache.cached_crowd_hash = out.crowd_layout_hash;
+    cache.cached_crowds.assign(out.crowd_spectators,
+                               out.crowd_spectators + out.crowd_spectator_count);
+  } else {
+    const uint32_t nc = uint32_t(std::min<size_t>(cache.cached_crowds.size(),
+                                                  SceneSnapshot::kMaxCrowdSpectators));
+    if (nc > 0u) {
+      std::memcpy(out.crowd_spectators, cache.cached_crowds.data(),
+                  nc * sizeof(ShiftCrowdSpectatorState));
+    }
+    out.crowd_spectator_count = nc;
+    out.crowd_layout_hash = cache.cached_crowd_hash;
+  }
+  if (refresh_anims) {
+    cache.anim_valid = true;
+    cache.last_anim_ns = now_ns;
+    cache.last_anim_x = focus_x;
+    cache.last_anim_z = focus_z;
+    cache.last_anim_track = out.track_id;
+    cache.last_anim_mode = out.game_mode;
+    cache.last_skip_airborne = skip_airborne_scene;
+    const uint32_t added =
+        (out.animated_object_count >= anim_base_before)
+            ? (out.animated_object_count - anim_base_before)
+            : 0u;
+    cache.cached_anims.assign(out.animated_objects + anim_base_before,
+                              out.animated_objects + anim_base_before + added);
+  } else {
+    const uint32_t room =
+        (anim_base_before < SceneSnapshot::kMaxAnimatedObjects)
+            ? (SceneSnapshot::kMaxAnimatedObjects - anim_base_before)
+            : 0u;
+    const uint32_t na = uint32_t(std::min<size_t>(cache.cached_anims.size(), room));
+    if (na > 0u) {
+      std::memcpy(out.animated_objects + anim_base_before, cache.cached_anims.data(),
+                  na * sizeof(ShiftAnimatedObjectState));
+      out.animated_object_count = anim_base_before + na;
+    }
+  }
 }
 
 // TU4 CSkidMarks static global at 0x833D5D50:
@@ -5589,7 +5713,7 @@ class BridgeState {
       uint32_t airborne_scene_ptr = 0u;
       const bool has_airborne_component = ProbeAirborneShowcase(mem, &airborne_scene_ptr, out);
       ProbeWorldAnimatedScenes(mem, out.cars[0].position[0], out.cars[0].position[2],
-                               airborne_scene_ptr, out);
+                               airborne_scene_ptr, world_anim_probe_cache_, out);
       pt.anim_us = us_since(t_anim);
       const auto t_skid = std::chrono::steady_clock::now();
       ProbeWorldSkidmarks(mem, skidmark_cache_, out);
@@ -6167,9 +6291,53 @@ class BridgeState {
         out.hud_barn_find_zone_count = 0u;
         if (!hud.in_race) {
           const uint32_t poi_begin = blips;
-          const bool got_retail_map = ProbeRetailMapEntitiesAndBarnFinds(
-              mem, out.cars[0].position, out.hud_blips, blips, SceneSnapshot::kMaxBlips,
-              out.hud_barn_find_zones, out.hud_barn_find_zone_count, SceneSnapshot::kMaxBarnFindZones);
+          const uint64_t poi_now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                   std::chrono::steady_clock::now().time_since_epoch())
+                                                   .count());
+          const uint8_t rc_state_now = g_race_central_new_state.load(std::memory_order_acquire);
+          bool got_retail_map = false;
+          if (ShouldRefreshRetailMapPoi(retail_map_poi_cache_.valid, poi_now_ns,
+                                        retail_map_poi_cache_.last_ns, out.cars[0].position[0],
+                                        out.cars[0].position[2], retail_map_poi_cache_.last_x,
+                                        retail_map_poi_cache_.last_z, out.track_id,
+                                        retail_map_poi_cache_.last_track, out.game_mode,
+                                        retail_map_poi_cache_.last_mode, rc_state_now,
+                                        retail_map_poi_cache_.last_rc_state)) {
+            got_retail_map = ProbeRetailMapEntitiesAndBarnFinds(
+                mem, out.cars[0].position, out.hud_blips, blips, SceneSnapshot::kMaxBlips,
+                out.hud_barn_find_zones, out.hud_barn_find_zone_count,
+                SceneSnapshot::kMaxBarnFindZones);
+            retail_map_poi_cache_.valid = true;
+            retail_map_poi_cache_.got_retail_map = got_retail_map;
+            retail_map_poi_cache_.last_ns = poi_now_ns;
+            retail_map_poi_cache_.last_x = out.cars[0].position[0];
+            retail_map_poi_cache_.last_z = out.cars[0].position[2];
+            retail_map_poi_cache_.last_track = out.track_id;
+            retail_map_poi_cache_.last_mode = out.game_mode;
+            retail_map_poi_cache_.last_rc_state = rc_state_now;
+            retail_map_poi_cache_.cached_poib.assign(out.hud_blips + poi_begin,
+                                                     out.hud_blips + blips);
+            retail_map_poi_cache_.cached_zones.assign(
+                out.hud_barn_find_zones, out.hud_barn_find_zones + out.hud_barn_find_zone_count);
+          } else {
+            got_retail_map = retail_map_poi_cache_.got_retail_map;
+            const uint32_t room =
+                (blips < SceneSnapshot::kMaxBlips) ? (SceneSnapshot::kMaxBlips - blips) : 0u;
+            const uint32_t np =
+                uint32_t(std::min<size_t>(retail_map_poi_cache_.cached_poib.size(), room));
+            if (np > 0u) {
+              std::memcpy(out.hud_blips + blips, retail_map_poi_cache_.cached_poib.data(),
+                          np * sizeof(ShiftMinimapBlip));
+              blips += np;
+            }
+            const uint32_t nz = uint32_t(std::min<size_t>(
+                retail_map_poi_cache_.cached_zones.size(), SceneSnapshot::kMaxBarnFindZones));
+            if (nz > 0u) {
+              std::memcpy(out.hud_barn_find_zones, retail_map_poi_cache_.cached_zones.data(),
+                          nz * sizeof(ShiftMinimapBarnFindZone));
+            }
+            out.hud_barn_find_zone_count = nz;
+          }
           uint32_t fallback_blips = 0u;
           ProbeNearestActivityPrompt(mem, out.cars[0].position, out.seq, activity_prompt_cache_,
                                      hud, got_retail_map ? nullptr : out.hud_blips,
@@ -6932,9 +7100,14 @@ class BridgeState {
         for (int attempt = 0; attempt < 1500 && !shutting_down_.load(std::memory_order_acquire);
              ++attempt) {
           {
-            // Lock ctx_mutex_ ONLY for the brief non-blocking prime_spawn poll; release BEFORE
-            // sleeping so the Vulkan record and swap threads never block on world loading.
-            std::lock_guard<std::mutex> cl(ctx_mutex_);
+            // Yield to ExecuteRecord when ctx_mutex_ is busy instead of stalling
+            // active 144 Hz frame recording on background prime polls, and finalize
+            // reset_auto_exposure in the same critical section when ready != 0.
+            std::unique_lock<std::mutex> cl(ctx_mutex_, std::try_to_lock);
+            if (!cl.owns_lock()) {
+              std::this_thread::sleep_for(std::chrono::milliseconds(2));
+              continue;
+            }
             if (!ctx_) {
               prime_failed = true;
               break;
@@ -6953,14 +7126,7 @@ class BridgeState {
               prime_failed = true;
               break;
             }
-          }
-          if (ready != 0u) break;
-          std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        if (has_prime_api && !shutting_down_.load(std::memory_order_acquire)) {
-          if (ready != 0u && !prime_failed) {
-            std::lock_guard<std::mutex> cl(ctx_mutex_);
-            if (ctx_) {
+            if (ready != 0u) {
               const size_t at = wname.find('@');
               active_world_name_ = (at != std::string::npos) ? wname.substr(0, at) : wname;
               if (api_.reset_auto_exposure) api_.reset_auto_exposure(ctx_);
@@ -6973,6 +7139,10 @@ class BridgeState {
               scene_primed_.store(true, std::memory_order_release);
             }
           }
+          if (ready != 0u) break;
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        if (has_prime_api && !shutting_down_.load(std::memory_order_acquire)) {
           const double prime_ms =
               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
                   .count();
@@ -8757,6 +8927,8 @@ class BridgeState {
   FlyerSmashWatcher flyer_smash_watcher_{};
   GuestSmashableTracker guest_smashable_tracker_{};
   GuestHiddenWorldOidCache guest_hidden_oid_cache_{};
+  WorldAnimProbeCache world_anim_probe_cache_{};
+  RetailMapPoiCache retail_map_poi_cache_{};
   SkidmarkRingCache skidmark_cache_{};
   std::unordered_map<uint64_t, double> car_cg_height_;
   std::unordered_map<uint64_t, double> car_cg_fwd_;

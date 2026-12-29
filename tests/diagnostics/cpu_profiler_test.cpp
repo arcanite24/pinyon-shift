@@ -300,6 +300,31 @@ void TestRuntimeAccumulatorsDrainWhenEnabled() {
   std::filesystem::remove_all(g_fake_state_root, ec);
 }
 
+void TestOffThreadAudioDoesNotMaskCriticalPathDominantStage() {
+  CpuProfilerCore core;
+  core.SetEnabled(true);
+  // Push 40 frames where background CAudioThread reports 11.0 ms (10.67 ms FMOD
+  // cadence) every 8th frame while critical-path vk_record_ms is 7.5 ms.
+  for (uint64_t i = 1; i <= 40; ++i) {
+    CpuProfileFrame f{};
+    f.frame_seq = i;
+    f.total_frame_ms = (i == 40) ? 20.0f : 8.5f;
+    f.audio_update_ms = (i % 8 == 0) ? 11.2f : 0.0f;
+    f.vk_record_ms = (i == 40) ? 12.0f : 7.5f;
+    f.sim_step_ms = 3.5f;
+    core.PushFrame(f, 16.6, int64_t(i) * 16'000'000ll, /*warmup_frames=*/0u);
+  }
+  const auto summary = core.ComputeSummary(16.6, 50 * 16'000'000ll);
+  // audio_update_ms MUST still be recorded accurately in metrics...
+  CHECK_NEAR(summary.metrics[size_t(CpuMetricId::kAudioUpdate)].p95_ms, 11.2f, 1e-3);
+  // ...but MUST NOT mask critical-path Native VkRec as dominant_stage!
+  CHECK(std::strcmp(summary.dominant_stage, "Native VkRec") == 0);
+  CHECK_NEAR(summary.dominant_p95_ms, 7.5f, 1e-3);
+  // And the spike on frame 40 must attribute to vk_record_ms, not audio_update_ms.
+  CHECK(summary.worst_spike_count == 1u);
+  CHECK(std::strcmp(summary.worst_spikes[0].dominant_stage, "vk_record_ms") == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -307,6 +332,7 @@ int main() {
   TestRingAggregationP95MaxAndPeakHold();
   TestSpikeDetectionWorldCorrelationAndReportWrite();
   TestRuntimeAccumulatorsDrainWhenEnabled();
+  TestOffThreadAudioDoesNotMaskCriticalPathDominantStage();
   if (g_failures != 0) {
     std::fprintf(stderr, "cpu_profiler_test: %d failure(s)\n", g_failures);
     return 1;

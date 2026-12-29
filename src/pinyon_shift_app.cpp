@@ -834,13 +834,12 @@ void PinyonShiftApp::OnConfigurePaths(rex::PathConfig& paths) {
   }
   // Mods play a separate profile (NP-7.5), started from a copy of the
   // player's own the first time, so the unmodded save is never touched.
-  // Recovery needs isolation too, without enabling dormant trainer settings.
-  bool isolated_profile = pinyon_shift::cheats::Requested() ||
-      pinyon_shift::cheats::CarRecoveryRequested();
+  // Explicit car recovery while cheats are off still isolates the profile.
+  // Cheats themselves apply live to the active profile (protected by Save Backups).
+  bool isolated_profile = pinyon_shift::cheats::CarRecoveryRequested();
   if (host_config_->Load()) {
     enabled_mods_ = host_config_->Get("enabled_mods").value_or("");
     isolated_profile = isolated_profile ||
-        host_config_->Get("pinyon_shift_cheats").value_or("false") == "true" ||
         host_config_->Get("cheat_set_profile_fields").value_or("") ==
             pinyon_shift::cheats::kCarRecoveryFields;
   }
@@ -1356,7 +1355,6 @@ void PinyonShiftApp::OpenSettingsMenu() {
                                     ? runtime()->graphics_system()->presenter()
                                     : nullptr);
   };
-  services.trainer = true;
   host_ui_->Open(pinyon_shift::ui::CreateSettingsMenu(*host_ui_, *host_config_, services));
 }
 
@@ -1518,15 +1516,26 @@ void PinyonShiftApp::OnPostSetup() {
       }
     });
   });
-  rex::ui::RegisterBind("bind_trainer", pinyon_shift::config::kTrainerKeys,
-                        "Open the trainer (cheats on)", [this] {
-    if (!pinyon_shift::cheats::Enabled()) {
-      return;
+  // Reclaim F7 from the SDK's ImGui achievements overlay for the unified
+  // Cheats menu, and keep Achievements reachable on Shift+F7 (as well as
+  // F6 > ACHIEVEMENTS). Use a distinct bind name ("bind_achievements_menu")
+  // so rex::cvar::RegisterFlag does not mirror the SDK's already-registered
+  // "bind_achievements" = "F7" value back onto our Shift+F7 entry.
+  rex::ui::UnregisterBind("bind_achievements");
+  rex::ui::RegisterBind("bind_achievements_menu", "Shift+F7",
+                        "Open the Achievements menu", [this] {
+    if (host_ui_ && host_ui_->is_open()) {
+      host_ui_->Close();
+    } else if (EnsureHostUi()) {
+      host_ui_->Open(CreateAchievementsMenu());
     }
+  });
+  rex::ui::RegisterBind("bind_cheats", pinyon_shift::config::kCheatsKeys,
+                        "Open the unified Cheats menu", [this] {
     if (host_ui_ && host_ui_->is_open()) {
       host_ui_->Close();
     } else if (EnsureHostUi() && host_config_) {
-      host_ui_->Open(pinyon_shift::ui::CreateTrainerMenu(*host_ui_, *host_config_));
+      host_ui_->Open(pinyon_shift::ui::CreateCheatsMenu(*host_ui_, *host_config_));
     }
   });
   rex::ui::RegisterBind("bind_photo", pinyon_shift::config::kPhotoKeys,
@@ -2327,7 +2336,8 @@ void PinyonShiftApp::OnShutdown() {
   rex::ui::UnregisterBind("bind_quit");
   rex::ui::UnregisterBind("bind_photo");
   rex::ui::UnregisterBind("bind_hud");
-  rex::ui::UnregisterBind("bind_trainer");
+  rex::ui::UnregisterBind("bind_achievements_menu");
+  rex::ui::UnregisterBind("bind_cheats");
   rex::ui::UnregisterBind("bind_music_next");
   rex::ui::UnregisterBind("bind_music_previous");
   pinyon_shift::music::Shutdown();

@@ -218,11 +218,11 @@ void DrawCpuProfilerPanelContents(const diagnostics::CpuProfilerSummary& s,
     ImGui::EndTable();
   }
 
-  // CaptureGuestScene sub-breakdown line (for immediate map-area diagnosis).
+  // CaptureGuestScene sub-breakdown line (compact so it never clips at right border).
   const auto& cs = f.capture_sub;
   ImGui::TextColored(
       Col(150, 166, 188),
-      "CapSub: car %.2f anim %.2f oids %.2f prt %.2f skd %.2f sms %.2f hud %.2f",
+      "Cap: car %.2f ani %.2f oid %.2f prt %.2f skd %.2f sms %.2f hud %.2f",
       cs.cars_ms, cs.anim_ms, cs.oids_ms, cs.part_ms, cs.skid_ms, cs.smash_ms, cs.hud_ms);
 
   if (s.worst_spike_count > 0u) {

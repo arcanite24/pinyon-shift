@@ -1,3 +1,4 @@
+#include "native_renderer/forzatech_bridge/bridge_probe_throttle.h"
 #include "native_renderer/forzatech_bridge/bridge_view_policy.h"
 #include "native_renderer/forzatech_bridge/coherent_pose_snapshot.h"
 #include "native_renderer/forzatech_bridge/readable_page_cache.h"
@@ -634,6 +635,76 @@ void TestCockpitSteerWheelPolicy() {
   assert(std::fabs(ResolveCockpitSteerWheelRad(nan, false, 0.25f)) < 1e-4f);
 }
 
+void TestFestivalHubPageCacheZeroEvictions() {
+  // Festival Hub accesses ~12,850 scattered pages across heap buckets per frame.
+  // Verify the expanded 32768-slot / 16-probe Fibonacci-mixed table handles 13,000
+  // distinct pages with zero evictions (was 64 evictions/frame at 16384/8).
+  static_assert(ReadablePageCache::kSlotCount >= 32768u,
+                "ReadablePageCache must have >= 32768 slots");
+  static_assert(ReadablePageCache::kProbeLimit >= 16u,
+                "ReadablePageCache must have >= 16 probe limit");
+  MockMemory mem;
+  ReadablePageCache cache;
+  ScopedReadablePageCache scope(cache);
+  auto q = [&](uint32_t l, uint32_t h) { return mem.Query(l, h); };
+
+  constexpr uint32_t kHubPages = 13000u;
+  for (uint32_t i = 0; i < kHubPages; ++i) {
+    const uint32_t p = ((i & 1u) ? 0x41000u : 0x2E000u) + (i * 3u);
+    mem.mapped_pages.insert(p);
+    assert(cache.CheckReadable(p << 12, 4u, q));
+  }
+  assert(cache.GetStats().evictions == 0u);
+  // Second pass must achieve 100% cache hits with zero additional Query calls.
+  const uint64_t queries_after_cold = mem.query_calls;
+  for (uint32_t i = 0; i < kHubPages; ++i) {
+    const uint32_t p = ((i & 1u) ? 0x41000u : 0x2E000u) + (i * 3u);
+    assert(cache.CheckReadable(p << 12, 4u, q));
+  }
+  assert(mem.query_calls == queries_after_cold);
+  assert(cache.GetStats().hits == kHubPages);
+}
+
+void TestBridgeProbeThrottlePolicies() {
+  using namespace pinyon_shift::native_renderer::forzatech_bridge;
+  const uint64_t t0 = 1'000'000'000ull;
+
+  // Cold cache must always refresh.
+  assert(ShouldRefreshCrowdProbe(false, t0, 0u, 0.0, 0.0, 0.0, 0.0, 1u, 1u, 17u, 17u, 1u, 1u, false));
+  // Within 30 ms and < 2.5 m movement at 144 Hz (7 ms step): reuse cached crowds.
+  assert(!ShouldRefreshCrowdProbe(true, t0 + 7'000'000ull, t0, 1.0, 1.0, 0.0, 0.0,
+                                  1u, 1u, 17u, 17u, 1u, 1u, false));
+  // Negative control 1: after 30 ms elapsed -> MUST refresh (~33 Hz).
+  assert(ShouldRefreshCrowdProbe(true, t0 + kCrowdProbeMinIntervalNs, t0, 0.0, 0.0, 0.0, 0.0,
+                                 1u, 1u, 17u, 17u, 1u, 1u, false));
+  // Negative control 2: moving > 2.5 m -> MUST refresh immediately.
+  assert(ShouldRefreshCrowdProbe(true, t0 + 7'000'000ull, t0, 3.0, 0.0, 0.0, 0.0,
+                                 1u, 1u, 17u, 17u, 1u, 1u, false));
+  // Negative control 3: show_extra_crowds, track, mode, or showroom change -> MUST refresh.
+  assert(ShouldRefreshCrowdProbe(true, t0 + 7'000'000ull, t0, 0.0, 0.0, 0.0, 0.0,
+                                 1u, 1u, 17u, 17u, 0u, 1u, false));
+  assert(ShouldRefreshCrowdProbe(true, t0 + 7'000'000ull, t0, 0.0, 0.0, 0.0, 0.0,
+                                 1u, 1u, 17u, 17u, 1u, 1u, true));
+
+  // Anim scene throttle (~71 Hz / 14 ms): skips 7 ms intermediate frame, refreshes at 14 ms or > 4 m.
+  assert(!ShouldRefreshAnimSceneProbe(true, t0 + 7'000'000ull, t0, 1.0, 1.0, 0.0, 0.0,
+                                      1u, 1u, 17u, 17u, 0u, 0u, false));
+  assert(ShouldRefreshAnimSceneProbe(true, t0 + kAnimSceneProbeMinIntervalNs, t0, 0.0, 0.0, 0.0, 0.0,
+                                     1u, 1u, 17u, 17u, 0u, 0u, false));
+  assert(ShouldRefreshAnimSceneProbe(true, t0 + 7'000'000ull, t0, 5.0, 0.0, 0.0, 0.0,
+                                     1u, 1u, 17u, 17u, 0u, 0u, false));
+
+  // Retail map POI throttle (~15 Hz / 66 ms): skips within 66 ms & <= 8 m, refreshes on RC badge change.
+  assert(!ShouldRefreshRetailMapPoi(true, t0 + 20'000'000ull, t0, 3.0, 3.0, 0.0, 0.0,
+                                    1u, 1u, 17u, 17u, 3u, 3u));
+  assert(ShouldRefreshRetailMapPoi(true, t0 + kRetailPoiProbeMinIntervalNs, t0, 0.0, 0.0, 0.0, 0.0,
+                                   1u, 1u, 17u, 17u, 3u, 3u));
+  assert(ShouldRefreshRetailMapPoi(true, t0 + 7'000'000ull, t0, 9.0, 0.0, 0.0, 0.0,
+                                   1u, 1u, 17u, 17u, 3u, 3u));
+  assert(ShouldRefreshRetailMapPoi(true, t0 + 7'000'000ull, t0, 0.0, 0.0, 0.0, 0.0,
+                                   1u, 1u, 17u, 17u, 1u, 3u));
+}
+
 }  // namespace
 
 int main() {
@@ -659,5 +730,7 @@ int main() {
   TestSeparateLegacyHudOverlayPolicy();
   TestHudOnlyDiffModeAndUi4LatchCarry();
   TestCockpitSteerWheelPolicy();
+  TestFestivalHubPageCacheZeroEvictions();
+  TestBridgeProbeThrottlePolicies();
   return 0;
 }

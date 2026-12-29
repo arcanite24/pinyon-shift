@@ -34,7 +34,7 @@ A playable preview. Expect some rendering bugs and slowdowns. Vulkan is the only
 | Code | The game's PowerPC code is translated to C++ and compiled. Nothing is interpreted or JIT-compiled while you play |
 | Frame rate | 60 or 120 fps at the correct game speed (the console runs at 30) |
 | Resolution | 1x to 4x internal resolution, FSR 1 output scaling, ultrawide with a 16:9 HUD |
-| In game | Settings on <kbd>F6</kbd>, trainer, photo export, achievements, save backups, 18 languages |
+| In game | Settings on <kbd>F6</kbd>, unified live cheats (<kbd>F7</kbd>/<kbd>F10</kbd>), photo export, achievements, save backups, 18 languages |
 | DLC | Your own Xbox 360 packages, verified and imported. Title Update 4 (`v4`) is required and includes Rally and 1000 Club support |
 | Mods | Asset, database, texture, Vulkan shader and native mods; see [Modding](modding.md) |
 | Android | Developer alpha. About 60 fps on Snapdragon 8 Gen 2 handhelds |

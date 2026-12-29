@@ -3,22 +3,24 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
 namespace pinyon_shift::cheats {
 
-// The trainer (NP-8). Cheats only apply with pinyon_shift_cheats on, which
-// also switches the title to the separate modded profile, so a cheated save
-// never replaces the player's own: they stay off until that profile is in use.
+// Unified cheats system. Enabled by default and hot-reloadable without
+// restarting or redirecting to a separate profile (automatic Save Backups
+// protect the player's save before mutations).
 bool Enabled();
 
-// Whether the player turned cheats on (config file or command line).
+// Whether the player has cheats enabled (config file or command line).
 bool Requested();
 // This exact one-shot recovery selects the isolated profile without enabling cheats.
 inline constexpr std::string_view kCarRecoveryFields = "Main/CareerCar=0";
 bool CarRecoveryRequested();
-// Called once the title's profile is the separate modded one.
+// Called when the title is running on an isolated profile (for mods or explicit
+// one-shot car recovery while cheats are disabled).
 void SetProfileIsolated();
 
 // The factor applied to the title's gameplay delta, 1 when cheats are off.
@@ -43,18 +45,72 @@ bool FreeCamera();
 bool AnyCarInEvents();
 bool FastTravelAnywhere();
 
+// Continuous live vehicle, skill, and AI toggles (all zero-cost when off).
+bool NoDamage();
+bool AlwaysClean();
+bool EndlessSkillChain();
+bool FreezeAiCars();
+bool FreezePlayerCar();
+
+// Live one-shot vehicle actions executed safely on the guest thread.
+enum class VehicleAction {
+  kRepairAndWash,
+  kSpeedBoost,   // param = forward impulse in m/s (clamped to [5, 80])
+  kInstantStop,
+  kFlipUnstick,
+};
+
+struct VehicleActionRequest {
+  VehicleAction action = VehicleAction::kRepairAndWash;
+  float param = 0.0f;
+};
+
+bool RequestVehicleAction(VehicleAction action, float param = 0.0f);
+std::optional<VehicleActionRequest> TakePendingVehicleAction();
+bool VehicleActionPending();
+
+// Live Popularity / Fame addition via CFameManager (clamped to [1, 10,000,000]).
+bool RequestAddFame(uint32_t amount);
+uint32_t TakePendingFame();
+void ReturnPendingFame(uint32_t amount);
+bool FamePending();
+
+// Live Wristband Level update via profile CValueTree (clamped to [1, 8]).
+bool RequestSetWristbandLevel(uint32_t level);
+std::optional<uint32_t> TakePendingWristbandLevel();
+void ReturnPendingWristbandLevel(uint32_t level);
+bool WristbandPending();
+
+// Live Skill Chain boost via CRaceFeatComponent.
+struct SkillChainBoostRequest {
+  int32_t add_points = 0;
+  float min_multiplier = 1.0f;
+};
+
+bool RequestSkillChainBoost(int32_t add_points, float min_multiplier);
+std::optional<SkillChainBoostRequest> TakePendingSkillChainBoost();
+bool SkillChainBoostPending();
+
+// Steps cheat_time_of_day by delta_hours (wrapping 0..24; seeds at 12:00 if running).
+// Returns the new held hour, or -1.0 if cheats are disabled.
+double StepTimeOfDay(double delta_hours);
+
+// Resets all active cheat toggles, overrides, and pending queues back to stock
+// defaults while keeping pinyon_shift_cheats enabled.
+void ResetAllCheats();
+
 // The cheats currently changing the game, as "name=value" pairs separated by
-// commas ("" when none), for the modded profile's save tag.
+// commas ("" when none), for diagnostics and save metadata.
 std::string Active();
 
 // The save editor (NP-8.3): when the title has just decrypted a profile,
 // sets its credits to cheat_set_credits (once; -1 leaves them), for a value
 // chosen before the profile loaded. The title's own saves then keep it.
-// The exact car-recovery edit is also allowed with the trainer off, after isolation.
+// The exact car-recovery edit is also allowed with cheats off, after isolation.
 void EditLoadedProfile(uint8_t* body, size_t size);
 
 // Live credits: cheat_set_credits changed while the game runs, and the
-// trainer's additions, wait here until the running title's profile takes
+// cheats menu's additions, wait here until the running title's profile takes
 // them through its own setter (the runtime hooks' frame task).
 struct CreditsChange {
   int64_t set = -1;  // the balance to set first, or -1
@@ -77,7 +133,7 @@ void CreditsApplied(const CreditsChange& change, uint32_t previous, uint32_t val
 // start.
 void SetAppliedCallback(std::function<void(std::string_view setting)> callback);
 
-// Logs cheat.changed events for the settings the trainer changes; call once
+// Logs cheat.changed events for the settings the cheats menu changes; call once
 // at startup.
 void InstallChangeLog();
 

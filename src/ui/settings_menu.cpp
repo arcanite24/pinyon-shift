@@ -29,6 +29,7 @@
 #include <rex/ui/vulkan/presenter.h>
 
 #include "cheats.h"
+#include "cheats_locations.h"
 #include "cheats_travel.h"
 #include "config/default_keys.h"
 #include "mod/mod_host.h"
@@ -111,7 +112,8 @@ bool NeedsRestart(std::string_view name) {
       flag && flag->lifecycle != rex::cvar::Lifecycle::kHotReload) return true;
   static constexpr std::string_view kNames[] = {
       "user_language",
-      "user_country",      "pinyon_shift_cheats",      "cheat_set_profile_fields",
+      "user_country",
+      "cheat_set_profile_fields",
   };
   return std::find(std::begin(kNames), std::end(kNames), name) != std::end(kNames);
 }
@@ -163,11 +165,54 @@ void ApplyRowDescriptions(std::vector<MenuRow>& rows) {
       {"AUDIO", "Master volume, native ForzaTech audio engine, category mix, and custom music."},
       {"CONTROLS", "Controller layout, steering wheel, deadzones, DualSense, and head tracking."},
       {"PROFILE", "Gamertag, language, local save backups, and save synchronization."},
-      {"CHEATS", "Optional gameplay cheats and unlock toggles."},
+      {"CHEATS", "Live cheats for credits, fame, wristband, vehicle, teleport, weather, AI, and camera."},
+      {"CHEATS ENABLED", "Master switch for all cheats (applies live without restart or separate profile)."},
+      {"PLAYER & PROGRESSION", "Live credits, popularity/fame, wristband level, and skill chain cheats."},
+      {"VEHICLE & DRIVING", "Instant repair and wash, no damage, speed boost, instant stop, flip, and freeze."},
+      {"TELEPORT & TRAVEL", "Fast travel anywhere, landmarks, all 9 barn finds, collectibles, and map GPS."},
+      {"WORLD & WEATHER", "Game speed, time of day, hour stepping, day length, weather preset, and surface wetness."},
+      {"AI & RACE", "Any car in any event, freeze AI/traffic cars, and opponent difficulty."},
+      {"CAMERA & VISUALS", "Free camera, no-clip photo camera, post-processing toggles, and CPU profiler."},
+      {"RESET ALL CHEATS", "Reset all active cheat toggles and overrides back to stock game defaults."},
+      {"SET CREDITS", "Set your credit balance immediately using the game's live profile setter."},
+      {"ADD CREDITS", "Add credits immediately to your active profile."},
+      {"ADD POPULARITY / FAME", "Award popularity points immediately through the game's fame manager."},
+      {"SET WRISTBAND LEVEL", "Update your Horizon wristband level (1 to 8) live without restarting."},
+      {"BOOST SKILL CHAIN", "Add points and raise the multiplier on your active free-roam skill chain."},
+      {"ENDLESS SKILL CHAIN", "Keep active skill chain timers topped up so chains do not expire early."},
+      {"INSTANT REPAIR & WASH", "Immediately clear all body deformation, broken glass, detached parts, and dirt."},
+      {"NO CAR DAMAGE", "Continuously clear visual body deformation, glass cracks, and detached parts."},
+      {"ALWAYS CLEAN CAR", "Continuously keep dirt and mud accumulation at zero on your vehicle."},
+      {"SPEED BOOST", "Apply an immediate forward velocity boost to the player's car."},
+      {"INSTANT STOP", "Bring the player's car to an immediate standstill."},
+      {"FLIP / UNSTICK CAR", "Lift and level the player's car upright to recover from rollovers or traps."},
+      {"FREEZE CAR POSITION", "Lock the player's car in place at its current world coordinates."},
+      {"FAST TRAVEL ANYWHERE", "Allow map fast travel to any road using the game's native streaming flow."},
+      {"SHOW COLLECTIBLES", "Display unfound discount signs and spawned barn finds on the map and minimap."},
+      {"TELEPORT TO LANDMARK", "Cycle verified Colorado landmarks and press Enter to queue fast travel."},
+      {"GPS TO LANDMARK", "Cycle verified Colorado landmarks and press Enter to set a GPS route."},
+      {"BARN FINDS (ALL 9)", "Teleport or set GPS directly to any of Colorado's 9 retail barn finds."},
+      {"TELEPORT TO LAST MAP ROAD", "Fast travel to the last hovered road point from the full map."},
+      {"GPS TO LAST MAP ROAD", "Set a GPS route to the last hovered road point from the full map."},
+      {"SAVE LAST MAP ROAD", "Bookmark the last hovered map road for quick GPS or teleport later."},
+      {"TELEPORT TO SAVED ROAD", "Fast travel to your saved Colorado road bookmark."},
+      {"GPS TO SAVED ROAD", "Set a GPS route to your saved Colorado road bookmark."},
+      {"GAME SPEED", "Scale gameplay simulation speed from 0.25x slow-motion up to 2.0x fast-forward."},
+      {"TIME OF DAY", "Hold Colorado's sun clock at a fixed hour or let the game clock run."},
+      {"STEP TIME +1 HOUR", "Advance the held time of day forward by one hour."},
+      {"STEP TIME -1 HOUR", "Move the held time of day backward by one hour."},
+      {"DAY LENGTH", "Control how many real minutes a 24-hour Colorado day lasts, or follow PC time."},
+      {"ANY CAR IN ANY EVENT", "Lift make, class, and year restrictions when loading event tickets."},
+      {"FREEZE AI & TRAFFIC CARS", "Hold AI racers and free-roam traffic vehicles motionless."},
+      {"FREE CAMERA", "Toggle the game's built-in free-roam camera (moved with controller sticks)."},
+      {"BLOOM", "Toggle post-processing bloom glow."},
+      {"DEPTH OF FIELD", "Toggle cinematic depth-of-field blur."},
+      {"TRILINEAR FILTERING", "Force trilinear mipmap filtering on world textures."},
+      {"CPU PROFILER (SHIFT+F3)", "Show live per-stage CPU timings and world-coordinate frame spike capture."},
+      {"LOG FILE OPENS", "Log guest file opens to diagnostics for asset troubleshooting."},
       {"MOD ACTIONS", "Custom actions exposed by active mods."},
       {"MODS", "Enable or disable installed community mods."},
       {"ACHIEVEMENTS", "View unlocked achievements and milestone progress."},
-      {"TRAINER", "Live developer and sandbox controls for player, vehicle, and world."},
       {"SAVE PHOTO", "Save the current frame cleanly without the menu overlay."},
       {"GAMEPLAY", "Treasure map, intro skips, telemetry output, and AI opponent behavior."},
       {"RETURN TO LAUNCHER", "Exit the active session back to the Pinyon Shift launcher."},
@@ -341,18 +386,20 @@ class SettingsPages : public std::enable_shared_from_this<SettingsPages> {
   std::unique_ptr<MenuScreen> MapControllerOptions(rex::input::sdl::JoystickInfo joystick);
   std::unique_ptr<MenuScreen> MapControllerSteps(rex::input::sdl::JoystickInfo joystick);
   std::unique_ptr<MenuScreen> Mods();
-  std::unique_ptr<MenuScreen> Cheats();
   std::unique_ptr<MenuScreen> ModActions();
 
  public:
-  std::unique_ptr<MenuScreen> Trainer();
+  std::unique_ptr<MenuScreen> Cheats(bool standalone = false);
 
  private:
-  std::unique_ptr<MenuScreen> TrainerPlayer();
-  std::unique_ptr<MenuScreen> TrainerWorld();
-  std::unique_ptr<MenuScreen> TrainerVehicle();
-  std::unique_ptr<MenuScreen> TrainerGraphics();
-  std::unique_ptr<MenuScreen> TrainerDebug();
+  std::unique_ptr<MenuScreen> CheatsFromSettings() { return Cheats(false); }
+  std::unique_ptr<MenuScreen> CheatsPlayer();
+  std::unique_ptr<MenuScreen> CheatsVehicle();
+  std::unique_ptr<MenuScreen> CheatsTravel();
+  std::unique_ptr<MenuScreen> CheatsBarnFinds();
+  std::unique_ptr<MenuScreen> CheatsWorld();
+  std::unique_ptr<MenuScreen> CheatsAiRace();
+  std::unique_ptr<MenuScreen> CheatsCameraVisuals();
   std::unique_ptr<MenuScreen> ConfirmRestore(std::string slot);
   std::unique_ptr<MenuScreen> Sync();
   std::unique_ptr<MenuScreen> ConfirmSync(SaveSync::Remote remote);
@@ -2622,52 +2669,88 @@ std::unique_ptr<MenuScreen> SettingsPages::ModActions() {
   return std::make_unique<MenuScreen>("MOD ACTIONS", std::move(rows));
 }
 
-std::unique_ptr<MenuScreen> SettingsPages::Cheats() {
+std::unique_ptr<MenuScreen> SettingsPages::Cheats(bool standalone) {
   std::vector<MenuRow> rows;
-  rows.push_back(Toggle("TRAINER", "pinyon_shift_cheats"));
-  return std::make_unique<MenuScreen>("CHEATS", std::move(rows), [] {
-    return std::string("F10 OPENS THE TRAINER; CHEATS PLAY THE SEPARATE MODDED PROFILE");
+  if (standalone) {
+    MenuRow resume;
+    resume.label = "RESUME";
+    resume.activate = [self = shared_from_this()] { self->host_ui_.Close(); };
+    rows.push_back(std::move(resume));
+  }
+  rows.push_back(Toggle("CHEATS ENABLED", "pinyon_shift_cheats"));
+  rows.push_back(Page("PLAYER & PROGRESSION", &SettingsPages::CheatsPlayer));
+  rows.push_back(Page("VEHICLE & DRIVING", &SettingsPages::CheatsVehicle));
+  rows.push_back(Page("TELEPORT & TRAVEL", &SettingsPages::CheatsTravel));
+  rows.push_back(Page("WORLD & WEATHER", &SettingsPages::CheatsWorld));
+  rows.push_back(Page("AI & RACE", &SettingsPages::CheatsAiRace));
+  rows.push_back(Page("CAMERA & VISUALS", &SettingsPages::CheatsCameraVisuals));
+  MenuRow reset;
+  reset.label = "RESET ALL CHEATS";
+  reset.value = [] {
+    return std::string(cheats::Active().empty() ? "STOCK" : "ACTIVE");
+  };
+  reset.activate = [this] {
+    cheats::ResetAllCheats();
+    config_.Set("cheat_time_scale", "1.0");
+    config_.Set("cheat_time_of_day", "-1.0");
+    config_.Set("cheat_day_length_minutes", "0.0");
+    config_.Set("cheat_free_camera", "false");
+    config_.Set("cheat_any_car_events", "false");
+    config_.Set("cheat_fast_travel_anywhere", "false");
+    config_.Set("cheat_show_collectibles", "false");
+    config_.Set("cheat_no_damage", "false");
+    config_.Set("cheat_always_clean", "false");
+    config_.Set("cheat_endless_skill_chain", "false");
+    config_.Set("cheat_freeze_ai_cars", "false");
+    config_.Set("cheat_freeze_player_car", "false");
+    Save();
+  };
+  rows.push_back(std::move(reset));
+  return MakeSettingsScreen("CHEATS", std::move(rows), [] {
+    if (!cheats::Enabled()) {
+      return std::string("CHEATS ARE OFF — TURN CHEATS ENABLED ON TO APPLY CHANGES LIVE");
+    }
+    return std::string("F7 / F10 OPENS CHEATS — APPLIES LIVE TO ACTIVE PROFILE (SAVE BACKUPS AUTOMATIC)");
   });
 }
 
-std::unique_ptr<MenuScreen> SettingsPages::Trainer() {
-  std::vector<MenuRow> rows;
-  MenuRow resume;
-  resume.label = "RESUME";
-  resume.activate = [self = shared_from_this()] { self->host_ui_.Close(); };
-  rows.push_back(std::move(resume));
-  rows.push_back(Page("PLAYER", &SettingsPages::TrainerPlayer));
-  rows.push_back(Page("WORLD", &SettingsPages::TrainerWorld));
-  rows.push_back(Page("VEHICLE", &SettingsPages::TrainerVehicle));
-  rows.push_back(Page("GRAPHICS", &SettingsPages::TrainerGraphics));
-  rows.push_back(Page("DEBUG", &SettingsPages::TrainerDebug));
-  return std::make_unique<MenuScreen>("TRAINER", std::move(rows), [] {
-    return std::string("MODDED PROFILE: YOUR OWN SAVE IS NOT TOUCHED");
-  });
-}
-
-std::unique_ptr<MenuScreen> SettingsPages::TrainerPlayer() {
-  // Credits (NP-8.3) go through the title's own setter at once, or when the
-  // profile loads if it has not yet: left and right pick the amount, enter
-  // applies it. A set goes through cheat_set_credits (cleared once applied,
-  // and kept in the file until then for a profile that loads next start).
+std::unique_ptr<MenuScreen> SettingsPages::CheatsPlayer() {
   std::vector<MenuRow> rows;
   using Amount = std::pair<const char*, int32_t>;
   static constexpr Amount kSetAmounts[] = {
       {"0", 0}, {"250,000", 250000}, {"1,000,000", 1000000}, {"5,000,000", 5000000},
-      {"20,000,000", 20000000}};
+      {"20,000,000", 20000000}, {"100,000,000", 100000000}};
   static constexpr Amount kAddAmounts[] = {
       {"+100,000", 100000}, {"+1,000,000", 1000000}, {"+10,000,000", 10000000}};
+  static constexpr Amount kFameAmounts[] = {
+      {"+5,000", 5000}, {"+25,000", 25000}, {"+100,000", 100000}, {"+500,000", 500000}};
+  static constexpr Amount kWristbandLevels[] = {
+      {"LEVEL 1 (YELLOW)", 1}, {"LEVEL 2 (GREEN)", 2}, {"LEVEL 3 (BLUE)", 3},
+      {"LEVEL 4 (PINK)", 4},   {"LEVEL 5 (ORANGE)", 5}, {"LEVEL 6 (PURPLE)", 6},
+      {"LEVEL 7 (GOLD)", 7},   {"LEVEL 8 (MAX)", 8}};
+  struct SkillBoostChoice {
+    const char* label;
+    int32_t points;
+    float mult;
+  };
+  static constexpr SkillBoostChoice kSkillBoosts[] = {
+      {"+10,000 (3X)", 10000, 3.0f},
+      {"+50,000 (5X)", 50000, 5.0f},
+      {"+250,000 (10X)", 250000, 10.0f},
+  };
+
   const auto amount_row = [](std::string label, const Amount* amounts, int count, int first,
                              std::function<void(int32_t)> apply) {
     auto index = std::make_shared<int>(first);
     MenuRow row;
     row.label = std::move(label);
+    row.enabled = [] { return cheats::Enabled(); };
     row.value = [amounts, index] { return std::string(amounts[*index].first); };
     row.adjust = [count, index](int direction) { *index = (*index + direction + count) % count; };
     row.activate = [amounts, index, apply = std::move(apply)] { apply(amounts[*index].second); };
     return row;
   };
+
   rows.push_back(amount_row("SET CREDITS", kSetAmounts, int(std::size(kSetAmounts)), 2,
                             [this](int32_t credits) {
                               const std::string value = std::to_string(credits);
@@ -2677,27 +2760,252 @@ std::unique_ptr<MenuScreen> SettingsPages::TrainerPlayer() {
                             }));
   rows.push_back(amount_row("ADD CREDITS", kAddAmounts, int(std::size(kAddAmounts)), 1,
                             [](int32_t credits) { cheats::AddCredits(credits); }));
-  // Any scalar profile field goes through cheat_set_profile_fields; the
-  // wristband level also unlocks the events it gates.
-  std::vector<Choice> wristbands;
-  // The value is a TOML string: bare, it made the whole file invalid and
-  // every setting fell back to its default at the next start.
-  wristbands.push_back({"UNCHANGED", {{"cheat_set_profile_fields", config::Quote("")}}});
-  for (const char* level : {"1", "2", "3", "4", "5", "6", "7", "8"}) {
-    wristbands.push_back(
-        {std::string("LEVEL ") + level,
-         {{"cheat_set_profile_fields",
-           config::Quote(std::string("Main/WristbandLevel=") + level)}}});
+  rows.push_back(amount_row("ADD POPULARITY / FAME", kFameAmounts, int(std::size(kFameAmounts)), 1,
+                            [](int32_t amount) {
+                              cheats::RequestAddFame(static_cast<uint32_t>(amount));
+                            }));
+  rows.push_back(amount_row("SET WRISTBAND LEVEL", kWristbandLevels,
+                            int(std::size(kWristbandLevels)), 6, [](int32_t level) {
+                              cheats::RequestSetWristbandLevel(static_cast<uint32_t>(level));
+                            }));
+  {
+    auto index = std::make_shared<int>(1);
+    MenuRow row;
+    row.label = "BOOST SKILL CHAIN";
+    row.enabled = [] { return cheats::Enabled(); };
+    row.value = [index] { return std::string(kSkillBoosts[*index].label); };
+    row.adjust = [index](int direction) {
+      constexpr int kCount = int(std::size(kSkillBoosts));
+      *index = (*index + direction + kCount) % kCount;
+    };
+    row.activate = [index] {
+      const auto& choice = kSkillBoosts[*index];
+      cheats::RequestSkillChainBoost(choice.points, choice.mult);
+    };
+    rows.push_back(std::move(row));
   }
-  rows.push_back(Setting("SET WRISTBAND", std::move(wristbands)));
-  return std::make_unique<MenuScreen>("PLAYER", std::move(rows), [] {
-    return std::string(cheats::CreditsPending()
-                           ? "CREDITS APPLY ONCE THE PROFILE HAS LOADED"
-                           : "ENTER APPLIES CREDITS AT ONCE; WRISTBAND AT THE NEXT PROFILE LOAD");
+  rows.push_back(Toggle("ENDLESS SKILL CHAIN", "cheat_endless_skill_chain"));
+  return MakeSettingsScreen("PLAYER & PROGRESSION", std::move(rows), [] {
+    if (cheats::CreditsPending() || cheats::FamePending() || cheats::WristbandPending()) {
+      return std::string("APPLYING LIVE TO ACTIVE PROFILE...");
+    }
+    return std::string("LEFT/RIGHT TO PICK A VALUE — ENTER APPLIES LIVE WITH NO RESTART");
   });
 }
 
-std::unique_ptr<MenuScreen> SettingsPages::TrainerWorld() {
+std::unique_ptr<MenuScreen> SettingsPages::CheatsVehicle() {
+  std::vector<MenuRow> rows;
+  {
+    MenuRow repair;
+    repair.label = "INSTANT REPAIR & WASH";
+    repair.enabled = [] { return cheats::Enabled(); };
+    repair.value = [] { return std::string("APPLY"); };
+    repair.activate = [] {
+      cheats::RequestVehicleAction(cheats::VehicleAction::kRepairAndWash);
+    };
+    rows.push_back(std::move(repair));
+  }
+  rows.push_back(Toggle("NO CAR DAMAGE", "cheat_no_damage"));
+  rows.push_back(Toggle("ALWAYS CLEAN CAR", "cheat_always_clean"));
+  {
+    using BoostChoice = std::pair<const char*, float>;
+    static constexpr BoostChoice kBoosts[] = {
+        {"+50 KM/H", 50.0f / 3.6f},
+        {"+100 KM/H", 100.0f / 3.6f},
+        {"+150 KM/H", 150.0f / 3.6f},
+    };
+    auto index = std::make_shared<int>(1);
+    MenuRow boost;
+    boost.label = "SPEED BOOST";
+    boost.enabled = [] { return cheats::Enabled(); };
+    boost.value = [index] { return std::string(kBoosts[*index].first); };
+    boost.adjust = [index](int direction) {
+      constexpr int kCount = int(std::size(kBoosts));
+      *index = (*index + direction + kCount) % kCount;
+    };
+    boost.activate = [this, index] {
+      if (cheats::RequestVehicleAction(cheats::VehicleAction::kSpeedBoost,
+                                       kBoosts[*index].second)) {
+        host_ui_.Close();
+      }
+    };
+    rows.push_back(std::move(boost));
+  }
+  {
+    MenuRow stop;
+    stop.label = "INSTANT STOP";
+    stop.enabled = [] { return cheats::Enabled(); };
+    stop.value = [] { return std::string("APPLY"); };
+    stop.activate = [this] {
+      if (cheats::RequestVehicleAction(cheats::VehicleAction::kInstantStop)) {
+        host_ui_.Close();
+      }
+    };
+    rows.push_back(std::move(stop));
+  }
+  {
+    MenuRow flip;
+    flip.label = "FLIP / UNSTICK CAR";
+    flip.enabled = [] { return cheats::Enabled(); };
+    flip.value = [] { return std::string("APPLY"); };
+    flip.activate = [this] {
+      if (cheats::RequestVehicleAction(cheats::VehicleAction::kFlipUnstick)) {
+        host_ui_.Close();
+      }
+    };
+    rows.push_back(std::move(flip));
+  }
+  rows.push_back(Toggle("FREEZE CAR POSITION", "cheat_freeze_player_car"));
+  return MakeSettingsScreen("VEHICLE & DRIVING", std::move(rows), [] {
+    return std::string("ALL VEHICLE CHEATS APPLY IMMEDIATELY WHILE DRIVING IN COLORADO");
+  });
+}
+
+std::unique_ptr<MenuScreen> SettingsPages::CheatsTravel() {
+  std::vector<MenuRow> rows;
+  rows.push_back(Toggle("FAST TRAVEL ANYWHERE", "cheat_fast_travel_anywhere"));
+  rows.push_back(Toggle("SHOW COLLECTIBLES", "cheat_show_collectibles"));
+  rows.push_back(Toggle("TREASURE MAP", "pinyon_shift_dlc_treasure_map"));
+  {
+    auto index = std::make_shared<int>(0);
+    MenuRow tp;
+    tp.label = "TELEPORT TO LANDMARK";
+    tp.enabled = [] { return cheats::Enabled(); };
+    tp.value = [index] { return std::string(cheats::kColoradoLandmarks[size_t(*index)].label); };
+    tp.adjust = [index](int direction) {
+      constexpr int kCount = int(cheats::kColoradoLandmarks.size());
+      *index = (*index + direction + kCount) % kCount;
+    };
+    tp.activate = [this, index] {
+      if (cheats::RequestTeleportDestination(cheats::kColoradoLandmarks[size_t(*index)].point)) {
+        host_ui_.Close();
+      }
+    };
+    rows.push_back(std::move(tp));
+  }
+  {
+    auto index = std::make_shared<int>(0);
+    MenuRow gps;
+    gps.label = "GPS TO LANDMARK";
+    gps.enabled = [] { return cheats::Enabled(); };
+    gps.value = [index] { return std::string(cheats::kColoradoLandmarks[size_t(*index)].label); };
+    gps.adjust = [index](int direction) {
+      constexpr int kCount = int(cheats::kColoradoLandmarks.size());
+      *index = (*index + direction + kCount) % kCount;
+    };
+    gps.activate = [this, index] {
+      if (cheats::RequestGpsDestination(cheats::kColoradoLandmarks[size_t(*index)].point)) {
+        host_ui_.Close();
+      }
+    };
+    rows.push_back(std::move(gps));
+  }
+  rows.push_back(Page("BARN FINDS (ALL 9)", &SettingsPages::CheatsBarnFinds));
+  {
+    MenuRow teleport;
+    teleport.label = "TELEPORT TO LAST MAP ROAD";
+    teleport.enabled = [] { return cheats::Enabled() && cheats::MapDestination().has_value(); };
+    teleport.activate = [this] {
+      if (const auto point = cheats::MapDestination();
+          point && cheats::RequestTeleportDestination(*point)) {
+        host_ui_.Close();
+      }
+    };
+    rows.push_back(std::move(teleport));
+  }
+  {
+    MenuRow gps;
+    gps.label = "GPS TO LAST MAP ROAD";
+    gps.enabled = [] { return cheats::Enabled() && cheats::MapDestination().has_value(); };
+    gps.activate = [this] {
+      if (const auto point = cheats::MapDestination();
+          point && cheats::RequestGpsDestination(*point)) {
+        host_ui_.Close();
+      }
+    };
+    rows.push_back(std::move(gps));
+  }
+  {
+    MenuRow remember;
+    remember.label = "SAVE LAST MAP ROAD";
+    remember.enabled = [] { return cheats::Enabled() && cheats::MapDestination().has_value(); };
+    remember.activate = [this] {
+      if (const auto point = cheats::MapDestination()) {
+        const std::string text = std::to_string((*point)[0]) + "," +
+                                 std::to_string((*point)[1]) + "," +
+                                 std::to_string((*point)[2]);
+        config_.Set("cheat_saved_destination", "\"" + text + "\"");
+        rex::cvar::SetFlagByName("cheat_saved_destination", text);
+        Save();
+      }
+    };
+    rows.push_back(std::move(remember));
+  }
+  {
+    MenuRow saved_travel;
+    saved_travel.label = "TELEPORT TO SAVED ROAD";
+    saved_travel.enabled = [] {
+      return cheats::Enabled() &&
+             cheats::ParseDestination(rex::cvar::GetFlagByName("cheat_saved_destination"))
+                 .has_value();
+    };
+    saved_travel.activate = [this] {
+      const auto point =
+          cheats::ParseDestination(rex::cvar::GetFlagByName("cheat_saved_destination"));
+      if (point && cheats::RequestTeleportDestination(*point)) host_ui_.Close();
+    };
+    rows.push_back(std::move(saved_travel));
+  }
+  {
+    MenuRow saved;
+    saved.label = "GPS TO SAVED ROAD";
+    saved.enabled = [] {
+      return cheats::Enabled() &&
+             cheats::ParseDestination(rex::cvar::GetFlagByName("cheat_saved_destination"))
+                 .has_value();
+    };
+    saved.activate = [this] {
+      const auto point =
+          cheats::ParseDestination(rex::cvar::GetFlagByName("cheat_saved_destination"));
+      if (point && cheats::RequestGpsDestination(*point)) host_ui_.Close();
+    };
+    rows.push_back(std::move(saved));
+  }
+  return MakeSettingsScreen("TELEPORT & TRAVEL", std::move(rows), [] {
+    return std::string("TELEPORT: OPEN THE GAME MAP FIRST SO COLORADO STREAMS THE TARGET ROAD");
+  });
+}
+
+std::unique_ptr<MenuScreen> SettingsPages::CheatsBarnFinds() {
+  std::vector<MenuRow> rows;
+  auto mode_teleport = std::make_shared<bool>(true);
+  {
+    MenuRow mode;
+    mode.label = "ACTION MODE";
+    mode.description = "Choose whether pressing Enter on a Barn Find queues Fast Travel or sets GPS.";
+    mode.value = [mode_teleport] { return std::string(*mode_teleport ? "TELEPORT" : "SET GPS"); };
+    mode.adjust = [mode_teleport](int) { *mode_teleport = !*mode_teleport; };
+    rows.push_back(std::move(mode));
+  }
+  for (const auto& barn : cheats::kBarnFindLocations) {
+    MenuRow row;
+    row.label = std::string(barn.label);
+    row.description = "Verified retail Colorado barn find location from GameObjs.xml.";
+    row.enabled = [] { return cheats::Enabled(); };
+    row.value = [mode_teleport] { return std::string(*mode_teleport ? "TRAVEL" : "GPS"); };
+    row.activate = [this, point = barn.point, mode_teleport] {
+      const bool ok = *mode_teleport ? cheats::RequestTeleportDestination(point)
+                                     : cheats::RequestGpsDestination(point);
+      if (ok) host_ui_.Close();
+    };
+    rows.push_back(std::move(row));
+  }
+  return MakeSettingsScreen("BARN FINDS (ALL 9)", std::move(rows), [] {
+    return std::string("OPEN THE FULL MAP FIRST FOR TELEPORT; GPS WORKS DIRECTLY IN FREE ROAM");
+  });
+}
+
+std::unique_ptr<MenuScreen> SettingsPages::CheatsWorld() {
   std::vector<MenuRow> rows;
   std::vector<Choice> speeds;
   for (const char* value : {"0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "2.0"}) {
@@ -2711,8 +3019,50 @@ std::unique_ptr<MenuScreen> SettingsPages::TrainerWorld() {
     times.push_back({label, {{"cheat_time_of_day", hour}}});
   }
   rows.push_back(Setting("TIME OF DAY", std::move(times)));
-  // How long 24 game hours last while the time of day runs (#483); events
-  // and scripts that set the time still do.
+  {
+    MenuRow step_plus;
+    step_plus.label = "STEP TIME +1 HOUR";
+    step_plus.enabled = [] { return cheats::Enabled(); };
+    step_plus.value = [] {
+      const double sec = cheats::TimeOfDaySeconds();
+      if (sec < 0.0) return std::string("RUNNING");
+      const int h = int(sec / 3600.0) % 24;
+      const int m = int(sec / 60.0) % 60;
+      char buf[16];
+      std::snprintf(buf, sizeof(buf), "%02d:%02d", h, m);
+      return std::string(buf);
+    };
+    step_plus.activate = [this] {
+      const double next = cheats::StepTimeOfDay(1.0);
+      if (next >= 0.0) {
+        config_.Set("cheat_time_of_day", std::to_string(next));
+        Save();
+      }
+    };
+    rows.push_back(std::move(step_plus));
+  }
+  {
+    MenuRow step_minus;
+    step_minus.label = "STEP TIME -1 HOUR";
+    step_minus.enabled = [] { return cheats::Enabled(); };
+    step_minus.value = [] {
+      const double sec = cheats::TimeOfDaySeconds();
+      if (sec < 0.0) return std::string("RUNNING");
+      const int h = int(sec / 3600.0) % 24;
+      const int m = int(sec / 60.0) % 60;
+      char buf[16];
+      std::snprintf(buf, sizeof(buf), "%02d:%02d", h, m);
+      return std::string(buf);
+    };
+    step_minus.activate = [this] {
+      const double next = cheats::StepTimeOfDay(-1.0);
+      if (next >= 0.0) {
+        config_.Set("cheat_time_of_day", std::to_string(next));
+        Save();
+      }
+    };
+    rows.push_back(std::move(step_minus));
+  }
   rows.push_back(Setting("DAY LENGTH", {{"GAME", {{"cheat_day_length_minutes", "0"}}},
                                         {"12 MIN", {{"cheat_day_length_minutes", "12"}}},
                                         {"24 MIN", {{"cheat_day_length_minutes", "24"}}},
@@ -2721,108 +3071,48 @@ std::unique_ptr<MenuScreen> SettingsPages::TrainerWorld() {
                                         {"6 H", {{"cheat_day_length_minutes", "360"}}},
                                         {"24 H", {{"cheat_day_length_minutes", "1440"}}},
                                         {"PC CLOCK", {{"cheat_day_length_minutes", "-1"}}}}));
-  rows.push_back(Toggle("FREE CAMERA", "cheat_free_camera"));
-  // The discount signs and barn finds not yet found, on the map and minimap
-  // (NP-8.6).
-  rows.push_back(Toggle("SHOW COLLECTIBLES", "cheat_show_collectibles"));
-  // Events load without their class, make, year and other car limits (FB-12.3);
-  // an event's ticket picks it up the next time it loads.
-  rows.push_back(Toggle("ANY CAR IN ANY EVENT", "cheat_any_car_events"));
   if (IsNativeRendererSelected()) {
-    const std::string q = Unquote(Saved("pinyon_shift_native_renderer_quality"));
-    if (SameValue(q, "6") || SameValue(q, "5")) {
-      rows.push_back(Setting("WEATHER PRESET",
-                             {{"DRY", {{"pinyon_shift_native_weather_preset", "0"}}},
-                              {"DYNAMIC", {{"pinyon_shift_native_weather_preset", "1"}}},
-                              {"OVERCAST", {{"pinyon_shift_native_weather_preset", "2"}}},
-                              {"RAIN", {{"pinyon_shift_native_weather_preset", "3"}}},
-                              {"STORM", {{"pinyon_shift_native_weather_preset", "4"}}}}));
-      rows.push_back(Setting("SURFACE WETNESS",
-                             {{"AUTO (WEATHER)", {{"pinyon_shift_native_wetness_override", "-1.0"}}},
-                              {"0% DRY", {{"pinyon_shift_native_wetness_override", "0.0"}}},
-                              {"25% DAMP", {{"pinyon_shift_native_wetness_override", "0.25"}}},
-                              {"50% WET", {{"pinyon_shift_native_wetness_override", "0.5"}}},
-                              {"75% PUDDLES", {{"pinyon_shift_native_wetness_override", "0.75"}}},
-                              {"100% SOAKED", {{"pinyon_shift_native_wetness_override", "1.0"}}}}));
-    }
+    rows.push_back(Setting("WEATHER PRESET",
+                           {{"DRY", {{"pinyon_shift_native_weather_preset", "0"}}},
+                            {"DYNAMIC", {{"pinyon_shift_native_weather_preset", "1"}}},
+                            {"OVERCAST", {{"pinyon_shift_native_weather_preset", "2"}}},
+                            {"RAIN", {{"pinyon_shift_native_weather_preset", "3"}}},
+                            {"STORM", {{"pinyon_shift_native_weather_preset", "4"}}}}));
+    rows.push_back(Setting("SURFACE WETNESS",
+                           {{"AUTO (WEATHER)", {{"pinyon_shift_native_wetness_override", "-1.0"}}},
+                            {"0% DRY", {{"pinyon_shift_native_wetness_override", "0.0"}}},
+                            {"25% DAMP", {{"pinyon_shift_native_wetness_override", "0.25"}}},
+                            {"50% WET", {{"pinyon_shift_native_wetness_override", "0.5"}}},
+                            {"75% PUDDLES", {{"pinyon_shift_native_wetness_override", "0.75"}}},
+                            {"100% SOAKED", {{"pinyon_shift_native_wetness_override", "1.0"}}}}));
   }
-  return MakeSettingsScreen("WORLD", std::move(rows));
+  return MakeSettingsScreen("WORLD & WEATHER", std::move(rows));
 }
 
-std::unique_ptr<MenuScreen> SettingsPages::TrainerVehicle() {
-  std::vector<MenuRow> rows(1);
-  rows[0].label = "FREEZE POSITION";
-  rows[0].value = [] { return std::string("NOT YET"); };
-  rows[0].enabled = [] { return false; };
-  rows.push_back(Toggle("FAST TRAVEL ANYWHERE", "cheat_fast_travel_anywhere"));
-  MenuRow teleport;
-  teleport.label = "TELEPORT TO LAST MAP ROAD";
-  teleport.enabled = [] { return cheats::MapDestination().has_value(); };
-  teleport.activate = [this] {
-    if (const auto point = cheats::MapDestination(); point && cheats::RequestTeleportDestination(*point))
-      host_ui_.Close();
-  };
-  rows.push_back(std::move(teleport));
-  MenuRow gps;
-  gps.label = "GPS TO LAST MAP ROAD";
-  gps.enabled = [] { return cheats::MapDestination().has_value(); };
-  gps.activate = [this] {
-    if (const auto point = cheats::MapDestination(); point && cheats::RequestGpsDestination(*point))
-      host_ui_.Close();
-  };
-  rows.push_back(std::move(gps));
-  MenuRow remember;
-  remember.label = "SAVE LAST MAP ROAD";
-  remember.enabled = [] { return cheats::MapDestination().has_value(); };
-  remember.activate = [this] {
-    if (const auto point = cheats::MapDestination()) {
-      const std::string text = std::to_string((*point)[0]) + "," +
-          std::to_string((*point)[1]) + "," + std::to_string((*point)[2]);
-      config_.Set("cheat_saved_destination", "\"" + text + "\"");
-      rex::cvar::SetFlagByName("cheat_saved_destination", text);
-      Save();
-    }
-  };
-  rows.push_back(std::move(remember));
-  MenuRow saved;
-  saved.label = "GPS TO SAVED ROAD";
-  saved.enabled = [] {
-    return cheats::ParseDestination(rex::cvar::GetFlagByName("cheat_saved_destination")).has_value();
-  };
-  saved.activate = [this] {
-    const auto point = cheats::ParseDestination(rex::cvar::GetFlagByName("cheat_saved_destination"));
-    if (point && cheats::RequestGpsDestination(*point)) host_ui_.Close();
-  };
-  rows.push_back(std::move(saved));
-  MenuRow saved_travel;
-  saved_travel.label = "TELEPORT TO SAVED ROAD";
-  saved_travel.enabled = [] {
-    return cheats::ParseDestination(rex::cvar::GetFlagByName("cheat_saved_destination")).has_value();
-  };
-  saved_travel.activate = [this] {
-    const auto point = cheats::ParseDestination(rex::cvar::GetFlagByName("cheat_saved_destination"));
-    if (point && cheats::RequestTeleportDestination(*point)) host_ui_.Close();
-  };
-  rows.push_back(std::move(saved_travel));
-  return std::make_unique<MenuScreen>("VEHICLE", std::move(rows), [] {
-    return std::string("TELEPORT: OPEN THE GAME MAP FIRST; THE TITLE STREAMS THE ROAD");
+std::unique_ptr<MenuScreen> SettingsPages::CheatsAiRace() {
+  std::vector<MenuRow> rows;
+  rows.push_back(Toggle("ANY CAR IN ANY EVENT", "cheat_any_car_events"));
+  rows.push_back(Toggle("FREEZE AI & TRAFFIC CARS", "cheat_freeze_ai_cars"));
+  rows.push_back(Setting("AI OPPONENTS",
+                         {{"STOCK", {{"pinyon_shift_ai_opponents", "\"stock\""}}},
+                          {"NO RUBBER-BANDING", {{"pinyon_shift_ai_opponents", "\"fair\""}}},
+                          {"HARD", {{"pinyon_shift_ai_opponents", "\"hard\""}}}}));
+  return MakeSettingsScreen("AI & RACE", std::move(rows), [] {
+    return std::string("ANY CAR IN ANY EVENT AND AI OPPONENTS APPLY FROM THE NEXT EVENT");
   });
 }
 
-std::unique_ptr<MenuScreen> SettingsPages::TrainerGraphics() {
+std::unique_ptr<MenuScreen> SettingsPages::CheatsCameraVisuals() {
   std::vector<MenuRow> rows;
+  rows.push_back(Toggle("FREE CAMERA", "cheat_free_camera"));
+  rows.push_back(Toggle("PHOTO CAMERA THROUGH WALLS", "pinyon_shift_photo_camera_through_walls"));
   rows.push_back(Toggle("BLOOM", "disable_bloom", true));
   rows.push_back(Toggle("MOTION BLUR", "disable_motion_blur", true));
   rows.push_back(Toggle("DEPTH OF FIELD", "disable_depth_of_field", true));
   rows.push_back(Toggle("TRILINEAR FILTERING", "force_trilinear_filtering"));
-  return std::make_unique<MenuScreen>("GRAPHICS", std::move(rows));
-}
-
-std::unique_ptr<MenuScreen> SettingsPages::TrainerDebug() {
-  std::vector<MenuRow> rows;
-  rows.push_back(Toggle("LOG FILE OPENS", "fh1_render_test_log_file_opens"));
   rows.push_back(Toggle("CPU PROFILER (SHIFT+F3)", "pinyon_shift_cpu_profiler"));
-  return std::make_unique<MenuScreen>("DEBUG", std::move(rows));
+  rows.push_back(Toggle("LOG FILE OPENS", "fh1_render_test_log_file_opens"));
+  return MakeSettingsScreen("CAMERA & VISUALS", std::move(rows));
 }
 
 // Racing wheels (#337) through the SDL gamepad path: steering on the left
@@ -3499,7 +3789,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Root() {
   rows.push_back(Page("AUDIO", &SettingsPages::Audio));
   rows.push_back(Page("CONTROLS", &SettingsPages::Controls));
   rows.push_back(Page("PROFILE", &SettingsPages::Profile));
-  rows.push_back(Page("CHEATS", &SettingsPages::Cheats));
+  rows.push_back(Page("CHEATS", &SettingsPages::CheatsFromSettings));
   if (!pinyon_shift::mod::MenuActions().empty()) {
     rows.push_back(Page("MOD ACTIONS", &SettingsPages::ModActions));
   }
@@ -3514,14 +3804,6 @@ std::unique_ptr<MenuScreen> SettingsPages::Root() {
     row.label = "ACHIEVEMENTS";
     row.activate = [self = shared_from_this()] {
       self->host_ui_.Push(self->services_.achievements());
-    };
-    rows.push_back(std::move(row));
-  }
-  if (services_.trainer && pinyon_shift::cheats::Enabled()) {
-    MenuRow row;
-    row.label = "TRAINER";
-    row.activate = [self = shared_from_this()] {
-      self->host_ui_.Push(CreateTrainerMenu(self->host_ui_, self->config_));
     };
     rows.push_back(std::move(row));
   }
@@ -3573,12 +3855,18 @@ std::unique_ptr<hostui::MenuScreen> CreateSettingsMenu(hostui::HostUi& host_ui,
   return std::make_shared<SettingsPages>(host_ui, config, std::move(services))->Root();
 }
 
+std::unique_ptr<hostui::MenuScreen> CreateCheatsMenu(hostui::HostUi& host_ui,
+                                                     config::HostConfig& config) {
+  if (!config.Load()) {
+    REXLOG_ERROR("Cheats: cannot read {}; changes will not be saved",
+                 rex::path_to_utf8(config.path()));
+  }
+  return std::make_shared<SettingsPages>(host_ui, config, SettingsServices{})->Cheats(true);
+}
+
 std::unique_ptr<hostui::MenuScreen> CreateTrainerMenu(hostui::HostUi& host_ui,
                                                       config::HostConfig& config) {
-  if (!config.Load()) {
-    REXLOG_ERROR("Trainer: cannot read {}; changes will not be saved", rex::path_to_utf8(config.path()));
-  }
-  return std::make_shared<SettingsPages>(host_ui, config, SettingsServices{})->Trainer();
+  return CreateCheatsMenu(host_ui, config);
 }
 
 void ApplyMasterVolume() {
