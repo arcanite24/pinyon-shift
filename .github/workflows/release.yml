@@ -30,9 +30,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         shell: powershell
         run: |
-          $release = Get-Content config/release.json -Raw | ConvertFrom-Json
-          $branch = if ($release.channel -eq 'preview') { 'dev' } else { 'main' }
-          python tools/verify-release-tag.py --tag "${{ github.ref_name }}" --main-ref "refs/remotes/origin/$branch"
+          python tools/verify-release-tag.py --tag "${{ github.ref_name }}" --main-ref "refs/remotes/origin/main"
       - name: Build Windows runtime binaries
         shell: powershell
         env:
