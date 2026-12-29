@@ -3,6 +3,7 @@ package studio.deimos.pinyonshift;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -16,8 +17,10 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -63,6 +66,7 @@ import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -92,6 +96,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     private static final int HTTP_PORT = 47615;
     private static final int DISCOVERY_PORT = 47616;
     private static final int REQUEST_FOLDER = 0x5055;
+    private static final int REQUEST_FILES = 0x5056;
 
     private static final int TAB_PLAY = 0;
     private static final int TAB_GRAPHICS = 1;
@@ -160,6 +165,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     private Button copyButton;
     private ProgressBar progress;
     private TextView progressText;
+    private Button filesButton;
     private Button folderButton;
     private TextView fileCheckBase;
     private TextView fileCheckTu4Xexp;
@@ -297,9 +303,18 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     }
 
     private boolean tu4Ready() {
+        if (new File(base, TU4_INCOMPLETE).exists()) return false;
+        for (String name : GameArchiveImporter.TU4_REQUIRED_FILES) {
+            if (!new File(base, "state/title-update-v4/" + name).isFile()) return false;
+        }
+        return true;
+    }
+
+    private boolean tu4PatchesReady() {
+        if (new File(base, TU4_INCOMPLETE).exists()) return false;
         return new File(base, "state/title-update-v4/default.xexp").isFile()
-                && new File(base, "state/title-update-v4/media.zip").isFile()
-                && !new File(base, TU4_INCOMPLETE).exists();
+                && new File(base, "state/title-update-v4/SpeechFacade_default.xexp").isFile()
+                && new File(base, "state/title-update-v4/XMediaFacade_default.xexp").isFile();
     }
 
     private boolean gameReady() {
@@ -462,6 +477,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
             addIfNavigable(list, addressField);
             addIfNavigable(list, codeField);
             addIfNavigable(list, connectButton);
+            addIfNavigable(list, filesButton);
             addIfNavigable(list, folderButton);
             addIfNavigable(list, updateButton);
             for (CheckBox cb : groupChecks.values()) addIfNavigable(list, cb);
@@ -1057,14 +1073,14 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         columns.addView(folderCard, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f));
 
         TextView folderTitle = new TextView(this);
-        folderTitle.setText("From a folder (Standalone)");
+        folderTitle.setText("Standalone Import (ISO / ZIP / Folder)");
         folderTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         folderTitle.setTypeface(Typeface.DEFAULT_BOLD);
         folderTitle.setTextColor(LauncherTheme.FOG);
         folderCard.addView(folderTitle);
 
         TextView folderDesc = new TextView(this);
-        folderDesc.setText("Pick an extracted USA disc folder (default.xex), Title Update 4 folder (default.xexp + media.zip), or one folder containing both.");
+        folderDesc.setText("Import your USA disc (.iso or extracted folder) and Title Update 4 (.zip, tu00000001_00000000, or extracted folder). Select files directly or pick one folder holding both.");
         folderDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         folderDesc.setTextColor(LauncherTheme.MUTED);
         folderDesc.setLineSpacing(0, 1.2f);
@@ -1073,13 +1089,27 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         fdLp.topMargin = dp(6);
         folderCard.addView(folderDesc, fdLp);
 
+        LinearLayout importButtons = new LinearLayout(this);
+        importButtons.setOrientation(LinearLayout.HORIZONTAL);
+        importButtons.setClipChildren(false);
+        importButtons.setClipToPadding(false);
+        LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ibLp.topMargin = dp(12);
+        folderCard.addView(importButtons, ibLp);
+
+        filesButton = LauncherTheme.styleQuietButton(this, new Button(this), false);
+        filesButton.setText("Choose file…");
+        filesButton.setOnClickListener(this);
+        importButtons.addView(filesButton);
+
         folderButton = LauncherTheme.styleQuietButton(this, new Button(this), false);
         folderButton.setText("Choose folder…");
         folderButton.setOnClickListener(this);
         LinearLayout.LayoutParams fbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fbLp.topMargin = dp(12);
-        folderCard.addView(folderButton, fbLp);
+        fbLp.leftMargin = dp(10);
+        importButtons.addView(folderButton, fbLp);
 
         folderCard.addView(LauncherTheme.divider(this, 14, 10));
 
@@ -1348,6 +1378,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     public void onClick(View view) {
         if (view == connectButton) connect();
         else if (view == copyButton) startCopy();
+        else if (view == filesButton) chooseFiles();
         else if (view == folderButton) chooseFolder();
         else if (view == playButton) startGame();
         else if (view == quickSetupButton) selectTab(TAB_FILES, true);
@@ -1391,13 +1422,13 @@ public class SetupActivity extends Activity implements View.OnClickListener {
             heroSubhead.setText("USA disc and Title Update 4 are ready on this device. Launch straight into Colorado, or tune Graphics and PC Wi-Fi sync above.");
         } else if (haveBase) {
             heroHeadline.setText("Title Update 4 needed");
-            heroSubhead.setText("Base disc is installed, but Title Update 4 (default.xexp + media.zip) is required before launching.");
+            heroSubhead.setText("Base disc is installed, but Title Update 4 (.zip, tu00000001_00000000, or extracted folder) is required before launching.");
         } else if (haveTu4) {
             heroHeadline.setText("Base disc needed");
-            heroSubhead.setText("Title Update 4 is installed, but the extracted base game (default.xex) is missing.");
+            heroSubhead.setText("Title Update 4 is installed, but your Forza Horizon (USA) .iso or extracted disc folder is missing.");
         } else {
             heroHeadline.setText("Set up Forza Horizon");
-            heroSubhead.setText("Import your USA disc and Title Update 4 from a folder on this device or copy them from your PC over Wi-Fi (~8.5 GB).");
+            heroSubhead.setText("Import your USA disc (.iso or folder) and Title Update 4 (.zip / tu00000001_00000000) directly on this device, or copy from your PC over Wi-Fi (~8.5 GB).");
         }
 
         LauncherTheme.updateStatusPill(pillBase,
@@ -1415,15 +1446,14 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         exitButton.setEnabled(!busy);
         if (systemExitButton != null) systemExitButton.setEnabled(!busy);
         connectButton.setEnabled(!busy);
+        if (filesButton != null) filesButton.setEnabled(!busy);
         folderButton.setEnabled(!busy);
         copyButton.setEnabled(!busy);
         updateButton.setEnabled(!busy);
         playUpdateButton.setEnabled(!busy);
 
-        updateFileCheck(fileCheckBase, "Base disc (default.xex)",
-                new File(base, "game/base/default.xex").isFile() && !new File(base, INCOMPLETE).exists());
-        updateFileCheck(fileCheckTu4Xexp, "TU4 patch (default.xexp)",
-                new File(base, "state/title-update-v4/default.xexp").isFile() && !new File(base, TU4_INCOMPLETE).exists());
+        updateFileCheck(fileCheckBase, "Base disc (default.xex)", baseReady());
+        updateFileCheck(fileCheckTu4Xexp, "TU4 patches (3 .xexp files)", tu4PatchesReady());
         updateFileCheck(fileCheckTu4Media, "TU4 media (media.zip)",
                 new File(base, "state/title-update-v4/media.zip").isFile() && !new File(base, TU4_INCOMPLETE).exists());
 
@@ -2291,7 +2321,20 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         }
     }
 
-    // ---- Copy from a folder -----------------------------------------
+    // ---- Standalone import (ISO / TU4 ZIP / STFS / Folder) -----------
+
+    private void chooseFiles() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(intent, REQUEST_FILES);
+        } catch (Exception error) {
+            progressText.setText("This device has no file picker.");
+            progressText.setTextColor(LauncherTheme.AMBER);
+        }
+    }
 
     private void chooseFolder() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -2306,27 +2349,207 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_FOLDER || resultCode != RESULT_OK || data == null || data.getData() == null) {
+        if (resultCode != RESULT_OK || data == null) return;
+
+        if (requestCode == REQUEST_FILES) {
+            final List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null && clip.getItemCount() > 0) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null) uris.add(u);
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (uris.isEmpty()) return;
+            beginStandaloneImport("FileImport", new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        importSelectedFiles(uris);
+                        String doneMsg = gameReady()
+                                ? "Import complete. Return to Play to launch."
+                                : (baseReady()
+                                        ? "Base disc imported. Now import Title Update 4 (.zip or tu00000001_00000000)."
+                                        : "Title Update 4 imported. Now import your Forza Horizon (USA) .iso or disc folder.");
+                        finish(doneMsg, true);
+                    } catch (IOException error) {
+                        Log.e(TAG, "file import failed", error);
+                        finish("Import stopped: " + error.getMessage(), false);
+                    }
+                }
+            });
             return;
         }
-        final Uri tree = data.getData();
+
+        if (requestCode == REQUEST_FOLDER && data.getData() != null) {
+            final Uri tree = data.getData();
+            beginStandaloneImport("FolderImport", new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        importFolder(tree);
+                        String doneMsg = gameReady()
+                                ? "Import complete. Return to Play to launch."
+                                : (baseReady()
+                                        ? "Base disc imported. Now import Title Update 4 (.zip or tu00000001_00000000)."
+                                        : "Title Update 4 imported. Now import your Forza Horizon (USA) .iso or disc folder.");
+                        finish(doneMsg, true);
+                    } catch (IOException error) {
+                        Log.e(TAG, "folder import failed", error);
+                        finish("Import stopped: " + error.getMessage() + ". Choose again to continue.",
+                                false);
+                    }
+                }
+            });
+        }
+    }
+
+    private void beginStandaloneImport(String threadName, Runnable task) {
         busy = true;
+        lastReport = 0;
         refresh();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         progress.setVisibility(View.VISIBLE);
-        new Thread(new Runnable() {
+        progress.setProgress(0);
+        new Thread(task, threadName).start();
+    }
+
+    private GameArchiveImporter.ProgressListener archiveProgressListener() {
+        final long started = System.currentTimeMillis();
+        return new GameArchiveImporter.ProgressListener() {
             @Override
-            public void run() {
-                try {
-                    importFolder(tree);
-                    finish("Import complete. Return to Play to launch.", true);
-                } catch (IOException error) {
-                    Log.e(TAG, "folder import failed", error);
-                    finish("Import stopped: " + error.getMessage() + ". Choose the folder again to continue.",
-                            false);
-                }
+            public void onStatus(final String message) {
+                lastReport = 0;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        progressText.setText(message);
+                        progressText.setTextColor(LauncherTheme.FOG);
+                    }
+                });
             }
-        }, "FolderImport").start();
+
+            @Override
+            public void onProgress(long doneBytes, long totalBytes, int fileNumber, int fileCount) {
+                report(doneBytes, totalBytes, fileNumber, fileCount, started);
+            }
+        };
+    }
+
+    private void importSelectedFiles(List<Uri> uris) throws IOException {
+        for (Uri uri : uris) {
+            String name = queryDisplayName(uri);
+            String lower = name.toLowerCase(Locale.ROOT);
+            byte[] magic = readMagic4(uri);
+
+            if (GameArchiveImporter.isZipMagic(magic) || lower.endsWith(".zip")) {
+                importTitleUpdateZipUri(uri);
+                continue;
+            }
+            if (GameArchiveImporter.isStfsMagic(magic)
+                    || lower.equals(GameArchiveImporter.TU4_PACKAGE_NAME)) {
+                importTitleUpdateStfsUri(uri);
+                continue;
+            }
+            if (lower.endsWith(".iso") || isIsoUri(uri)) {
+                importIsoUri(uri);
+                continue;
+            }
+            throw new IOException("Unsupported file \"" + name
+                    + "\". Choose an Xbox 360 .iso, a Title Update 4 .zip, or "
+                    + GameArchiveImporter.TU4_PACKAGE_NAME + ".");
+        }
+    }
+
+    private void importIsoUri(Uri uri) throws IOException {
+        try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+            if (pfd == null) {
+                throw new IOException("cannot open ISO file (store it on local or SD storage)");
+            }
+            try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor());
+                 FileChannel channel = fis.getChannel()) {
+                GameArchiveImporter.extractIso(
+                        channel,
+                        new File(base, "game/base"),
+                        new File(base, INCOMPLETE),
+                        archiveProgressListener());
+            }
+        }
+    }
+
+    private void importTitleUpdateZipUri(Uri uri) throws IOException {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("cannot open Title Update 4 ZIP");
+            GameArchiveImporter.importTitleUpdateZip(
+                    in,
+                    new File(base, "state/title-update-v4"),
+                    new File(base, "state/cache/import"),
+                    new File(base, TU4_INCOMPLETE),
+                    archiveProgressListener());
+        }
+    }
+
+    private void importTitleUpdateStfsUri(Uri uri) throws IOException {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("cannot open Title Update 4 package");
+            GameArchiveImporter.importTitleUpdateStfsStream(
+                    in,
+                    new File(base, "state/title-update-v4"),
+                    new File(base, "state/cache/import"),
+                    new File(base, TU4_INCOMPLETE),
+                    archiveProgressListener());
+        }
+    }
+
+    private boolean isIsoUri(Uri uri) {
+        try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+            if (pfd == null) return false;
+            try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor());
+                 FileChannel channel = fis.getChannel()) {
+                return GameArchiveImporter.isXdvdfsIso(channel);
+            }
+        } catch (IOException error) {
+            return false;
+        }
+    }
+
+    private boolean isTitleUpdateZipUri(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return in != null && GameArchiveImporter.zipLooksLikeTitleUpdate(in);
+        } catch (IOException error) {
+            return false;
+        }
+    }
+
+    private byte[] readMagic4(Uri uri) {
+        byte[] buf = new byte[4];
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            int offset = 0;
+            while (offset < 4) {
+                int r = in.read(buf, offset, 4 - offset);
+                if (r <= 0) return null;
+                offset += r;
+            }
+            return buf;
+        } catch (IOException error) {
+            return null;
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) return name;
+            }
+        } catch (Exception ignored) {
+        }
+        String last = uri.getLastPathSegment();
+        return last != null ? last : "selected file";
     }
 
     private static final class Entry {
@@ -2354,15 +2577,76 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         return null;
     }
 
+    private static String entryBaseName(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
     private void importFolder(Uri tree) throws IOException {
+        later(progressText, "Scanning folder for disc and Title Update 4…");
         String root = DocumentsContract.getTreeDocumentId(tree);
         List<Entry> files = new ArrayList<>();
         list(tree, root, "", files);
+
         String basePrefix = findPrefixForFile(files, "default.xex");
         String tu4Prefix = findPrefixForFile(files, "default.xexp");
-        if (basePrefix == null && tu4Prefix == null) {
-            throw new IOException("that folder holds neither default.xex (base game) nor default.xexp (TU4)");
+
+        Entry isoEntry = null;
+        if (basePrefix == null) {
+            for (Entry entry : files) {
+                if (entry.path.toLowerCase(Locale.ROOT).endsWith(".iso") && isIsoUri(entry.uri)) {
+                    isoEntry = entry;
+                    break;
+                }
+            }
         }
+
+        Entry tu4StfsEntry = null;
+        Entry tu4ZipEntry = null;
+        if (tu4Prefix == null) {
+            for (Entry entry : files) {
+                String name = entryBaseName(entry.path);
+                if (name.equalsIgnoreCase(GameArchiveImporter.TU4_PACKAGE_NAME)
+                        && entry.size == GameArchiveImporter.TU4_PACKAGE_SIZE) {
+                    tu4StfsEntry = entry;
+                    break;
+                }
+            }
+            if (tu4StfsEntry == null) {
+                for (Entry entry : files) {
+                    if (entry.path.toLowerCase(Locale.ROOT).endsWith(".zip")
+                            && isTitleUpdateZipUri(entry.uri)) {
+                        tu4ZipEntry = entry;
+                        break;
+                    }
+                }
+            }
+        }
+
+        boolean foundAnyBase = (basePrefix != null) || (isoEntry != null);
+        boolean foundAnyTu4 = (tu4Prefix != null) || (tu4StfsEntry != null) || (tu4ZipEntry != null);
+        if (!foundAnyBase && !foundAnyTu4) {
+            throw new IOException(
+                    "that folder holds no Forza Horizon .iso, extracted disc (default.xex), "
+                            + "or Title Update 4 (.zip / " + GameArchiveImporter.TU4_PACKAGE_NAME
+                            + " / default.xexp)");
+        }
+
+        if (basePrefix != null || tu4Prefix != null) {
+            importExtractedEntries(files, basePrefix, tu4Prefix);
+        }
+        if (isoEntry != null) {
+            importIsoUri(isoEntry.uri);
+        }
+        if (tu4StfsEntry != null) {
+            importTitleUpdateStfsUri(tu4StfsEntry.uri);
+        } else if (tu4ZipEntry != null) {
+            importTitleUpdateZipUri(tu4ZipEntry.uri);
+        }
+    }
+
+    private void importExtractedEntries(List<Entry> files, String basePrefix, String tu4Prefix)
+            throws IOException {
         List<Entry> planned = new ArrayList<>();
         List<String> targets = new ArrayList<>();
         long total = 0;
@@ -2447,6 +2731,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
                     continue;
                 }
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2))) {
+                    if (name.equalsIgnoreCase("$SystemUpdate")) continue;
                     list(tree, id, prefix + name + "/", out);
                 } else {
                     out.add(new Entry(DocumentsContract.buildDocumentUriUsingTree(tree, id), prefix + name,
