@@ -274,6 +274,15 @@ note = """The v4 addresses are the hook sites."""
 source = """src/pinyon_shift_runtime_hooks.cpp PinyonShiftRestoreCareerEligibility, PinyonShiftPersistPostViperCheckpoint; config/rexglue/analysis/main-xex.toml career hooks"""
 
 [[finding]]
+group = """Save files"""
+v4 = """<xuid>:\\thumbnails\\thumbnail_N.xdc -> SHIFT_UI4_TEX_RAW_RGBA (kind=7) via SHIFT_UI4_CMD_UPLOAD_RGBA_TEX (opcode 9)"""
+name = """Profile-device .xdc car-card resolution in native UI4"""
+what = """In `CAR SELECT` (`grid_00`, frame `2100`), all 4 unresolved UI4 textures were profile-device `.xdc` paths (`b13ebabebabebabe:\\thumbnails\\thumbnail_{3,4,6}.xdc`, `resource_mode != 3`, previously tagged `kind=1` `SHIFT_UI4_TEX_XDS_VFS` which only searches `game:` VFS), while the red VW Corrado VR6 tile resolved via `game:\\media\\ui\\textures\\thumbnails\\herocar.xds`. Unloaded `.xdc` cards fell back to `#FFFFFF` `white_tex_.view`, hiding the white `a_col_garage.xds` steering-wheel icon drawn at `z = -14` over the card (`z = -10`). `ui4_profile_thumbnail.{h,cpp}` now intercepts `<16-hex-xuid>:\\thumbnails\\*.xdc` strictly read-only, inflates the 20-byte big-endian `cxds` raw-DEFLATE payload (offset `20`) via `stbi_zlib_decode_noheader_buffer` into `hostui::DecodeXds`, and emits `SHIFT_UI4_CMD_UPLOAD_RGBA_TEX` once per `(guest_key, version)`. Missing/unloaded cards upload a `1x1` `#000000FF` placeholder (tracked by `profile_xdc_unloaded`), matching Xenos's zeroed black D3D9 surface and restoring the steering-wheel icon."""
+how = """Live `CAR SELECT` `xenos_ui4_stream.json` dump (`93` draws, `draws [50, 58, 68, 91]`), `pinyon_shift_ui4_bridge_tests` (`TestProfileThumbnailXdcDecodeAndUploadOpcode` + negative controls), and lockstep `compare=5` verification (`psnr_ui 5.39 -> 54.19 dB`, `psnr_all 9.05 -> 59.11 dB`, `IoU 0.74495 -> 0.99955`, `max 255 -> 6/255`, `unresolved = 0`)."""
+confidence = """confirmed"""
+source = """src/native_renderer/ui4_bridge/ui4_profile_thumbnail.{h,cpp}; src/guest_native/ui4_passive_ppc_hooks.cpp; tests/native_renderer/ui4_command_recorder_test.cpp"""
+
+[[finding]]
 group = """Profile values"""
 name = """collectible records in the profile"""
 what = """The class-serialised tail holds a record `Colorado` (class `CHorizonLocationState`, version 2) whose payload is a count (191) and child records of the same form as every tail record: name, class name (each a big-endian length and ASCII), version, payload size, payload. Among them: 100 `CFlyerState` (version 1, 2 bytes: revealed by the Treasure Map, found), 9 `CBarnFindState` (version 3, 15 bytes: revealed, discovered, collected, f32 total distance driven at discovery, f32 total distance driven when the rumour started, u32 status), 10 `CGasStationState`, 30 `CMissionState`, the speed camera and zone states, `CRoadDiscovery` and `CFirstTimeCareerState`. In memory the barn record's status is at `+56` (see CActivityBarnFind), so the serialised bytes map to `+40`, `+44`, `+45`, `+48`, `+52`, `+56`."""

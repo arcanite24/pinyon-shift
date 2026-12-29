@@ -47,6 +47,8 @@ struct MenuRow {
   // highlighted while `restart_pending` reports a saved change not yet live.
   bool restart_required = false;
   std::function<bool()> restart_pending;
+  // Optional description shown in the retail UI4 Group_DESCRIPTION card.
+  std::string description;
 
   bool is_enabled() const { return !enabled || enabled(); }
 };

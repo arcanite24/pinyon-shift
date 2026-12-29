@@ -17,6 +17,7 @@
 #include "ui/hostui/glyph_atlas.h"
 #include "ui/hostui/menu.h"
 #include "ui/hostui/painter.h"
+#include "ui/hostui/ui4_menu_renderer.h"
 #include "ui/hostui/vector_font.h"
 
 namespace rex {
@@ -138,7 +139,7 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
   void OnMouseWheel(rex::ui::MouseEvent& e) override;
 
  private:
-  enum class Face { kDisplay, kLabel, kCount };
+  enum class Face { kDisplay, kLabel, kHeading, kBody, kCount };
 
   struct Canvas {
     float x = 0.0f;  // render-target pixels of the 1280x720 origin
@@ -217,6 +218,18 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
   // the height used.
   float DrawWrapped(Face face, float title_pixels, std::string_view text, float x, float top,
                     float width, uint32_t color, int max_lines = 0);
+  void DrawTransformedQuad(const Affine2D& world_ui4, float half_w, float half_h, uint32_t color,
+                           rex::ui::ImmediateTexture* texture);
+  float DrawTextTransformed(Face face, float title_pixels, std::string_view text,
+                            const Affine2D& world_ui4, uint32_t color, float align,
+                            bool vertical_center);
+  float DrawWrappedTransformed(Face face, float title_pixels, std::string_view text,
+                               const Affine2D& world_ui4, float max_width, uint32_t color,
+                               int max_lines);
+  float MeasureTextTitlePx(Face face, float title_pixels, std::string_view text);
+  void ToWindowPoint(float ui4_x, float ui4_y, float& out_x, float& out_y) const;
+  rex::ui::ImmediateTexture* HelpButtonIconFor(HelpButton button);
+  void SyncGuestUi4Suppression();
   void RemoveScreen(const MenuScreen* screen);
   void RecordLayout(const std::string& title, size_t first_batch, size_t first_vertex);
 
@@ -277,6 +290,7 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
   std::unique_ptr<rex::ui::ImmediateTexture> button_circle_;
   std::unique_ptr<rex::ui::ImmediateTexture> button_square_;
   std::unique_ptr<rex::ui::ImmediateTexture> button_triangle_;
+  std::unique_ptr<Ui4MenuRenderer> ui4_menu_renderer_;
 
   // Per-draw state.
   Canvas canvas_;

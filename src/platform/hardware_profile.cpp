@@ -220,7 +220,7 @@ HardwarePreset RecommendHardwarePreset(const HardwareGpuInfo& gpu) {
           {"swap_post_effect", "\"none\""},
           {"pinyon_shift_native_anisotropy", "8"},
           {"pinyon_shift_native_renderer_shadow_size", "2048"},
-          {"pinyon_shift_native_renderer_shadow_cascades", "2"},
+          {"pinyon_shift_native_renderer_shadow_cascades", "3"},
           {"pinyon_shift_native_vrs", "false"},
           {"pinyon_shift_fh1_render_fps_limit", "0"},
           {"host_present_fps_limit", "0"},

@@ -1,6 +1,8 @@
 #include "native_renderer/graphics_hooks.h"
 
+#include "diagnostics/cpu_profiler.h"
 #include "native_renderer/forzatech_bridge/forzatech_bridge.h"
+#include "native_renderer/ui4_bridge/ui4_passive_hooks.h"
 
 #include "fh1_guest_address.h"
 #include "pinyon_shift_runtime_hooks.h"
@@ -244,6 +246,27 @@ void PinyonShiftObserveGraphicsFrame() {
   rex::perf::TraceCriticalPath("source_frame", int64_t(title_emitter_frame));
   // Capture the bridge snapshot before NoteTitleSwap() raises the guest step
   // event so ObserveVdSwap() does not race against a freshly woken sim step.
+  {
+    auto& ui4_bridge =
+        pinyon_shift::native_renderer::ui4_bridge::Ui4PassiveBridge::Instance();
+    ui4_bridge.SetNativeExecutorReady(
+        pinyon_shift::native_renderer::forzatech_bridge::IsNativeUi4ExecutorReady());
+    if (ui4_bridge.IsCaptureEnabled()) {
+      pinyon_shift::diagnostics::ScopedCpuStageTimer cpu_prof_ui4(
+          pinyon_shift::diagnostics::CpuStage::kUi4Record);
+      const uint32_t ui4_frame = static_cast<uint32_t>(title_emitter_frame);
+      auto ui4_stream = ui4_bridge.recorder().BuildCommandStream(0);
+      ui4_stream.frame_index = ui4_frame;
+      (void)pinyon_shift::native_renderer::forzatech_bridge::SubmitUi4CommandStream(ui4_stream);
+      ui4_bridge.FlushFrameDump(ui4_frame);
+      if (ui4_bridge.IsNativeElideEnabled() && (ui4_frame % 120u) == 0u) {
+        REXLOG_INFO("Ui4Elide (frame={}): elided={} submitted={}", ui4_frame,
+                    ui4_bridge.xenos_ui4_draws_elided(),
+                    ui4_bridge.xenos_ui4_draws_submitted());
+      }
+      ui4_bridge.recorder().ResetFrame(ui4_frame + 1u);
+    }
+  }
   pinyon_shift::native_renderer::forzatech_bridge::ObserveVdSwap(title_emitter_frame);
   PinyonShiftNoteTitleSwap();
 }

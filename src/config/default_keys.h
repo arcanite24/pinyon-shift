@@ -97,5 +97,8 @@ inline constexpr std::string_view kQuitKeys = "";
 // Your music (#420): next and previous track while it plays.
 inline constexpr std::string_view kMusicNextKeys = "F9";
 inline constexpr std::string_view kMusicPreviousKeys = "Shift+F9";
+// CPU Profiler Mode: live per-stage breakdown & spike report dump.
+inline constexpr std::string_view kCpuProfilerKeys = "Shift+F3";
+inline constexpr std::string_view kCpuProfilerDumpKeys = "Ctrl+Shift+F3";
 
 }  // namespace pinyon_shift::config

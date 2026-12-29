@@ -1,8 +1,12 @@
 #include "ui/debug_hud_panel.h"
 
+#include "diagnostics/session_recorder.h"
+
+#include "diagnostics/cpu_profiler.h"
 #include "diagnostics/frame_profiler.h"
 #include "native_audio/forzatech_audio_bridge.h"
 #include "native_renderer/forzatech_bridge/forzatech_bridge.h"
+#include "ui/cpu_profiler_overlay.h"
 #include "ui/host_style.h"
 
 #include <algorithm>
@@ -431,6 +435,14 @@ class DebugHudState {
       ImGui::EndChild();
       ImGui::EndTabItem();
     }
+    if (ImGui::BeginTabItem("CPU Prof###t_cp")) {
+      ImGui::BeginChild("##cp_scroll", ImVec2(0.0f, std::min(tab_max_h, 380.0f)), false);
+      diagnostics::CpuProfilerSummary cp{};
+      diagnostics::GetCpuProfilerSummary(cp);
+      DrawCpuProfilerPanelContents(cp, /*show_toggle_button=*/true);
+      ImGui::EndChild();
+      ImGui::EndTabItem();
+    }
     if (ImGui::BeginTabItem("Hitches###t_hi")) {
       ImGui::BeginChild("##hi_scroll", ImVec2(0.0f, std::min(tab_max_h, 340.0f)), false);
       DrawHitchesTab(prof);
@@ -843,6 +855,31 @@ class DebugHudState {
     if (ImGui::Button("Capture Pair (F12)###ctl_cp") && cbs.capture_dual_pair) {
       cbs.capture_dual_pair();
     }
+    const bool cp_on = diagnostics::IsCpuProfilerEnabled();
+    if (cp_on) ImGui::PushStyleColor(ImGuiCol_Button, ColorVec4(42, 146, 92));
+    if (ImGui::SmallButton(cp_on ? "CPU Profiler: ON (Shift+F3)###ctl_cp_on"
+                                 : "CPU Profiler: OFF (Shift+F3)###ctl_cp_on")) {
+      diagnostics::ToggleCpuProfiler();
+    }
+    if (cp_on) ImGui::PopStyleColor();
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Dump CPU Report###ctl_cp_dmp")) {
+      diagnostics::RequestCpuProfilerDump("manual");
+    }
+    const auto sess = diagnostics::GetPlaytestSessionStatus();
+    if (sess.active) {
+      ImGui::TextColored(ColorVec4(255, 92, 72),
+                         "REC %02d:%02d | %u BMs | %u missing | %u hitches",
+                         int(sess.elapsed_s) / 60, int(sess.elapsed_s) % 60, sess.bookmark_count,
+                         sess.missing_unique, sess.hitch_count);
+      if (ImGui::SmallButton("Deep RE (Shift+F12)###ctl_deep") && cbs.capture_deep_pair) {
+        cbs.capture_deep_pair();
+      }
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Audio 10s (F11)###ctl_aud10") && cbs.capture_audio_clip) {
+        cbs.capture_audio_clip();
+      }
+    }
 
     ImGui::Separator();
     ImGui::TextColored(ColorVec4(152, 166, 188), "Compare Mode:");
@@ -879,9 +916,9 @@ class DebugHudState {
     ImGui::Separator();
     ImGui::TextColored(ColorVec4(152, 166, 188), "Native Quality Preset:");
     const std::string cur_q = rex::cvar::GetFlagByName("pinyon_shift_native_renderer_quality");
-    static constexpr const char* kQLabels[] = {"Retail", "Low", "Med", "High", "Ultra"};
-    static constexpr const char* kQVals[] = {"4", "0", "1", "2", "3"};
-    for (int i = 0; i < 5; ++i) {
+    static constexpr const char* kQLabels[] = {"Retail", "Low", "Med", "High", "Ultra", "Next-Gen", "Custom"};
+    static constexpr const char* kQVals[] = {"4", "0", "1", "2", "3", "6", "5"};
+    for (int i = 0; i < 7; ++i) {
       if (i > 0) ImGui::SameLine();
       const bool active = (cur_q == kQVals[i]);
       if (active) ImGui::PushStyleColor(ImGuiCol_Button, ColorVec4(42, 146, 92));
@@ -891,6 +928,45 @@ class DebugHudState {
         rex::cvar::SetFlagByName("pinyon_shift_native_renderer_quality", kQVals[i]);
       }
       if (active) ImGui::PopStyleColor();
+    }
+
+    if (cur_q == "6" || cur_q == "5") {
+      ImGui::TextColored(ColorVec4(152, 166, 188), "Weather Preset:");
+      const std::string cur_wp = rex::cvar::GetFlagByName("pinyon_shift_native_weather_preset");
+      static constexpr const char* kWpLabels[] = {"Dry", "Dyn", "Ovrcst", "Rain", "Storm"};
+      static constexpr const char* kWpVals[] = {"0", "1", "2", "3", "4"};
+      for (int i = 0; i < 5; ++i) {
+        ImGui::SameLine();
+        const bool active = (cur_wp == kWpVals[i]) || (i == 1 && cur_wp.empty());
+        if (active) ImGui::PushStyleColor(ImGuiCol_Button, ColorVec4(42, 146, 92));
+        char label[32];
+        std::snprintf(label, sizeof(label), "%s###nwp_%d", kWpLabels[i], i);
+        if (ImGui::SmallButton(label)) {
+          rex::cvar::SetFlagByName("pinyon_shift_native_weather_preset", kWpVals[i]);
+        }
+        if (active) ImGui::PopStyleColor();
+      }
+      float wet_ov = -1.0f;
+      const std::string ws = rex::cvar::GetFlagByName("pinyon_shift_native_wetness_override");
+      if (!ws.empty()) {
+        try {
+          wet_ov = std::clamp(std::stof(ws), -1.0f, 1.0f);
+        } catch (...) {
+        }
+      }
+      const bool auto_wet = (wet_ov < 0.0f);
+      if (ImGui::SmallButton(auto_wet ? "Wet:Auto###nwet_auto" : "Reset Auto###nwet_auto")) {
+        rex::cvar::SetFlagByName("pinyon_shift_native_wetness_override", "-1.0");
+      }
+      ImGui::SameLine();
+      float wet_ui = auto_wet ? 0.0f : wet_ov;
+      ImGui::SetNextItemWidth(170.0f);
+      if (ImGui::SliderFloat("Wetness###nwet_sl", &wet_ui, 0.0f, 1.0f,
+                             auto_wet ? "Auto" : "%.0f%%")) {
+        char buf[24];
+        std::snprintf(buf, sizeof(buf), "%.2f", wet_ui);
+        rex::cvar::SetFlagByName("pinyon_shift_native_wetness_override", buf);
+      }
     }
 
     ImGui::TextColored(ColorVec4(152, 166, 188), "Native MSAA:");

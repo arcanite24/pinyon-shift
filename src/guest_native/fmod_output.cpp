@@ -62,6 +62,7 @@
 #include <rex/system/xmemory.h>
 
 #include "fh1_guest_address.h"
+#include "diagnostics/pcm_ring_buffer.h"
 #include "guest_native/guest_native.h"
 #include "pinyon_shift_diagnostics.h"
 
@@ -238,6 +239,10 @@ struct State {
   NativeFmvAudioFn native_engine_fn = nullptr;
   void* native_engine_user = nullptr;
   std::atomic<bool> native_engine_active{false};
+
+  // Playtest session recorder: wait-free 10 s guest/Xenos PCM ring (48 kHz stereo).
+  std::atomic<bool> session_xenos_tap_enabled{false};
+  diagnostics::LockFreePcmRing session_xenos_ring{480000u, kOutputRate};
 };
 
 State& S() {
@@ -790,11 +795,17 @@ class FmodFrameSource final : public rex::audio::HostFrameSource {
         const float fade_step = want_engine ? 0.5f : -0.5f;  // 2 blocks = 512 samples (10.6 ms)
         const float fade_end = std::clamp(fade_start + fade_step, 0.0f, 1.0f);
         if (got_engine && fade_start >= 1.0f && fade_end >= 1.0f) {
+          if (s.session_xenos_tap_enabled.load(std::memory_order_relaxed)) {
+            ReadBlock(s.host_counter.load(std::memory_order_relaxed), frame, true);
+            s.session_xenos_ring.PushPlanarBe(frame, frame + kBlock, kBlock);
+          }
           if (IsGuestVoPassthroughActive()) {
             // Guest categories 0..16 (cars/tyres/wind/ambience/music) are muted on
             // CAudioThread, leaving pure retail GameUI/321 Countdown/VO/SatNav/DJ
             // categories (17..20) to sum cleanly with Shift Engine native driving audio.
-            ReadBlock(s.host_counter.load(std::memory_order_relaxed), frame, true);
+            if (!s.session_xenos_tap_enabled.load(std::memory_order_relaxed)) {
+              ReadBlock(s.host_counter.load(std::memory_order_relaxed), frame, true);
+            }
             for (uint32_t i = 0; i < kBlock; ++i) {
               const float fl = std::clamp(Float(frame[i]) + eng_lr[i * 2u], -1.0f, 1.0f);
               const float fr = std::clamp(Float(frame[kBlock + i]) + eng_lr[i * 2u + 1u], -1.0f, 1.0f);
@@ -814,6 +825,9 @@ class FmodFrameSource final : public rex::audio::HostFrameSource {
           s.host_counter.fetch_add(kBlock, std::memory_order_acq_rel);
         } else {
           ReadBlock(s.host_counter.load(std::memory_order_relaxed), frame, true);
+          if (s.session_xenos_tap_enabled.load(std::memory_order_relaxed)) {
+            s.session_xenos_ring.PushPlanarBe(frame, frame + kBlock, kBlock);
+          }
           if (got_engine && (fade_start > 0.0f || fade_end > 0.0f)) {
             const float inv_n = 1.0f / float(kBlock);
             for (uint32_t i = 0; i < kBlock; ++i) {
@@ -865,6 +879,9 @@ class FmodFrameSource final : public rex::audio::HostFrameSource {
   }
 
   void ObserveGuestFrame(const uint32_t* frame) override {
+    if (S().session_xenos_tap_enabled.load(std::memory_order_relaxed)) {
+      S().session_xenos_ring.PushPlanarBe(frame, frame + kBlock, kBlock);
+    }
     std::lock_guard lock(shadow_mutex_);
     if (!shadow_pending_) return;
     shadow_pending_ = false;
@@ -1195,6 +1212,23 @@ void SetNativeAudioEngineSource(NativeFmvAudioFn fn, void* user) {
 
 bool IsNativeAudioEngineActive() {
   return S().native_engine_active.load(std::memory_order_acquire);
+}
+
+void SetSessionXenosAudioTapEnabled(bool enabled) {
+  State& s = S();
+  if (enabled && !s.session_xenos_tap_enabled.load(std::memory_order_acquire)) {
+    s.session_xenos_ring.Reset();
+  }
+  s.session_xenos_tap_enabled.store(enabled, std::memory_order_release);
+}
+
+bool IsSessionXenosAudioTapActive() {
+  return S().session_xenos_tap_enabled.load(std::memory_order_acquire);
+}
+
+uint32_t CopyRecentXenosPcm(float* out_interleaved_lr, uint32_t max_frames,
+                            uint32_t* out_sample_rate) {
+  return S().session_xenos_ring.CopyRecent(out_interleaved_lr, max_frames, out_sample_rate);
 }
 
 }  // namespace pinyon_shift::guest_native

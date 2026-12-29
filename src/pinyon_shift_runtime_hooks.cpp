@@ -49,6 +49,7 @@
 #include <rex/ui/upscaler.h>
 
 #include "pinyon_shift_diagnostics.h"
+#include "diagnostics/cpu_profiler.h"
 #include "head_tracking/head_tracking.h"
 #include "fh1_guest_address.h"
 #include "camera_tuning.h"
@@ -57,6 +58,7 @@
 #include "auto_start.h"
 #include "guest_native/loading_screen.h"
 #include "guest_native/render_profile.h"
+#include "native_renderer/forzatech_bridge/bridge_view_policy.h"
 #include "pinyon_shift_runtime_hooks.h"
 #include "cheats.h"
 #include "achievements/achievement_progress.h"
@@ -202,7 +204,7 @@ REXCVAR_DEFINE_BOOL(pinyon_shift_release_late_swaps, true, "Pinyon Shift",
                     "the next guest vblank (4.17 ms later at the 120 limit); frames on time "
                     "keep their vblank alignment")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_BOOL(disable_motion_blur, true, "Pinyon Shift",
+REXCVAR_DEFINE_BOOL(disable_motion_blur, false, "Pinyon Shift",
                     "Disable Forza Horizon motion blur");
 REXCVAR_DEFINE_BOOL(disable_bloom, true, "Pinyon Shift",
                     "Disable Forza Horizon bloom contribution");
@@ -5171,6 +5173,8 @@ constexpr std::string_view kRestrictionsViewJoins =
 // Runs one statement through the title's database object; returns the first
 // row's first column as an integer when the statement yields a row.
 static std::optional<uint32_t> RunGameSql(uint32_t database, std::string_view sql) {
+  pinyon_shift::diagnostics::ScopedCpuStageTimer cpu_prof_sql(
+      pinyon_shift::diagnostics::CpuStage::kSqlQuery);
   auto method = [](uint32_t object, uint32_t offset) {
     if (!PinyonShiftGuestRangeReadable(object, 4)) return 0u;
     const auto methods = LoadGuestU32(object);
@@ -5265,6 +5269,21 @@ static void AfterRestrictionsView(uint32_t database, uint32_t text) {
 }
 void PinyonShiftTraceDlcSqlPrepare(PPCRegister& r3, PPCRegister& r15, PPCRegister& r30) {
   static std::atomic<uint32_t> count{};
+  if (pinyon_shift::diagnostics::IsCpuProfilerEnabled()) {
+    pinyon_shift::diagnostics::RecordCpuSqlQueryCall();
+    thread_local int64_t prev_prepare_ns = 0;
+    const int64_t now_ns = pinyon_shift::diagnostics::CpuProfilerSteadyNowNs();
+    if (prev_prepare_ns > 0) {
+      const int64_t delta_ns = now_ns - prev_prepare_ns;
+      // Same-thread consecutive SQLite prepares within 500 ms charge the prior
+      // statement's step/finalize wall-clock duration without false idle gaps.
+      if (delta_ns > 0 && delta_ns < 500'000'000ll) {
+        pinyon_shift::diagnostics::AddCpuStageNs(
+            pinyon_shift::diagnostics::CpuStage::kSqlQuery, delta_ns);
+      }
+    }
+    prev_prepare_ns = now_ns;
+  }
   if (REXCVAR_GET(pinyon_shift_game_db_indexes)) AfterRestrictionsView(r15.u32, r30.u32);
   if (REXCVAR_GET(pinyon_shift_sql_profile)) ProfileSqlPrepare(r30.u32);
   if (!DlcSqlTraceEnabled()) return;
@@ -5922,7 +5941,12 @@ void PinyonShiftTraceFrameTelemetry(PPCRegister& r28, PPCRegister& r31) {
     thread_local int64_t title_cpu_ns = 0;
     const int64_t cpu_ns = rex::perf::CurrentThreadCpuTimeNs();
     if (title_cpu_ns && cpu_ns >= title_cpu_ns) {
-      PERF_counter_add(kFh1TitleThreadCpuTimeNs, cpu_ns - title_cpu_ns);
+      const int64_t delta_ns = cpu_ns - title_cpu_ns;
+      PERF_counter_add(kFh1TitleThreadCpuTimeNs, delta_ns);
+      if (pinyon_shift::diagnostics::IsCpuProfilerEnabled()) {
+        pinyon_shift::diagnostics::AddCpuStageNs(
+            pinyon_shift::diagnostics::CpuStage::kSimStep, delta_ns);
+      }
     }
     title_cpu_ns = cpu_ns;
   }
@@ -6593,6 +6617,94 @@ static void PinyonShiftApplyCredits() {
   });
 }
 
+// Samples TU4 racecentral "NEW" badge state (CMapRenderProfileLayerCareerIcon::vt[+28],
+// sub_82A682A8 Branch 3) on the guest thread so CaptureGuestScene reads a lock-free atomic
+// without calling guest vtables from the render thread.
+static void PinyonShiftSampleRaceCentralNew() {
+  static std::atomic<bool> queued{false};
+  static std::atomic<uint32_t> wait_frames{0};
+  if (queued.load(std::memory_order_acquire)) return;
+  if (wait_frames.load(std::memory_order_relaxed) > 0u) {
+    wait_frames.fetch_sub(1u, std::memory_order_relaxed);
+    return;
+  }
+  wait_frames.store(30u, std::memory_order_relaxed);
+  queued.store(true, std::memory_order_release);
+  pinyon_shift::mod::EnqueueHostGuestTask([] {
+    constexpr uint32_t kUsersHolder = 0x833F4A80u;
+    constexpr uint32_t kGameHolder = 0x833CAAE4u;
+    constexpr uint32_t kRaceCentralNewCheck = 0x824AC908u;
+    constexpr uint32_t kRaceCentralFallbackObj = 0x824B9718u;
+    auto clear_and_exit = []() {
+      queued.store(false, std::memory_order_release);
+    };
+    if (!PinyonShiftGuestRangeReadable(kUsersHolder, 4u) ||
+        !PinyonShiftGuestRangeReadable(kGameHolder, 4u)) {
+      clear_and_exit();
+      return;
+    }
+    const uint32_t users = LoadGuestU32(kUsersHolder);
+    const uint32_t game = LoadGuestU32(kGameHolder);
+    const bool users_valid = (users != 0u) && PinyonShiftGuestRangeReadable(users + 40u, 4u);
+    const uint32_t user_state = users_valid ? LoadGuestU32(users + 40u) : 0u;
+    bool resume_flag88_set = false;
+    bool fallback_ok = false;
+    int32_t fallback_count = 0;
+    bool sampled = false;
+    if (users_valid && user_state == 2u && game != 0u &&
+        PinyonShiftGuestRangeReadable(game + 124u, 4u) &&
+        PinyonShiftGuestRangeReadable(game + 108u, 4u)) {
+      const uint32_t session = LoadGuestU32(game + 124u);
+      const uint32_t user = LoadGuestU32(game + 108u);
+      if (session == 0u || !PinyonShiftGuestRangeReadable(session + 56u, 4u) || user == 0u) {
+        clear_and_exit();
+        return;
+      }
+      const uint32_t raw_flag = pinyon_shift::mod::CallGuest(kRaceCentralNewCheck, {game});
+      const bool flag_new = (raw_flag & 0xFFu) != 0u;
+      resume_flag88_set = !flag_new;
+      if (!flag_new) {
+        const uint32_t obj = pinyon_shift::mod::CallGuest(kRaceCentralFallbackObj, {game});
+        if (obj != 0u && PinyonShiftGuestRangeReadable(obj, 4u)) {
+          const uint32_t vt = LoadGuestU32(obj);
+          if (vt != 0u && PinyonShiftGuestRangeReadable(vt + 40u, 4u)) {
+            const uint32_t fn = LoadGuestU32(vt + 40u);
+            auto* ks = rex::system::kernel_state();
+            auto* mem = ks ? ks->memory() : nullptr;
+            static uint32_t count_scratch = 0u;
+            if (fn != 0u && mem && count_scratch == 0u) {
+              count_scratch = mem->SystemHeapAlloc(16u, 16u);
+            }
+            if (fn != 0u && mem && count_scratch != 0u) {
+              auto* count_host = mem->virtual_membase() + count_scratch;
+              std::memset(count_host, 0, 4u);
+              const uint32_t ok = pinyon_shift::mod::CallGuest(fn, {obj, count_scratch});
+              if ((ok & 0xFFu) != 0u) {
+                uint32_t be_val = 0u;
+                std::memcpy(&be_val, count_host, 4u);
+                fallback_count = int32_t(rex::byte_swap(be_val));
+                fallback_ok = true;
+              }
+            }
+          }
+        }
+      }
+      sampled = true;
+    } else if (users_valid && user_state != 2u) {
+      sampled = true;
+    }
+    if (sampled) {
+      const bool is_new =
+          pinyon_shift::native_renderer::forzatech_bridge::ShouldMarkRaceCentralNew(
+              users_valid, user_state, /*profile_known=*/true, resume_flag88_set, fallback_ok,
+              fallback_count);
+      pinyon_shift::native_renderer::forzatech_bridge::PublishGuestRaceCentralNewState(true,
+                                                                                       is_new);
+    }
+    clear_and_exit();
+  });
+}
+
 namespace {
 // A guest site that advances some state by a constant step per call, written
 // for the console's 30 updates a second. Here updates come as often as the
@@ -7122,6 +7234,7 @@ void PinyonShiftObserveSimulationDelta(PPCRegister& f31) {
   PinyonShiftApplyFreeCamera();
   PinyonShiftApplyCameraEditor();
   PinyonShiftApplyCredits();
+  PinyonShiftSampleRaceCentralNew();
   PROFILE_SIMULATION_TIME_NS(
       static_cast<int64_t>(std::llround(seconds * 1'000'000'000.0)));
 }

@@ -40,6 +40,7 @@
 #include <rex/ppc/func.h>
 #include <rex/system/xmemory.h>
 
+#include "diagnostics/cpu_profiler.h"
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
 
@@ -240,8 +241,12 @@ bool Gate(PPCContext& ctx, uint8_t* base) {
 #else
         __imp__sub_8249BE98(ctx, base);
 #endif
-        ApplyGuestCategoryIsolation(ctx, base, true);
-        g_guest_vo_passthrough.store(true, std::memory_order_release);
+        // During session recording, keep guest FMOD categories 0..16 unmuted so the
+        // wait-free Xenos PCM ring records the full retail mix for paired diff-audio.py;
+        // clearing g_guest_vo_passthrough keeps speaker output pure Native (no doubling).
+        const bool keep_full_xenos_tap = IsSessionXenosAudioTapActive();
+        ApplyGuestCategoryIsolation(ctx, base, !keep_full_xenos_tap);
+        g_guest_vo_passthrough.store(!keep_full_xenos_tap, std::memory_order_release);
         g_last_native_audio_on_thread = true;
         return true;
       }
@@ -278,8 +283,11 @@ bool Gate(PPCContext& ctx, uint8_t* base) {
 #else
       __imp__sub_8249BE98(ctx, base);
 #endif
-      ApplyGuestCategoryIsolation(ctx, base, true);
-      g_guest_vo_passthrough.store(true, std::memory_order_release);
+      // Keep guest FMOD categories 0..16 unmuted in shadow tap mode during -RecordSession
+      // while suppressing guest speaker passthrough (pure Native output).
+      const bool keep_full_xenos_tap = IsSessionXenosAudioTapActive();
+      ApplyGuestCategoryIsolation(ctx, base, !keep_full_xenos_tap);
+      g_guest_vo_passthrough.store(!keep_full_xenos_tap, std::memory_order_release);
       g_last_native_audio_on_thread = true;
       return true;
     }
@@ -316,6 +324,8 @@ size_t TimedWritten(const PPCContext& ctx, uint8_t* /*base*/, GuestRange* ranges
       .enabled = Enabled,                                                                   \
       .native = Gate<index>,                                                                \
       .written = written_fn,                                                                \
+      .verify = nullptr,                                                                    \
+      .cpu_prof_stage = static_cast<uint8_t>(diagnostics::CpuStage::kAudioUpdate) + 1u,     \
   };
 
 PINYON_AUDIO_REPLACEMENT(car_models_replacement, 0, "audio.update_rate.car_models", 0x82BB9CD8u,

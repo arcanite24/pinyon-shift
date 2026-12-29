@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "diagnostics/session_event.h"
+
 namespace rex::input {
 class InputSystem;
 }
@@ -105,6 +107,7 @@ void Uninstall();
 // Called once per rendered frame from forzatech_bridge::ObserveVdSwap / CaptureGuestScene.
 void UpdateFromGuestScene(const DrivingAudioInput& input);
 void NotifyNotDriving();
+void TriggerUiCue(uint32_t cue);  // 0=Accept, 1=Cancel, 2=Move, 3=Error, 4=MenuOpen
 void PlayUiEvent(const char* play_name, const char* scene = nullptr, float gain = 1.0f);
 void TriggerVo(const char* trigger_id, bool interrupt = false, int32_t variant = -1);
 void TriggerCollision(float rel_speed_mps, const float pos[3], bool is_car_on_car, bool is_break,
@@ -153,5 +156,13 @@ void PressRadioFromUi(int dir);
 
 bool IsReady();
 bool IsActive();
+
+// Audio ABI v10+ playtest session recording & 10 s stereo PCM ringbuffer.
+uint32_t GetAudioAbiVersion();
+void SetAudioSessionRecordingEnabled(bool enabled);
+uint32_t CopyRecentNativePcm(float* out_interleaved_lr, uint32_t max_frames,
+                             uint32_t* out_sample_rate);
+uint32_t DrainAudioMissingEvents(std::vector<diagnostics::SessionMissingEvent>& out,
+                                   uint32_t max_events = 512u);
 
 }  // namespace pinyon_shift::native_audio::forzatech_audio_bridge

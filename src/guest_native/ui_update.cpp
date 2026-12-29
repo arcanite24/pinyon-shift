@@ -31,14 +31,17 @@
 #include <cstdint>
 
 #include <rex/cvar.h>
+#include <rex/input/input_system.h>
 #include <rex/platform.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/func.h>
 
+#include "diagnostics/cpu_profiler.h"
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
 #include "guest_native/render_profile.h"
 #include "native_renderer/forzatech_bridge/forzatech_bridge.h"
+#include "native_renderer/ui4_bridge/ui4_passive_hooks.h"
 #include "pinyon_shift_runtime_hooks.h"
 
 REXCVAR_DEFINE_UINT32(pinyon_shift_ui_update_interval,
@@ -48,7 +51,7 @@ REXCVAR_DEFINE_UINT32(pinyon_shift_ui_update_interval,
                       "still draw every frame (#1071; 1 = every frame)")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_UINT32(pinyon_shift_ui_update_max_hz,
-                      REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID ? 30 : 60, "Pinyon Shift",
+                      REX_PLATFORM_ANDROID ? 60 : (REX_PLATFORM_LINUX ? 30 : 0), "Pinyon Shift",
                       "Cap CUserInterface4 per-frame update rate in Hz when running at high "
                       "frame rates (0 = uncapped; e.g. 60 runs UI at 60 Hz when driving at "
                       "120 fps without affecting 60 fps or 30 fps play)")
@@ -81,6 +84,7 @@ struct State {
   uint32_t ui_object = 0;
   uint32_t skipped = 0;
   double carried = 0.0;
+  uint16_t last_buttons = 0u;
   // Controls submitted during the last full update, and the one running.
   std::array<uint32_t, kMaxControls> controls{};
   size_t control_count = 0;
@@ -106,22 +110,51 @@ bool UiUpdateNative(PPCContext& ctx, uint8_t* base) {
   const uint32_t explicit_interval = Interval();
   const uint32_t max_hz = MaxHz();
   const double dt = ctx.f1.f64;
+  uint16_t cur_buttons = 0u;
+  if (auto* input = rex::input::InputSystem::Live()) {
+    rex::input::X_INPUT_STATE st{};
+    if (input->GetState(0u, &st) == 0u) {
+      cur_buttons |= static_cast<uint16_t>(st.gamepad.buttons);
+    }
+    for (uint32_t port = 0u; port < 4u; ++port) {
+      rex::input::X_INPUT_STATE pad{};
+      if (input->GetHostPadState(port, &pad) == 0u) {
+        cur_buttons |= static_cast<uint16_t>(pad.gamepad.buttons);
+      }
+    }
+  }
+  const bool button_activity = (cur_buttons != state.last_buttons);
+  state.last_buttons = cur_buttons;
+  const bool pure_driving =
+      pinyon_shift::native_renderer::forzatech_bridge::IsNativePureDrivingActive();
   const bool stage4_hud =
       pinyon_shift::native_renderer::forzatech_bridge::IsNativeFullBypassActive();
+  const bool native_ui4_elide =
+      pinyon_shift::native_renderer::ui4_bridge::Ui4PassiveBridge::Instance()
+          .IsNativeElideEnabled();
   // Determine whether this frame should skip the full UI4 tree walk:
-  // during Stage 4 native driving HUD bypass, throttle UI4 updates to ~20 Hz
-  // (keeping button input and modal transitions responsive while skipping
-  // minimap custom-renderer submissions); otherwise apply explicit interval or
-  // max_hz rate capping.
+  // Only allow skipping during pure driving with no controller button edge so menus
+  // (Garage Upgrades, Autoshow, Pause, Map, Pre-Race) never drop rising-edge inputs,
+  // and desktop max_hz=0 runs smoothly every frame without Period-3 CPU sawtooth.
   bool should_skip = false;
-  if (stage4_hud && !PinyonShiftIsNarrowView() && dt > 0.0 && dt < 0.05) {
+  if (native_ui4_elide) {
+    if (pure_driving && !PinyonShiftIsNarrowView() && !button_activity) {
+      if (explicit_interval > 1) {
+        should_skip = (state.skipped + 1) < explicit_interval;
+      } else if (max_hz > 0 && dt > 0.0 && dt < 0.05) {
+        const double min_period = 0.92 / double(max_hz);
+        should_skip = (state.carried + dt) < min_period && state.skipped < 7;
+      }
+    }
+  } else if (stage4_hud && pure_driving && !PinyonShiftIsNarrowView() && !button_activity &&
+             dt > 0.0 && dt < 0.05) {
     // During Stage 4 native driving HUD, keep guest UI4 tree walk at ~60 Hz
     // (<= 16 ms steps so Anark prompt Hide/Show timelines and [X] event activations
     // never miss a callback or hit CUserInterface4::Update's max_dt clamp, while
     // CustomRendererNative still skips minimap Xenos submissions).
     // Allow up to 7 skips so unlocked 250-500 FPS stays smoothly at ~60 Hz instead of bursting every 5th frame.
     should_skip = (state.carried + dt) < 0.015 && state.skipped < 7;
-  } else if (state.control_count != 0) {
+  } else if (state.control_count != 0 && !button_activity) {
     if (explicit_interval > 1) {
       should_skip = (state.skipped + 1) < explicit_interval;
     } else if (max_hz > 0 && !PinyonShiftIsNarrowView() && dt > 0.0 && dt < 0.05) {
@@ -159,8 +192,10 @@ bool CustomRendererNative(PPCContext& ctx, uint8_t* /*base*/) {
     for (size_t i = 0; i < state.recording_count; ++i) seen |= state.recording[i] == control;
     if (!seen) state.recording[state.recording_count++] = control;
   }
-  if (pinyon_shift::native_renderer::forzatech_bridge::IsNativeFullBypassActive()) {
-    return true;  // Stage 4 native minimap owns HUD; skip guest CCustomRendererCtrl submit.
+  if (pinyon_shift::native_renderer::forzatech_bridge::IsNativeFullBypassActive() &&
+      !pinyon_shift::native_renderer::ui4_bridge::Ui4PassiveBridge::Instance()
+           .IsNativeElideEnabled()) {
+    return true;  // Stage 4 legacy minimap owns HUD; skip guest CCustomRendererCtrl submit.
   }
   return false;  // the original submits
 }
@@ -174,6 +209,8 @@ Replacement ui_update_replacement = {
     .enabled = Enabled,
     .native = UiUpdateNative,
     .written = nullptr,
+    .verify = nullptr,
+    .cpu_prof_stage = static_cast<uint8_t>(diagnostics::CpuStage::kUiUpdate) + 1u,
 };
 
 Replacement custom_renderer_replacement = {
@@ -185,6 +222,8 @@ Replacement custom_renderer_replacement = {
     .enabled = Enabled,
     .native = CustomRendererNative,
     .written = nullptr,
+    .verify = nullptr,
+    .cpu_prof_stage = static_cast<uint8_t>(diagnostics::CpuStage::kUiUpdate) + 1u,
 };
 
 }  // namespace

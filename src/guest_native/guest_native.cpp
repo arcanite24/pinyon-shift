@@ -11,6 +11,7 @@
 #include <rex/cvar.h>
 #include <rex/system/xmemory.h>
 
+#include "diagnostics/cpu_profiler.h"
 #include "pinyon_shift_diagnostics.h"
 
 REXCVAR_DEFINE_BOOL(pinyon_shift_guest_native, true, "Pinyon Shift",
@@ -226,6 +227,20 @@ size_t CheckAllGuestCode(uint8_t* base) {
 }
 
 void Dispatch(Replacement& replacement, PPCFunc* original, PPCContext& ctx, uint8_t* base) {
+  const bool prof_active =
+      (replacement.cpu_prof_stage != 0u) && diagnostics::IsCpuProfilerEnabled();
+  const int64_t prof_t0 = prof_active ? diagnostics::CpuProfilerSteadyNowNs() : 0;
+  struct ScopedDispatchTimer {
+    uint8_t stage_tag;
+    int64_t t0;
+    ~ScopedDispatchTimer() noexcept {
+      if (stage_tag != 0u) {
+        diagnostics::AddCpuStageNs(static_cast<diagnostics::CpuStage>(stage_tag - 1u),
+                                   diagnostics::CpuProfilerSteadyNowNs() - t0);
+      }
+    }
+  } prof_guard{prof_active ? replacement.cpu_prof_stage : uint8_t(0u), prof_t0};
+
   if (!REXCVAR_GET(pinyon_shift_guest_native) || !replacement.enabled() ||
       !CheckGuestCode(replacement, base)) {
     replacement.stats.original.fetch_add(1, std::memory_order_relaxed);

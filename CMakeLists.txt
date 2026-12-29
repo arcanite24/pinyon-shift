@@ -47,6 +47,7 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/fh1_render_test.cpp
     src/pinyon_shift_app.cpp
     src/pinyon_shift_diagnostics.cpp
+    src/diagnostics/cpu_profiler.cpp
     src/diagnostics/frame_profiler.cpp
     src/pinyon_shift_runtime_hooks.cpp
     src/save_backups.cpp
@@ -78,6 +79,7 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/guest_native/audio_update.cpp
     src/guest_native/fmod_reverb.cpp
     src/guest_native/scene_cull.cpp
+    src/guest_native/ui4_passive_ppc_hooks.cpp
     src/guest_native/fmod_output.cpp
     src/guest_native/reference_verify.cpp
     src/guest_native/region_oracle.cpp
@@ -96,13 +98,18 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/ui/hostui/host_ui.cpp
     src/ui/hostui/menu.cpp
     src/ui/hostui/pad_glyphs.cpp
+    src/ui/hostui/ui4_menu_renderer.cpp
+    src/ui/hostui/ui4_scene_loader.cpp
     src/ui/hostui/vector_font.cpp
     src/ui/hostui/xds_texture.cpp
     src/ui/settings_menu.cpp
     src/ui/music.cpp
     src/ui/photo_export.cpp
     src/ui/bug_report_capture.cpp
+    src/ui/cpu_profiler_overlay.cpp
     src/ui/debug_hud_panel.cpp
+    src/ui/session_overlay.cpp
+    src/diagnostics/session_recorder.cpp
     src/ui/png_writer.cpp
     src/ui/xam_dialogs.cpp
     src/ui/achievements_menu.cpp
@@ -121,6 +128,13 @@ set(PINYON_SHIFT_HOST_SOURCES
     src/native_audio/forzatech_audio_bridge.cpp
     src/native_renderer/forzatech_bridge/forzatech_bridge.cpp
     src/native_renderer/forzatech_bridge/parity_bundle_writer.cpp
+    src/native_renderer/forzatech_bridge/presentation_showroom.cpp
+    src/native_renderer/ui4_bridge/ui4_texture_registry.cpp
+    src/native_renderer/ui4_bridge/ui4_profile_thumbnail.cpp
+    src/native_renderer/ui4_bridge/ui4_livery_baker.cpp
+    src/native_renderer/ui4_bridge/ui4_thumbnail_writeback.cpp
+    src/native_renderer/ui4_bridge/ui4_command_recorder.cpp
+    src/native_renderer/ui4_bridge/ui4_passive_hooks.cpp
     src/native_renderer/graphics_hooks.cpp
     src/native_renderer/guest_output_renderer.cpp
     src/native_renderer/shader_capture.cpp
@@ -292,6 +306,15 @@ add_executable(pinyon_shift_hostui_tests EXCLUDE_FROM_ALL
 target_include_directories(pinyon_shift_hostui_tests PRIVATE src ${REXSDK_DIR}/include)
 target_link_libraries(pinyon_shift_hostui_tests PRIVATE rex::ui rex::runtime)
 
+add_executable(pinyon_shift_ui4_menu_scene_tests EXCLUDE_FROM_ALL
+    tests/ui/ui4_menu_scene_test.cpp
+    src/ui/hostui/fh1_archive.cpp
+    src/ui/hostui/ui4_scene_loader.cpp
+    src/ui/hostui/xds_texture.cpp
+)
+target_include_directories(pinyon_shift_ui4_menu_scene_tests PRIVATE src ${REXSDK_DIR}/include)
+target_link_libraries(pinyon_shift_ui4_menu_scene_tests PRIVATE rex::ui rex::runtime)
+
 add_executable(pinyon_shift_host_config_tests EXCLUDE_FROM_ALL
     tests/config/host_config_test.cpp
     src/config/host_config.cpp
@@ -353,6 +376,52 @@ add_executable(pinyon_shift_readable_page_cache_tests EXCLUDE_FROM_ALL
 )
 target_include_directories(pinyon_shift_readable_page_cache_tests PRIVATE src)
 
+add_executable(pinyon_shift_cpu_profiler_tests EXCLUDE_FROM_ALL
+    tests/diagnostics/cpu_profiler_test.cpp
+    src/diagnostics/cpu_profiler.cpp
+)
+target_include_directories(pinyon_shift_cpu_profiler_tests PRIVATE src)
+target_link_libraries(pinyon_shift_cpu_profiler_tests PRIVATE rex::runtime)
+
+add_executable(pinyon_shift_session_recorder_tests EXCLUDE_FROM_ALL
+    tests/diagnostics/session_recorder_test.cpp
+    src/diagnostics/session_recorder.cpp
+)
+target_include_directories(pinyon_shift_session_recorder_tests PRIVATE src)
+target_link_libraries(pinyon_shift_session_recorder_tests PRIVATE rex::runtime)
+if(PINYON_SHIFT_HAS_FORZATECH_RENDER)
+    target_include_directories(pinyon_shift_session_recorder_tests PRIVATE
+        "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_render/include")
+    target_compile_definitions(pinyon_shift_session_recorder_tests PRIVATE
+        PINYON_SHIFT_HAS_FORZATECH_RENDER=1)
+endif()
+if(PINYON_SHIFT_HAS_FORZATECH_AUDIO)
+    target_include_directories(pinyon_shift_session_recorder_tests PRIVATE
+        "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_audio/include")
+    target_compile_definitions(pinyon_shift_session_recorder_tests PRIVATE
+        PINYON_SHIFT_HAS_FORZATECH_AUDIO=1)
+endif()
+
+add_executable(pinyon_shift_ui4_bridge_tests EXCLUDE_FROM_ALL
+    tests/native_renderer/ui4_command_recorder_test.cpp
+    src/native_renderer/forzatech_bridge/presentation_showroom.cpp
+    src/native_renderer/ui4_bridge/ui4_texture_registry.cpp
+    src/native_renderer/ui4_bridge/ui4_profile_thumbnail.cpp
+    src/native_renderer/ui4_bridge/ui4_livery_baker.cpp
+    src/native_renderer/ui4_bridge/ui4_thumbnail_writeback.cpp
+    src/native_renderer/ui4_bridge/ui4_command_recorder.cpp
+    src/native_renderer/ui4_bridge/ui4_passive_hooks.cpp
+    src/ui/hostui/xds_texture.cpp
+)
+target_include_directories(pinyon_shift_ui4_bridge_tests PRIVATE src)
+target_link_libraries(pinyon_shift_ui4_bridge_tests PRIVATE rex::runtime rex::ui)
+if(PINYON_SHIFT_HAS_FORZATECH_RENDER)
+    target_include_directories(pinyon_shift_ui4_bridge_tests PRIVATE
+        "${PINYON_SHIFT_FORZATECH_RENDER_SOURCE_DIR}/libs/forzatech_render/include")
+    target_compile_definitions(pinyon_shift_ui4_bridge_tests PRIVATE
+        PINYON_SHIFT_HAS_FORZATECH_RENDER=1)
+endif()
+
 add_executable(pinyon_shift_loading_screen_aspect_tests EXCLUDE_FROM_ALL
     tests/ui/loading_screen_aspect_test.cpp
 )
@@ -385,6 +454,7 @@ add_dependencies(pinyon_shift_host_tests
     pinyon_shift_frame_inspector_input_tests
     pinyon_shift_fh1_shader_pack_tests
     pinyon_shift_hostui_tests
+    pinyon_shift_ui4_menu_scene_tests
     pinyon_shift_host_config_tests
     pinyon_shift_profile_body_tests
     pinyon_shift_car_recovery_tests
@@ -395,6 +465,9 @@ add_dependencies(pinyon_shift_host_tests
     pinyon_shift_overlay_device_tests
     pinyon_shift_fh1_edram_tiles_tests
     pinyon_shift_readable_page_cache_tests
+    pinyon_shift_cpu_profiler_tests
+    pinyon_shift_session_recorder_tests
+    pinyon_shift_ui4_bridge_tests
     pinyon_shift_loading_screen_aspect_tests
     pinyon_shift_head_tracking_tests
     pinyon_shift_pad_chord_tests
