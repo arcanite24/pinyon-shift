@@ -292,6 +292,25 @@ void ApplyHardwarePresetNow(const HardwarePreset& preset, config::HostConfig& co
     rex::cvar::SetFlagByName(name, UnquoteLiteral(literal));
     config.Set(name, literal);
   }
+  // Reset Next-Gen granular overrides back to clean retail defaults so Recommended Defaults
+  // clears any prior Custom/Next-Gen overrides cleanly in both live cvars and config.
+  static constexpr std::pair<const char*, const char*> kNextGenReset[] = {
+      {"pinyon_shift_native_weather", "0"},
+      {"pinyon_shift_native_weather_preset", "1"},
+      {"pinyon_shift_native_wetness_override", "-1.0"},
+      {"pinyon_shift_native_atmosphere", "0"},
+      {"pinyon_shift_native_cloud_shadows", "0"},
+      {"pinyon_shift_native_pbr_ibl", "0"},
+      {"pinyon_shift_native_foliage", "0"},
+      {"pinyon_shift_native_hdr_aa", "0"},
+      {"pinyon_shift_native_bloom_grading", "0"},
+      {"pinyon_shift_native_headlight_shadows", "0"},
+      {"pinyon_shift_native_water", "0"},
+  };
+  for (const auto& [name, literal] : kNextGenReset) {
+    rex::cvar::SetFlagByName(name, literal);
+    config.Set(name, literal);
+  }
   config.Save();
   REXLOG_INFO("HardwareProfile: reset graphics settings to recommended tier '{}'", preset.tier_id);
 }
