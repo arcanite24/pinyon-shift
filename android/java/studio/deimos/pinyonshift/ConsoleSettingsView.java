@@ -67,6 +67,7 @@ final class ConsoleSettingsView extends LinearLayout {
     private Stepper frameGenStepper;
     private Stepper fpsStepper;
     private Stepper driverStepper;
+    private Stepper turboStepper;
 
     ConsoleSettingsView(Context context, LauncherConfig config, Listener listener) {
         super(context);
@@ -101,6 +102,7 @@ final class ConsoleSettingsView extends LinearLayout {
 
         LinearLayout row5 = makePairRow(context);
         driverStepper = addStepper(row5, "GPU Driver", buildDriverOptions(), true);
+        turboStepper = addStepper(row5, "GPU Turbo", buildGpuTurboOptions(), false);
         addView(row5);
 
         addView(LauncherTheme.divider(context, 12, 10));
@@ -261,13 +263,17 @@ final class ConsoleSettingsView extends LinearLayout {
                 config.get("pinyon_shift_native_target_width", "1920"),
                 config.get("pinyon_shift_native_target_height", "1080"));
         selectMatching(scaleStepper, config.get("pinyon_shift_native_render_scale_pct", "100"));
-        String upscalerRaw = config.get("present_effect", "none");
-        if ("bilinear".equalsIgnoreCase(upscalerRaw)) upscalerRaw = "none";
+        String upscalerRaw = config.get("present_effect", "bilinear");
+        if ("none".equalsIgnoreCase(upscalerRaw)) upscalerRaw = "bilinear";
         selectMatching(upscalerStepper, upscalerRaw);
         selectMatching(msaaStepper, config.get("pinyon_shift_native_renderer_msaa", "2"));
         selectMatching(frameGenStepper, config.get("present_frame_generation", "off"));
         selectMatching(fpsStepper, config.get("pinyon_shift_fh1_render_fps_limit", "60"));
-        selectMatching(driverStepper, config.get("android_gpu_driver", "auto"));
+        String driverRaw = config.getOrDefault("android_gpu_driver", "auto");
+        if ("system".equalsIgnoreCase(driverRaw)) driverRaw = "";
+        selectMatching(driverStepper, driverRaw);
+        String defaultTurbo = LauncherConfig.isAirCooledDevice() ? "true" : "false";
+        selectMatching(turboStepper, config.get("android_gpu_turbo", defaultTurbo));
 
         for (Stepper s : steppers) {
             s.root.setEnabled(ready);
@@ -292,7 +298,7 @@ final class ConsoleSettingsView extends LinearLayout {
         int inW = Math.max(320, Math.round(outW * (pct / 100f) / 2f) * 2);
         int inH = Math.max(180, Math.round(outH * (pct / 100f) / 2f) * 2);
         String renderer = LauncherConfig.formatRenderer(config.get("pinyon_shift_native_renderer", "native"));
-        String upscaler = LauncherConfig.formatUpscaler(config.get("present_effect", "none"));
+        String upscaler = LauncherConfig.formatUpscaler(config.get("present_effect", "bilinear"));
         String fg = LauncherConfig.formatFrameGen(config.get("present_frame_generation", "off"));
         String msaaLabel = msaa <= 1 ? "MSAA Off" : (msaa + "x MSAA");
         if ("Xenos (Compat)".equals(renderer)) {
@@ -388,7 +394,7 @@ final class ConsoleSettingsView extends LinearLayout {
 
     private static List<Option> buildUpscalerOptions() {
         List<Option> list = new ArrayList<>();
-        list.add(new Option("Off (Native)", "present_effect", "\"none\""));
+        list.add(new Option("Off (Native)", "present_effect", "\"bilinear\""));
         list.add(new Option("Qualcomm SGSR 2", "present_effect", "\"sgsr2\""));
         list.add(new Option("FSR 3", "present_effect", "\"fsr3\""));
         list.add(new Option("FSR 2", "present_effect", "\"fsr2\""));
@@ -426,10 +432,17 @@ final class ConsoleSettingsView extends LinearLayout {
         String rec = LauncherConfig.recommendedDriver(LauncherConfig.detectAdrenoModel());
         list.add(new Option(rec != null ? "Auto (" + rec + ")" : "Auto",
                 "android_gpu_driver", "\"auto\""));
-        list.add(new Option("System Driver", "android_gpu_driver", "\"system\""));
+        list.add(new Option("System Driver", "android_gpu_driver", "\"\""));
         for (String name : config.installedDrivers()) {
             list.add(new Option(name, "android_gpu_driver", LauncherConfig.quote(name)));
         }
+        return list;
+    }
+
+    private static List<Option> buildGpuTurboOptions() {
+        List<Option> list = new ArrayList<>();
+        list.add(new Option("Off (DVFS)", "android_gpu_turbo", "false"));
+        list.add(new Option("On (Max Clocks)", "android_gpu_turbo", "true"));
         return list;
     }
 }

@@ -1046,6 +1046,24 @@ void PinyonShiftApp::OnPreSetup(rex::RuntimeConfig& config) {
       rex::cvar::SetFlagByName("vulkan_texture_memory_prealloc_mb", "0");
       REXLOG_INFO("Native ForzaTech Android: vulkan_texture_memory_prealloc_mb=0 (Xenos prealloc disabled)");
     }
+    // Native ForzaTech + Zero-Xenos UI4 elision executes 0 Xenos draws; skip compiling 5,000+
+    // unused Xenos AOT pipelines on background CPU cores (45 s of 500% CPU thermal soak on phones).
+    if (!REXCVAR_GET(pinyon_shift_precompile_aot_shaders) &&
+        (!host_config_ || !host_config_->Get("vulkan_aot_pipelines").has_value())) {
+      rex::cvar::SetFlagByName("vulkan_aot_pipelines", "false");
+      REXLOG_INFO("Native ForzaTech Android: vulkan_aot_pipelines=false (Xenos AOT disabled)");
+    }
+    // Pin max GPU turbo clocks by default on air-/fan-cooled handhelds (Odin 2/Portal,
+    // Retroid, AYANEO, RedMagic, etc.), while letting KGSL DVFS scale clocks naturally on
+    // passively cooled phones so they avoid a thermal cliff after ~2 minutes.
+    if (!host_config_ || !host_config_->Get("android_gpu_turbo").has_value()) {
+      const bool air_cooled = pinyon_shift::platform::IsAirCooledAndroidDevice();
+      rex::cvar::SetFlagByName("android_gpu_turbo", air_cooled ? "true" : "false");
+      REXLOG_INFO("Native ForzaTech Android: android_gpu_turbo={} ({})",
+                  air_cooled ? "true" : "false",
+                  air_cooled ? "air-cooled device detected"
+                             : "passively cooled device, KGSL DVFS enabled");
+    }
   }
 #endif
   if (REXCVAR_GET(pinyon_shift_precompile_aot_shaders)) {

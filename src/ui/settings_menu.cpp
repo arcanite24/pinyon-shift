@@ -1063,6 +1063,17 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       }
     }
     rows.push_back(Setting("GPU DRIVER", std::move(drivers)));
+    {
+      MenuRow turbo_row = Setting("GPU TURBO",
+                                  {{"OFF (DVFS)", {{"android_gpu_turbo", "false"}}},
+                                   {"ON (MAX CLOCKS)", {{"android_gpu_turbo", "true"}}}});
+      auto base_adjust = std::move(turbo_row.adjust);
+      turbo_row.adjust = [base = std::move(base_adjust)](int dir) {
+        base(dir);
+        rex::ui::vulkan::SetAndroidGpuTurbo(true);
+      };
+      rows.push_back(std::move(turbo_row));
+    }
     MenuRow import;
     import.label = "IMPORT DRIVER (.ZIP)";
     import.activate = [] { rex::ui::vulkan::CallAndroidActivityMethod("importGpuDriver"); };

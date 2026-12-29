@@ -3522,6 +3522,7 @@ struct WorldAnimProbeCache {
   uint32_t last_anim_mode = 0u;
   uint32_t last_skip_airborne = 0u;
   std::vector<ShiftAnimatedObjectState> cached_anims;
+  std::vector<ShiftAnimBone32> cached_anim_bones;
 };
 
 struct RetailMapPoiCache {
@@ -3580,15 +3581,37 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
             ? (SceneSnapshot::kMaxAnimatedObjects - base_anim)
             : 0u;
     const uint32_t na = uint32_t(std::min<size_t>(cache.cached_anims.size(), room));
+    const uint32_t bone_base = out.anim_bone_count;
+    const uint32_t bone_room =
+        (bone_base < SceneSnapshot::kMaxAnimBones) ? (SceneSnapshot::kMaxAnimBones - bone_base) : 0u;
+    const uint32_t nb = uint32_t(std::min<size_t>(cache.cached_anim_bones.size(), bone_room));
+    if (nb > 0u) {
+      std::memcpy(out.anim_bones + bone_base, cache.cached_anim_bones.data(),
+                  nb * sizeof(ShiftAnimBone32));
+      out.anim_bone_count = bone_base + nb;
+    }
     if (na > 0u) {
       std::memcpy(out.animated_objects + base_anim, cache.cached_anims.data(),
                   na * sizeof(ShiftAnimatedObjectState));
+      for (uint32_t i = 0u; i < na; ++i) {
+        auto& ao = out.animated_objects[base_anim + i];
+        if ((ao.flags & SHIFT_ANIM_OBJ_FLAG_SKINNED) != 0u && ao.bone_count > 0u) {
+          if (uint64_t(ao.bone_offset) + uint64_t(ao.bone_count) <= uint64_t(nb)) {
+            ao.bone_offset = uint16_t(bone_base + ao.bone_offset);
+          } else {
+            ao.flags &= ~SHIFT_ANIM_OBJ_FLAG_SKINNED;
+            ao.bone_offset = 0u;
+            ao.bone_count = 0u;
+          }
+        }
+      }
       out.animated_object_count = base_anim + na;
     }
     return;
   }
 
   const uint32_t anim_base_before = out.animated_object_count;
+  const uint32_t bone_base_before = out.anim_bone_count;
   constexpr double kMaxDist2 = 1100.0 * 1100.0;
   constexpr double kCrowdMaxDist = 420.0;
   constexpr double kCrowdMaxDist2 = kCrowdMaxDist * kCrowdMaxDist;
@@ -3883,17 +3906,50 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
         (out.animated_object_count >= anim_base_before)
             ? (out.animated_object_count - anim_base_before)
             : 0u;
+    const uint32_t added_bones =
+        (out.anim_bone_count >= bone_base_before)
+            ? (out.anim_bone_count - bone_base_before)
+            : 0u;
     cache.cached_anims.assign(out.animated_objects + anim_base_before,
                               out.animated_objects + anim_base_before + added);
+    cache.cached_anim_bones.assign(out.anim_bones + bone_base_before,
+                                   out.anim_bones + bone_base_before + added_bones);
+    for (auto& ao : cache.cached_anims) {
+      if ((ao.flags & SHIFT_ANIM_OBJ_FLAG_SKINNED) != 0u && ao.bone_count > 0u &&
+          ao.bone_offset >= bone_base_before) {
+        ao.bone_offset = uint16_t(ao.bone_offset - bone_base_before);
+      }
+    }
   } else {
     const uint32_t room =
         (anim_base_before < SceneSnapshot::kMaxAnimatedObjects)
             ? (SceneSnapshot::kMaxAnimatedObjects - anim_base_before)
             : 0u;
     const uint32_t na = uint32_t(std::min<size_t>(cache.cached_anims.size(), room));
+    const uint32_t bone_base = out.anim_bone_count;
+    const uint32_t bone_room =
+        (bone_base < SceneSnapshot::kMaxAnimBones) ? (SceneSnapshot::kMaxAnimBones - bone_base) : 0u;
+    const uint32_t nb = uint32_t(std::min<size_t>(cache.cached_anim_bones.size(), bone_room));
+    if (nb > 0u) {
+      std::memcpy(out.anim_bones + bone_base, cache.cached_anim_bones.data(),
+                  nb * sizeof(ShiftAnimBone32));
+      out.anim_bone_count = bone_base + nb;
+    }
     if (na > 0u) {
       std::memcpy(out.animated_objects + anim_base_before, cache.cached_anims.data(),
                   na * sizeof(ShiftAnimatedObjectState));
+      for (uint32_t i = 0u; i < na; ++i) {
+        auto& ao = out.animated_objects[anim_base_before + i];
+        if ((ao.flags & SHIFT_ANIM_OBJ_FLAG_SKINNED) != 0u && ao.bone_count > 0u) {
+          if (uint64_t(ao.bone_offset) + uint64_t(ao.bone_count) <= uint64_t(nb)) {
+            ao.bone_offset = uint16_t(bone_base + ao.bone_offset);
+          } else {
+            ao.flags &= ~SHIFT_ANIM_OBJ_FLAG_SKINNED;
+            ao.bone_offset = 0u;
+            ao.bone_count = 0u;
+          }
+        }
+      }
       out.animated_object_count = anim_base_before + na;
     }
   }

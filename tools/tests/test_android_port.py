@@ -63,6 +63,7 @@ class AndroidPortTest(unittest.TestCase):
                                  "drivers/turnip-gen8-v37/NOTICE.txt",
                                  "drivers/turnip-shift-v1/NOTICE.txt",
                                  "java/studio/deimos/pinyonshift/ConsoleSettingsView.java",
+                                 "java/studio/deimos/pinyonshift/GameArchiveImporter.java",
                                  "java/studio/deimos/pinyonshift/HorizonBackdropView.java",
                                  "java/studio/deimos/pinyonshift/LauncherConfig.java",
                                  "java/studio/deimos/pinyonshift/LauncherTheme.java",
