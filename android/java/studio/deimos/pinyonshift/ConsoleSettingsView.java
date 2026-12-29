@@ -63,6 +63,7 @@ final class ConsoleSettingsView extends LinearLayout {
     private Stepper resolutionStepper;
     private Stepper scaleStepper;
     private Stepper upscalerStepper;
+    private Stepper msaaStepper;
     private Stepper frameGenStepper;
     private Stepper fpsStepper;
     private Stepper driverStepper;
@@ -89,14 +90,18 @@ final class ConsoleSettingsView extends LinearLayout {
         addView(row2);
 
         LinearLayout row3 = makePairRow(context);
-        upscalerStepper = addStepper(row3, "Upscaler & AA", buildUpscalerOptions(), true);
-        frameGenStepper = addStepper(row3, "Frame Generation", buildFrameGenOptions(), false);
+        upscalerStepper = addStepper(row3, "Upscaler", buildUpscalerOptions(), true);
+        msaaStepper = addStepper(row3, "MSAA", buildMsaaOptions(), false);
         addView(row3);
 
         LinearLayout row4 = makePairRow(context);
-        fpsStepper = addStepper(row4, "FPS Limit", buildFpsOptions(), true);
-        driverStepper = addStepper(row4, "GPU Driver", buildDriverOptions(), false);
+        frameGenStepper = addStepper(row4, "Frame Generation", buildFrameGenOptions(), true);
+        fpsStepper = addStepper(row4, "FPS Limit", buildFpsOptions(), false);
         addView(row4);
+
+        LinearLayout row5 = makePairRow(context);
+        driverStepper = addStepper(row5, "GPU Driver", buildDriverOptions(), true);
+        addView(row5);
 
         addView(LauncherTheme.divider(context, 12, 10));
 
@@ -251,12 +256,15 @@ final class ConsoleSettingsView extends LinearLayout {
         driverStepper.options.addAll(buildDriverOptions());
 
         selectMatching(rendererStepper, config.get("pinyon_shift_native_renderer", "native"));
-        selectMatching(qualityStepper, config.get("pinyon_shift_native_renderer_quality", "1"));
+        selectMatching(qualityStepper, config.get("pinyon_shift_native_renderer_quality", "2"));
         selectMatchingResolution(
                 config.get("pinyon_shift_native_target_width", "1920"),
                 config.get("pinyon_shift_native_target_height", "1080"));
-        selectMatching(scaleStepper, config.get("pinyon_shift_native_render_scale_pct", "75"));
-        selectMatching(upscalerStepper, config.get("present_effect", "sgsr2"));
+        selectMatching(scaleStepper, config.get("pinyon_shift_native_render_scale_pct", "100"));
+        String upscalerRaw = config.get("present_effect", "none");
+        if ("bilinear".equalsIgnoreCase(upscalerRaw)) upscalerRaw = "none";
+        selectMatching(upscalerStepper, upscalerRaw);
+        selectMatching(msaaStepper, config.get("pinyon_shift_native_renderer_msaa", "2"));
         selectMatching(frameGenStepper, config.get("present_frame_generation", "off"));
         selectMatching(fpsStepper, config.get("pinyon_shift_fh1_render_fps_limit", "60"));
         selectMatching(driverStepper, config.get("android_gpu_driver", "auto"));
@@ -279,18 +287,20 @@ final class ConsoleSettingsView extends LinearLayout {
     private void updateSummary() {
         int outW = parseInt(config.get("pinyon_shift_native_target_width", "1920"), 1920);
         int outH = parseInt(config.get("pinyon_shift_native_target_height", "1080"), 1080);
-        int pct = parseInt(config.get("pinyon_shift_native_render_scale_pct", "75"), 75);
+        int pct = parseInt(config.get("pinyon_shift_native_render_scale_pct", "100"), 100);
+        int msaa = parseInt(config.get("pinyon_shift_native_renderer_msaa", "2"), 2);
         int inW = Math.max(320, Math.round(outW * (pct / 100f) / 2f) * 2);
         int inH = Math.max(180, Math.round(outH * (pct / 100f) / 2f) * 2);
         String renderer = LauncherConfig.formatRenderer(config.get("pinyon_shift_native_renderer", "native"));
-        String upscaler = LauncherConfig.formatUpscaler(config.get("present_effect", "sgsr2"));
+        String upscaler = LauncherConfig.formatUpscaler(config.get("present_effect", "none"));
         String fg = LauncherConfig.formatFrameGen(config.get("present_frame_generation", "off"));
+        String msaaLabel = msaa <= 1 ? "MSAA Off" : (msaa + "x MSAA");
         if ("Xenos (Compat)".equals(renderer)) {
             summaryLine.setText("Xenos compatibility renderer · " + outW + " \u00D7 " + outH);
         } else {
             summaryLine.setText(String.format(Locale.ROOT,
-                    "Internal %d \u00D7 %d \u2192 %d \u00D7 %d  ·  %s  ·  FG %s",
-                    inW, inH, outW, outH, upscaler, fg));
+                    "%d \u00D7 %d (%d%%)  ·  %s  ·  %s  ·  FG %s",
+                    inW, inH, pct, msaaLabel, upscaler, fg));
         }
     }
 
@@ -378,12 +388,20 @@ final class ConsoleSettingsView extends LinearLayout {
 
     private static List<Option> buildUpscalerOptions() {
         List<Option> list = new ArrayList<>();
+        list.add(new Option("Off (Native)", "present_effect", "\"none\""));
         list.add(new Option("Qualcomm SGSR 2", "present_effect", "\"sgsr2\""));
         list.add(new Option("FSR 3", "present_effect", "\"fsr3\""));
         list.add(new Option("FSR 2", "present_effect", "\"fsr2\""));
         list.add(new Option("Native TAA", "present_effect", "\"taa\""));
         list.add(new Option("FSR 1", "present_effect", "\"fsr\""));
-        list.add(new Option("Off (Bilinear)", "present_effect", "\"bilinear\""));
+        return list;
+    }
+
+    private static List<Option> buildMsaaOptions() {
+        List<Option> list = new ArrayList<>();
+        list.add(new Option("Off (1x)", "pinyon_shift_native_renderer_msaa", "1"));
+        list.add(new Option("2x MSAA", "pinyon_shift_native_renderer_msaa", "2"));
+        list.add(new Option("4x MSAA", "pinyon_shift_native_renderer_msaa", "4"));
         return list;
     }
 
