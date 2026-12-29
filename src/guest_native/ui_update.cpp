@@ -51,10 +51,10 @@ REXCVAR_DEFINE_UINT32(pinyon_shift_ui_update_interval,
                       "still draw every frame (#1071; 1 = every frame)")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_UINT32(pinyon_shift_ui_update_max_hz,
-                      REX_PLATFORM_ANDROID ? 60 : (REX_PLATFORM_LINUX ? 30 : 0), "Pinyon Shift",
+                      (REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID) ? 30 : 60, "Pinyon Shift",
                       "Cap CUserInterface4 per-frame update rate in Hz when running at high "
-                      "frame rates (0 = uncapped; e.g. 60 runs UI at 60 Hz when driving at "
-                      "120 fps without affecting 60 fps or 30 fps play)")
+                      "frame rates (0 = uncapped; default 60 Hz saves ~1 ms/frame during 144 fps "
+                      "driving with instant wake on any controller button press)")
     .range(0, 240)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 

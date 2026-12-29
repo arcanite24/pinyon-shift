@@ -21,8 +21,8 @@ class ReadablePageCache {
   static constexpr uint32_t kPageSize = 1u << kPageShift;
   static constexpr uint32_t kPageMask = kPageSize - 1u;
   static constexpr uint32_t kMinGuestAddr = 0x10000u;
-  static constexpr size_t kSlotCount = 16384u;
-  static constexpr size_t kProbeLimit = 8u;
+  static constexpr size_t kSlotCount = 32768u;
+  static constexpr size_t kProbeLimit = 16u;
   static constexpr size_t kHeapBucketCount = 5u;
 
   static_assert((kSlotCount & (kSlotCount - 1u)) == 0u, "kSlotCount must be a power of two");
@@ -165,7 +165,8 @@ class ReadablePageCache {
 
  private:
   static size_t HashPage(uint32_t key) {
-    return (size_t(key) ^ (size_t(key) >> 10) ^ (size_t(key) >> 20)) & (kSlotCount - 1u);
+    // Multiplicative Fibonacci mix spreads contiguous page spans evenly across slots.
+    return size_t((key * 2654435761u) >> 17u) & (kSlotCount - 1u);
   }
 
   struct Slot {

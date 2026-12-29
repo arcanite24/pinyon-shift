@@ -117,15 +117,30 @@ std::atomic<int32_t> g_guest_radio_station{-1};
 std::atomic<int32_t> g_guest_radio_off_index{3};
 std::atomic<bool> g_guest_vo_passthrough{false};
 bool g_last_native_audio_on_thread = false;
+uint32_t g_last_isolation_dynamics = 0u;
+int8_t g_last_isolation_muted = -1;
+uint32_t g_isolation_refresh_counter = 0u;
 
 bool GuestAddrValid(uint32_t addr) {
   return addr >= 0x00010000u && addr < 0xE0000000u && (addr & 3u) == 0u;
 }
 
-void ApplyGuestCategoryIsolation(const PPCContext& ctx, uint8_t* base, bool mute_driving) {
+void ApplyGuestCategoryIsolation(const PPCContext& ctx, uint8_t* base, bool mute_driving,
+                                 bool force_apply = false) {
   constexpr uint32_t kDynamicsPtrAddr = kV4 ? 0x8352EA60u : 0x83439494u;
   const uint32_t dynamics = Load32(base, kDynamicsPtrAddr);
   if (!GuestAddrValid(dynamics)) return;
+  const int8_t want_muted = mute_driving ? 1 : 0;
+  // Skip the 18-call PPC loop on steady-state ticks when category mute state is
+  // unchanged; refresh periodically (every 64 engine ticks) as a safety net in
+  // case a guest transition resets category gains.
+  if (!force_apply && dynamics == g_last_isolation_dynamics &&
+      want_muted == g_last_isolation_muted && (++g_isolation_refresh_counter & 63u) != 0u) {
+    return;
+  }
+  g_last_isolation_dynamics = dynamics;
+  g_last_isolation_muted = want_muted;
+  g_isolation_refresh_counter = 0u;
   // Categories 0..16 (vehicle/tyre/wind/ambience/music) and 20 (DJModifier) are owned by
   // shift_forzatech_audio.dll; categories 17..19 (GameUI/321 Countdowns, VO, SatNav) and 21 (RallyCoDriver) stay retail.
   for (uint32_t cat = 0u; cat <= 20u; ++cat) {
@@ -173,7 +188,10 @@ Entry* Find(uint32_t command, uint32_t object, bool insert) {
   e = Entry{};
   e.object = object;
   e.command = command;
-  e.skipped = ~0u;  // the first call runs
+  // Stagger initial phases across commands so car_models (0), slot52 (2), and
+  // slot64 (3) never collide on the same CAudioThread tick as engine (1).
+  static constexpr uint32_t kInitialPhase[4] = {3u, ~0u, 7u, 11u};
+  e.skipped = (command < 4u) ? kInitialPhase[command] : ~0u;
   return &e;
 }
 
@@ -245,7 +263,7 @@ bool Gate(PPCContext& ctx, uint8_t* base) {
         // wait-free Xenos PCM ring records the full retail mix for paired diff-audio.py;
         // clearing g_guest_vo_passthrough keeps speaker output pure Native (no doubling).
         const bool keep_full_xenos_tap = IsSessionXenosAudioTapActive();
-        ApplyGuestCategoryIsolation(ctx, base, !keep_full_xenos_tap);
+        ApplyGuestCategoryIsolation(ctx, base, !keep_full_xenos_tap, native_toggled);
         g_guest_vo_passthrough.store(!keep_full_xenos_tap, std::memory_order_release);
         g_last_native_audio_on_thread = true;
         return true;
@@ -286,7 +304,7 @@ bool Gate(PPCContext& ctx, uint8_t* base) {
       // Keep guest FMOD categories 0..16 unmuted in shadow tap mode during -RecordSession
       // while suppressing guest speaker passthrough (pure Native output).
       const bool keep_full_xenos_tap = IsSessionXenosAudioTapActive();
-      ApplyGuestCategoryIsolation(ctx, base, !keep_full_xenos_tap);
+      ApplyGuestCategoryIsolation(ctx, base, !keep_full_xenos_tap, native_toggled);
       g_guest_vo_passthrough.store(!keep_full_xenos_tap, std::memory_order_release);
       g_last_native_audio_on_thread = true;
       return true;
@@ -299,7 +317,7 @@ bool Gate(PPCContext& ctx, uint8_t* base) {
 #else
       __imp__sub_8249BE98(ctx, base);
 #endif
-      ApplyGuestCategoryIsolation(ctx, base, false);
+      ApplyGuestCategoryIsolation(ctx, base, false, /*force_apply=*/true);
       return true;
     }
   }
