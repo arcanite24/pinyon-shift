@@ -7818,6 +7818,99 @@ void PinyonShiftPersistPostViperCheckpoint(PPCRegister& r31) {
        {"stage", "2"}});
 }
 
+void PinyonShiftRestoreStage2FestivalRoute(PPCContext& ctx, uint8_t* base,
+                                           PPCRegister& r31) {
+  // Fires inside TU4 sub_829900E0 (CFirstTimeCareerActivity::Update) at
+  // 0x82990144 before switching on g_first_time_career_stage (0x833F5600).
+  // In a fresh playthrough, two sibling script handlers initialize stage 2
+  // ("Drive to the festival"):
+  //   - sub_829BD600 -> sub_82989BD0(r31): populates CSoftFence (component
+  //     0x833EDA28) corridor barriers from [r31+256, r31+240, r31+272] and
+  //     latches 0x8342C2D1 = 1.
+  //   - sub_829BD668 -> sub_8297FF70(r31): snaps r31+272 (Horizon Festival
+  //     entrance) via CRoadNet (0x833EDC44), registers the mode-3 driving line
+  //     on CSatNav (0x833EDC08) via sub_82A53F98, unlocks CSatNav (+764 = 0),
+  //     sets the Festival destination via sub_82A53688, re-locks CSatNav
+  //     (+764 = 1), and refreshes the path via sub_82A52BD8.
+  // On a reloaded stage-2 save, CFirstTimeCareerActivity::OnLoad (sub_82994620)
+  // restores stage == 2 and populates [r31+240, r31+256, r31+272], but never
+  // invokes sub_82989BD0 or sub_8297FF70, leaving CSatNav empty (missing green
+  // minimap GPS route, X.X MI distance, and 3D racing line). Wait until
+  // LoadGame is ready (TU4 state == 24) and CSatNav, CRoadNet, and the player
+  // manager (0x833CAAD4) are live, then restore until CSatNav reaches active
+  // state (csatnav+584 == 3 with seg_end > seg_beg at +592/+596).
+  if (r31.u32 < 0x10000u || LoadGuestU32(0x833F5600u) != 2u) {
+    return;
+  }
+  const uint32_t loader = LoadGuestU32(FH1_ADDR(0x832E6364u));
+  if (loader < 0x10000u || LoadGuestU32(loader) != 24u) {
+    return;
+  }
+  const uint32_t comps_holder = LoadGuestU32(r31.u32 + 4u);
+  if (comps_holder < 0x10000u) {
+    return;
+  }
+  const uint32_t comps_array = LoadGuestU32(comps_holder);
+  if (comps_array < 0x10000u) {
+    return;
+  }
+  const uint32_t csatnav_idx = LoadGuestU32(0x833EDC08u);
+  const uint32_t roadnet_idx = LoadGuestU32(0x833EDC44u);
+  if (csatnav_idx > 4096u || roadnet_idx > 4096u) {
+    return;
+  }
+  const uint32_t csatnav = LoadGuestU32(comps_array + csatnav_idx * 4u);
+  const uint32_t roadnet = LoadGuestU32(comps_array + roadnet_idx * 4u);
+  if (csatnav < 0x10000u || roadnet < 0x10000u ||
+      LoadGuestU32(0x833CAAD4u) < 0x10000u) {
+    return;
+  }
+  const uint32_t cur_state = LoadGuestU32(csatnav + 584u);
+  const uint32_t cur_seg_beg = LoadGuestU32(csatnav + 592u);
+  const uint32_t cur_seg_end = LoadGuestU32(csatnav + 596u);
+  if (cur_state == 3u && cur_seg_end > cur_seg_beg) {
+    return;
+  }
+  static thread_local uint32_t s_last_owner = 0u;
+  static thread_local uint32_t s_cooldown = 0u;
+  static thread_local uint32_t s_attempts = 0u;
+  if (s_last_owner != r31.u32) {
+    s_last_owner = r31.u32;
+    s_cooldown = 0u;
+    s_attempts = 0u;
+  }
+  if (s_attempts >= 40u) {
+    return;
+  }
+  if (s_cooldown > 0u) {
+    --s_cooldown;
+    return;
+  }
+  s_cooldown = 15u;
+  ++s_attempts;
+  if (LoadGuestU8(0x8342C2D1u) == 0u) {
+    CallGuestFunction(ctx, base, 0x82989BD0u, r31.u32, 0u);
+  }
+  CallGuestFunction(ctx, base, 0x8297FF70u, r31.u32, 0u);
+  const uint32_t new_state = LoadGuestU32(csatnav + 584u);
+  const uint32_t new_dest_cnt = LoadGuestU32(csatnav + 60u);
+  const uint32_t new_seg_beg = LoadGuestU32(csatnav + 592u);
+  const uint32_t new_seg_end = LoadGuestU32(csatnav + 596u);
+  const uint32_t new_segs =
+      (new_seg_end > new_seg_beg) ? ((new_seg_end - new_seg_beg) / 4u) : 0u;
+  pinyon_shift::diagnostics::RecordEvent(
+      "save.career_checkpoint.stage2_route_restore",
+      {{"owner", Hex32(r31.u32)},
+       {"csatnav", Hex32(csatnav)},
+       {"roadnet", Hex32(roadnet)},
+       {"attempt", std::to_string(s_attempts)},
+       {"csatnav_state", std::to_string(new_state)},
+       {"dest_count", std::to_string(new_dest_cnt)},
+       {"seg_count", std::to_string(new_segs)},
+       {"corridor_locked", std::to_string(LoadGuestU8(0x8342C2D1u))},
+       {"satnav_locked", std::to_string(LoadGuestU8(csatnav + 764u))}});
+}
+
 void PinyonShiftTracePersistedProfileOwner(PPCRegister& r3, PPCRegister& r26,
                                            PPCRegister& r28, PPCRegister& r30,
                                            PPCRegister& r31) {

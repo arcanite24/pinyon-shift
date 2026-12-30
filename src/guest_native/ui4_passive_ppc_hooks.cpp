@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -414,13 +415,110 @@ inline void RegisterGuestTextureIfNeeded(uint8_t* base, uint32_t res_va,
 // CFixedFunctionRendererX360 observers (immediate & *Command dual bank)
 // ============================================================================
 
+struct ResolvedUi4PassTarget {
+  uint32_t rt_mode = 0u;
+  uint64_t rt_target_id = 0u;
+  uint32_t rt_width = 0u;
+  uint32_t rt_height = 0u;
+  uint8_t pass_mode = 0u;
+};
+
+struct ActiveDigitalGaugePass {
+  int depth = 0;
+  uint64_t rt_target_id = 0u;
+  uint32_t rt_width = 0u;
+  uint32_t rt_height = 0u;
+};
+
+thread_local ActiveDigitalGaugePass g_digital_gauge_pass{};
+
+void BeginOffscreenSceneRenderPass(uint8_t* base, uint32_t d3d_tex_va, uint32_t scene_idx) {
+  ++g_digital_gauge_pass.depth;
+  if (g_digital_gauge_pass.depth != 1) return;
+  uint32_t rw = 0u;
+  uint32_t rh = 0u;
+  if (d3d_tex_va >= 0x10000u && SafeHostPtr(base, d3d_tex_va, 52u) != nullptr) {
+    const uint32_t fetch2 = LoadBe32(base, d3d_tex_va + 36u);
+    const uint32_t tw = (fetch2 & 0x1FFFu) + 1u;
+    const uint32_t th = ((fetch2 >> 13u) & 0x1FFFu) + 1u;
+    if (tw >= 16u && th >= 16u && tw <= 2048u && th <= 2048u) {
+      rw = tw;
+      rh = th;
+    }
+  }
+  g_digital_gauge_pass.rt_target_id =
+      (d3d_tex_va >= 0x10000u)
+          ? uint64_t(d3d_tex_va)
+          : (0xD1617A1000000000ULL | uint64_t(scene_idx != 0u ? scene_idx : 1u));
+  g_digital_gauge_pass.rt_width = rw;
+  g_digital_gauge_pass.rt_height = rh;
+}
+
+void ResetDigitalGaugeOffscreenPass() {
+  g_digital_gauge_pass = {};
+}
+
+void BeginDigitalGaugeOffscreenPass(uint8_t* base, uint32_t entry_va) {
+  ++g_digital_gauge_pass.depth;
+  if (g_digital_gauge_pass.depth != 1) return;
+  const uint32_t layer_id = (entry_va >= 0x10000u) ? LoadBe32(base, entry_va) : 0u;
+  const uint32_t tex_res = (entry_va >= 0x10000u) ? LoadBe32(base, entry_va + 4u) : 0u;
+  uint32_t rw = 0u;
+  uint32_t rh = 0u;
+  if (tex_res >= 0x10000u) {
+    const uint32_t ctex = LoadBe32(base, tex_res + 168u);
+    const uint32_t d3dtex = (ctex >= 0x10000u) ? LoadBe32(base, ctex + 4u) : 0u;
+    if (d3dtex >= 0x10000u) {
+      const uint32_t fetch2 = LoadBe32(base, d3dtex + 36u);
+      const uint32_t tw = (fetch2 & 0x1FFFu) + 1u;
+      const uint32_t th = ((fetch2 >> 13u) & 0x1FFFu) + 1u;
+      if (tw >= 16u && th >= 16u && tw <= 2048u && th <= 2048u) {
+        rw = tw;
+        rh = th;
+      }
+    }
+  }
+  g_digital_gauge_pass.rt_target_id =
+      (tex_res >= 0x10000u)
+          ? uint64_t(tex_res)
+          : (0xD1617A1000000000ULL | uint64_t(layer_id != 0u ? layer_id : 1u));
+  g_digital_gauge_pass.rt_width = rw;
+  g_digital_gauge_pass.rt_height = rh;
+}
+
+void EndDigitalGaugeOffscreenPass() {
+  if (g_digital_gauge_pass.depth <= 0) return;
+  --g_digital_gauge_pass.depth;
+  if (g_digital_gauge_pass.depth == 0) {
+    g_digital_gauge_pass = {};
+  }
+}
+
+ResolvedUi4PassTarget ResolveUi4PassTarget(uint8_t* base, uint32_t ff_this, bool /*is_cmd*/) {
+  ResolvedUi4PassTarget out{};
+  out.rt_mode = LoadBe32(base, ff_this + kFfRtModeOffset);
+  // TU4 sub_824B0310 (0x824B0470..0x824B04B4) brackets every offscreen
+  // CDigitalGauge Render-To-Texture pass. Tag only draws executed inside that
+  // exact guest scope as pass_mode=1 offscreen RTTs (never guess from tiling
+  // scenario this+1124).
+  if (g_digital_gauge_pass.depth > 0 && g_digital_gauge_pass.rt_target_id != 0u) {
+    out.rt_target_id = g_digital_gauge_pass.rt_target_id;
+    out.rt_width = g_digital_gauge_pass.rt_width;
+    out.rt_height = g_digital_gauge_pass.rt_height;
+    out.pass_mode = 1u;
+  }
+  return out;
+}
+
 template <bool kCmd>
 void ObserveBeginRender(PPCContext& ctx, uint8_t* base) {
   if constexpr (kCmd) {
     if (!IsCmdBankRecording(base, ctx.r3.u32)) return;
   }
-  const uint32_t rt_mode = LoadBe32(base, ctx.r3.u32 + kFfRtModeOffset);
-  Ui4PassiveBridge::Instance().recorder().BeginRender(kCmd, rt_mode, 0u);
+  const ResolvedUi4PassTarget target = ResolveUi4PassTarget(base, ctx.r3.u32, kCmd);
+  Ui4PassiveBridge::Instance().recorder().BeginRender(
+      kCmd, target.rt_mode, 0u, target.rt_target_id, target.rt_width, target.rt_height,
+      target.pass_mode);
 }
 
 template <bool kCmd>
@@ -433,13 +531,15 @@ void ObserveEndRender(PPCContext& ctx, uint8_t* base) {
 
 void ObserveSetRtInfo(PPCContext& ctx, uint8_t* /*base*/) {
   (void)ctx;
-  // Stored at this+1124; read by BeginRender / BeginCommandGroup.
+  // Stored at this+1124 / +1128; read by BeginRender / BeginCommandGroup.
 }
 
 void ObserveBeginCommandGroup(PPCContext& ctx, uint8_t* base) {
-  const uint32_t rt_mode = LoadBe32(base, ctx.r3.u32 + kFfRtModeOffset);
+  const ResolvedUi4PassTarget target = ResolveUi4PassTarget(base, ctx.r3.u32, true);
   const uint32_t slot_idx = LoadBe32(base, ctx.r3.u32 + kFfRecordSlotOffset);
-  Ui4PassiveBridge::Instance().recorder().BeginCommandGroup(rt_mode, slot_idx);
+  Ui4PassiveBridge::Instance().recorder().BeginCommandGroup(
+      target.rt_mode, slot_idx, target.rt_target_id, target.rt_width, target.rt_height,
+      target.pass_mode);
 }
 
 void ObserveEndCommandGroup(PPCContext& ctx, uint8_t* base) {
@@ -453,6 +553,12 @@ uint32_t ReadPlayCommandGroupSlot(PPCContext& ctx, uint8_t* base) {
 }
 
 void ReplayCommandGroupSlot(uint32_t slot_idx) {
+  if (g_digital_gauge_pass.depth > 0 && g_digital_gauge_pass.rt_target_id != 0u) {
+    Ui4PassiveBridge::Instance().recorder().PlayCommandGroup(
+        slot_idx, g_digital_gauge_pass.rt_target_id, g_digital_gauge_pass.rt_width,
+        g_digital_gauge_pass.rt_height, 1u);
+    return;
+  }
   Ui4PassiveBridge::Instance().recorder().PlayCommandGroup(slot_idx);
 }
 
@@ -2184,9 +2290,84 @@ struct NativeLiveryCaptureState {
   uint32_t job_va = 0u;
   float view_proj[16]{};  // Row-vector side_view * side_ortho (job+640)
   std::vector<LiveryLeafDraw> leaves;
+  std::deque<std::vector<uint8_t>> src2_storage;
   uint32_t visited_leaves = 0u;
   uint32_t skipped_leaves = 0u;
 };
+
+uint32_t XenosTile2DOffset(uint32_t x, uint32_t y, uint32_t pitch_blocks,
+                           uint32_t log2_bpb) noexcept {
+  const uint32_t macro = ((x >> 5) + (y >> 5) * ((pitch_blocks + 31u) >> 5)) << (log2_bpb + 7u);
+  const uint32_t micro = (((x & 7u) + ((y & 6u) << 2)) << log2_bpb);
+  const uint32_t offset =
+      macro + ((micro & ~15u) << 1) + (micro & 15u) + ((y & 8u) << (3u + log2_bpb));
+  return (((offset & ~511u) << 3) + ((offset & 448u) << 2) + (offset & 63u) + ((y & 16u) << 7) +
+          (((((y & 8u) >> 2) + (x >> 3)) & 3u) << 6) + ((y & 1u) << 4u)) >>
+         log2_bpb;
+}
+
+bool TryDecodeGuestTexToRgba8(uint32_t tex_res_va, uint8_t* base, std::vector<uint8_t>& out_rgba,
+                              uint32_t& out_w, uint32_t& out_h) {
+  out_rgba.clear();
+  out_w = out_h = 0u;
+  if (tex_res_va < 0x10000u || SafeHostPtr(base, tex_res_va, 172u) == nullptr) return false;
+  const uint32_t ctex = LoadBe32(base, tex_res_va + 168u);
+  if (ctex < 0x10000u || SafeHostPtr(base, ctex, 40u) == nullptr) return false;
+  const uint32_t d3d = LoadBe32(base, ctex + 4u);
+  if (d3d < 0x10000u || SafeHostPtr(base, d3d, 52u) == nullptr) return false;
+  const uint32_t f0 = LoadBe32(base, d3d + 28u);
+  const uint32_t f1 = LoadBe32(base, d3d + 32u);
+  const uint32_t f2 = LoadBe32(base, d3d + 36u);
+  const uint32_t fmt = f1 & 0x3Fu;
+  const uint32_t endian = (f1 >> 6u) & 3u;
+  const uint32_t tiled = (f0 >> 31u) & 1u;
+  const uint32_t pitch_px = ((f0 >> 22u) & 0x1FFu) * 32u;
+  const uint32_t phys = f1 & 0x1FFFF000u;
+  const uint32_t w = (f2 & 0x1FFFu) + 1u;
+  const uint32_t h = ((f2 >> 13u) & 0x1FFFu) + 1u;
+  if (phys == 0u || w == 0u || h == 0u || w > 2048u || h > 2048u) return false;
+  auto* ks = rex::system::kernel_state();
+  auto* mem = ks ? ks->memory() : nullptr;
+  const uint8_t* src = mem ? mem->TranslatePhysical<const uint8_t*>(phys) : nullptr;
+  if (!src) return false;
+
+  if (fmt == 0x12u || fmt == 0x33u || fmt == 0x14u || fmt == 0x35u) {
+    std::vector<float> lin;
+    if (!DecodeGuestTiledDxtToLinearFloat(src, w, h, pitch_px ? pitch_px : w, fmt, endian, lin)) {
+      return false;
+    }
+    ConvertLinearRgbaToBytes(lin.data(), w, h, true, out_rgba);
+    out_w = w;
+    out_h = h;
+    return true;
+  }
+  if (fmt == 0x06u || fmt == 0x32u) {
+    const uint32_t pitch = std::max(pitch_px, (w + 31u) & ~31u);
+    out_rgba.resize(size_t(w) * size_t(h) * 4u);
+    for (uint32_t y = 0u; y < h; ++y) {
+      for (uint32_t x = 0u; x < w; ++x) {
+        const uint32_t tidx = tiled ? XenosTile2DOffset(x, y, pitch, 2u) : (y * pitch + x);
+        const uint8_t* p = src + size_t(tidx) * 4u;
+        uint8_t* dst = out_rgba.data() + (size_t(y) * w + x) * 4u;
+        if (endian == 2u) {
+          dst[0] = p[1];
+          dst[1] = p[2];
+          dst[2] = p[3];
+          dst[3] = p[0];
+        } else {
+          dst[0] = p[2];
+          dst[1] = p[1];
+          dst[2] = p[0];
+          dst[3] = p[3];
+        }
+      }
+    }
+    out_w = w;
+    out_h = h;
+    return true;
+  }
+  return false;
+}
 
 struct CachedLiveryBase {
   uint32_t phys = 0u;
@@ -2414,6 +2595,21 @@ bool HandleNativeLiveryVisitLeaf(PPCContext& ctx, uint8_t* base) {
           }
           LiveryLeafDraw leaf{};
           std::memcpy(leaf.vinyl_color, color_lin, sizeof(color_lin));
+          // TU4 sub_82D4F650 / sub_82D4D230: subset+128 holds CResourcePtr<CTextureResource>
+          // for g_TextureSrc2 (textured manufacturer/decal/logo stamps).
+          const uint32_t src2_res_va = LoadBe32(base, subset_va + 128u);
+          if (src2_res_va >= 0x10000u) {
+            std::vector<uint8_t> decoded_src2;
+            uint32_t sw = 0u, sh = 0u;
+            if (TryDecodeGuestTexToRgba8(src2_res_va, base, decoded_src2, sw, sh)) {
+              cap->src2_storage.push_back(std::move(decoded_src2));
+              const auto& stored = cap->src2_storage.back();
+              leaf.use_src2_texture = true;
+              leaf.src2.width = sw;
+              leaf.src2.height = sh;
+              leaf.src2.pixels = stored.data();
+            }
+          }
           if (BuildLiveryLeafTriangles(vb_src, need_vb, vb_stride, ib_le.data(), index_count,
                                        idx32, prim_type, mvp, leaf.vertices)) {
             cap->leaves.push_back(std::move(leaf));
@@ -2447,10 +2643,11 @@ bool HandleNativeLiveryVisitLeaf(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-bool TryReadLinearK8Mask(uint32_t mask_res_va, uint8_t* base, const uint8_t*& out_ptr,
-                         uint32_t& out_w, uint32_t& out_h) {
+bool TryReadK8Mask(uint32_t mask_res_va, uint8_t* base, std::vector<uint8_t>& untiled_buf,
+                   const uint8_t*& out_ptr, uint32_t& out_w, uint32_t& out_h) {
   out_ptr = nullptr;
   out_w = out_h = 0u;
+  untiled_buf.clear();
   if (mask_res_va < 0x10000u || SafeHostPtr(base, mask_res_va, 172u) == nullptr) return false;
   const uint32_t ctex = LoadBe32(base, mask_res_va + 168u);
   if (ctex < 0x10000u || SafeHostPtr(base, ctex, 40u) == nullptr) return false;
@@ -2461,13 +2658,31 @@ bool TryReadLinearK8Mask(uint32_t mask_res_va, uint8_t* base, const uint8_t*& ou
   const uint32_t f2 = LoadBe32(base, d3d + 36u);
   const uint32_t fmt = f1 & 0x3Fu;
   const uint32_t tiled = (f0 >> 31u) & 1u;
+  const uint32_t pitch_px = ((f0 >> 22u) & 0x1FFu) * 32u;
   const uint32_t phys = f1 & 0x1FFFF000u;
   const uint32_t w = (f2 & 0x1FFFu) + 1u;
   const uint32_t h = ((f2 >> 13u) & 0x1FFFu) + 1u;
-  if (fmt != 0x02u || tiled != 0u || phys == 0u || w == 0u || h == 0u) return false;
-  const uint8_t* p = SafePhysPtr(phys, w * h);
+  if (fmt != 0x02u || phys == 0u || w == 0u || h == 0u || w > 4096u || h > 4096u) return false;
+  if (tiled == 0u) {
+    const uint8_t* p = SafePhysPtr(phys, w * h);
+    if (!p) return false;
+    out_ptr = p;
+    out_w = w;
+    out_h = h;
+    return true;
+  }
+  const uint32_t pitch = std::max(pitch_px, (w + 31u) & ~31u);
+  const uint32_t aligned_h = (h + 31u) & ~31u;
+  const uint8_t* p = SafePhysPtr(phys, pitch * aligned_h);
   if (!p) return false;
-  out_ptr = p;
+  untiled_buf.resize(size_t(w) * size_t(h));
+  for (uint32_t y = 0u; y < h; ++y) {
+    for (uint32_t x = 0u; x < w; ++x) {
+      const uint32_t tidx = XenosTile2DOffset(x, y, pitch, 0u);
+      untiled_buf[size_t(y) * w + x] = p[tidx];
+    }
+  }
+  out_ptr = untiled_buf.data();
   out_w = w;
   out_h = h;
   return true;
@@ -2534,7 +2749,8 @@ bool TryExecuteNativeLiveryJob(PPCContext& ctx, uint8_t* base, uint32_t job_va) 
     REXLOG_ERROR("[UI4_LIVERY_NATIVE] ERROR missing dst0 d3d job=0x{:08X}", job_va);
     return unlock_and_return(false);
   }
-  const uint8_t dst0_rdy = LoadU8(base, dst0_ctex + 38u);
+  // TU4 sub_82E5B800 reads lbz r29, 37(ctex) on car_model+936/+932 to set car_model+985 = 1.
+  const uint8_t dst0_rdy = LoadU8(base, dst0_ctex + 37u);
   // Exact match to sub_82D5D910: sub_82D5E020 sets job[23]=1 every frame; skip redundant
   // re-bakes when neither livery dirtiness nor destination unreadiness demands a bake.
   {
@@ -2634,13 +2850,37 @@ bool TryExecuteNativeLiveryJob(PPCContext& ctx, uint8_t* base, uint32_t job_va) 
     }
   };
 
+  // Read optional TU4 stripe mask (job+40, k_8), stripe color (livery+208),
+  // and edit tint (job+708..711 ARGB + job+712 weight), verified in sub_82D511B8.
+  std::vector<uint8_t> stripe_mask_buf;
+  const uint8_t* stripe_mask_ptr = nullptr;
+  uint32_t stripe_mask_w = 0u, stripe_mask_h = 0u;
+  const uint32_t stripe_mask_va = LoadBe32(base, job_va + 40u);
+  if (stripe_mask_va >= 0x10000u) {
+    (void)TryReadK8Mask(stripe_mask_va, base, stripe_mask_buf, stripe_mask_ptr, stripe_mask_w,
+                        stripe_mask_h);
+  }
+  float stripe_color[4]{0.0f, 0.0f, 0.0f, 0.0f};
+  if (SafeHostPtr(base, livery_va + 208u, 16u) != nullptr) {
+    stripe_color[0] = LiverySrgbToLinear(LoadBeF32(base, livery_va + 208u));
+    stripe_color[1] = LiverySrgbToLinear(LoadBeF32(base, livery_va + 212u));
+    stripe_color[2] = LiverySrgbToLinear(LoadBeF32(base, livery_va + 216u));
+    stripe_color[3] = std::clamp(LoadBeF32(base, livery_va + 220u), 0.0f, 1.0f);
+  }
+  const float edit_color_a = float(LoadU8(base, job_va + 708u)) * (1.0f / 255.0f);
+  const float edit_color_r = float(LoadU8(base, job_va + 709u)) * (1.0f / 255.0f);
+  const float edit_color_g = float(LoadU8(base, job_va + 710u)) * (1.0f / 255.0f);
+  const float edit_color_b = float(LoadU8(base, job_va + 711u)) * (1.0f / 255.0f);
+  const float edit_weight = LoadBeF32(base, job_va + 712u);
+
   const uint32_t scratch_ea = (ctx.r1.u32 - 384u) & ~0xFu;
   for (uint32_t s = 0u; s < 6u; ++s) {
     const uint32_t mask_res_va = LoadBe32(base, job_va + 188u + s * 4u);
     if (mask_res_va == 0u) continue;
+    std::vector<uint8_t> mask_buf;
     const uint8_t* mask_ptr = nullptr;
     uint32_t mask_w = 0u, mask_h = 0u;
-    if (!TryReadLinearK8Mask(mask_res_va, base, mask_ptr, mask_w, mask_h)) continue;
+    if (!TryReadK8Mask(mask_res_va, base, mask_buf, mask_ptr, mask_w, mask_h)) continue;
 
     const float rx0 = LoadBeF32(base, job_va + 284u + s * 16u + 0u);
     const float rx1 = LoadBeF32(base, job_va + 284u + s * 16u + 4u);
@@ -2769,6 +3009,17 @@ bool TryExecuteNativeLiveryJob(PPCContext& ctx, uint8_t* base, uint32_t job_va) 
         bp.mask_width = mask_w;
         bp.mask_height = mask_h;
         bp.mask_k8 = mask_ptr;
+        if (stripe_mask_ptr && stripe_mask_w == mask_w && stripe_mask_h == mask_h) {
+          bp.stripe_mask_k8 = stripe_mask_ptr;
+          std::memcpy(bp.stripe_color, stripe_color, sizeof(stripe_color));
+        }
+        if (std::isfinite(edit_weight) && edit_weight > 0.0f) {
+          bp.edit_color_weight = edit_weight;
+          bp.edit_color[0] = edit_color_r;
+          bp.edit_color[1] = edit_color_g;
+          bp.edit_color[2] = edit_color_b;
+          bp.edit_color[3] = edit_color_a;
+        }
         uint32_t blit_px = 0u;
         BlitSectionToLiveryAtlas(side_buf.data(), side_w, side_h, atlas_buf, dst_w, dst_h, bp,
                                  &blit_px);
@@ -2786,13 +3037,15 @@ bool TryExecuteNativeLiveryJob(PPCContext& ctx, uint8_t* base, uint32_t job_va) 
     if (auto* d = const_cast<uint8_t*>(SafeHostPtr(base, job_va + 723u + s, 1u))) *d = 0u;
   }
 
+  // Pack dst0..dst3 (job+88..+100) and mark ctex+37 = 1 on every valid target so
+  // TU4 sub_82E5B800 sets car_model+985 = 1. Encode sRGB matching showroom_livery_upload.cpp.
   std::vector<float> composed;
   std::vector<uint8_t> rgba8_out;
   if (!CompositeLiveryOverBase(atlas_buf.data(), base_rgba, dst_w, dst_h, 1.0f, true, composed)) {
     REXLOG_ERROR("[UI4_LIVERY_NATIVE] ERROR composite failed job=0x{:08X}", job_va);
     return unlock_and_return(false);
   }
-  ConvertLinearRgbaToBytes(composed.data(), dst_w, dst_h, false, rgba8_out);
+  ConvertLinearRgbaToBytes(composed.data(), dst_w, dst_h, true, rgba8_out);
   if (!PackRgba8IntoGuestTiledLivery(dst_w, dst_h, dst_pitch, dst_fmt, dst_host, dst_bytes,
                                      rgba8_out.data())) {
     REXLOG_ERROR("[UI4_LIVERY_NATIVE] ERROR tiled pack failed phys=0x{:08X}", dst_phys);
@@ -2800,7 +3053,43 @@ bool TryExecuteNativeLiveryJob(PPCContext& ctx, uint8_t* base, uint32_t job_va) 
   }
   mem->TriggerPhysicalMemoryCallbacks(rex::thread::global_critical_region::AcquireDirect(),
                                       0xA0000000u + dst_phys, dst_bytes, true, false);
-  if (auto* rdy = const_cast<uint8_t*>(SafeHostPtr(base, dst0_ctex + 38u, 1u))) *rdy = 1u;
+  if (auto* rdy = const_cast<uint8_t*>(SafeHostPtr(base, dst0_ctex + 37u, 1u))) *rdy = 1u;
+
+  for (uint32_t di = 1u; di < 4u; ++di) {
+    const uint32_t d_va = LoadBe32(base, job_va + 88u + di * 4u);
+    if (d_va < 0x10000u || d_va == dst0_va || SafeHostPtr(base, d_va, 172u) == nullptr) continue;
+    const uint32_t d_ctex = LoadBe32(base, d_va + 168u);
+    const uint32_t d_d3d =
+        (SafeHostPtr(base, d_ctex, 40u) != nullptr) ? LoadBe32(base, d_ctex + 4u) : 0u;
+    if (SafeHostPtr(base, d_d3d, 52u) == nullptr) continue;
+    const uint32_t df[3] = {LoadBe32(base, d_d3d + 28u), LoadBe32(base, d_d3d + 32u),
+                            LoadBe32(base, d_d3d + 36u)};
+    uint32_t dp = 0u, dw = 0u, dh = 0u, dpitch = 0u, dfmt = 0u, dbytes = 0u;
+    if (!ParseGuestTiledLiveryFetch(df, dp, dw, dh, dpitch, dfmt, dbytes)) continue;
+    uint8_t* d_host = mem->TranslatePhysical<uint8_t*>(dp);
+    if (!d_host) continue;
+    const uint8_t* pack_src = nullptr;
+    std::vector<uint8_t> scaled_rgba;
+    if (dw == dst_w && dh == dst_h) {
+      pack_src = rgba8_out.data();
+    } else if (dw > 0u && dh > 0u) {
+      scaled_rgba.resize(size_t(dw) * size_t(dh) * 4u);
+      for (uint32_t y = 0u; y < dh; ++y) {
+        const uint32_t sy = std::min(dst_h - 1u, uint32_t((uint64_t(y) * dst_h) / dh));
+        for (uint32_t x = 0u; x < dw; ++x) {
+          const uint32_t sx = std::min(dst_w - 1u, uint32_t((uint64_t(x) * dst_w) / dw));
+          std::memcpy(scaled_rgba.data() + (size_t(y) * dw + x) * 4u,
+                      rgba8_out.data() + (size_t(sy) * dst_w + sx) * 4u, 4u);
+        }
+      }
+      pack_src = scaled_rgba.data();
+    }
+    if (pack_src && PackRgba8IntoGuestTiledLivery(dw, dh, dpitch, dfmt, d_host, dbytes, pack_src)) {
+      mem->TriggerPhysicalMemoryCallbacks(rex::thread::global_critical_region::AcquireDirect(),
+                                          0xA0000000u + dp, dbytes, true, false);
+      if (auto* rdy = const_cast<uint8_t*>(SafeHostPtr(base, d_ctex + 37u, 1u))) *rdy = 1u;
+    }
+  }
   if (auto* p = const_cast<uint8_t*>(SafeHostPtr(base, job_va + 716u, 1u))) *p = 0u;
   if (auto* p = const_cast<uint8_t*>(SafeHostPtr(base, job_va + 729u, 1u))) *p = 0u;
   if (auto* p = const_cast<uint8_t*>(SafeHostPtr(base, livery_va + 94u, 1u))) *p = 0u;
@@ -3234,5 +3523,61 @@ extern "C" REX_FUNC(sub_82D5B308) {
 
 PINYON_UI4_PASSIVE_PRE(82536CB8, ObserveThumbnailShotStart)
 PINYON_UI4_DRAW_ELIDABLE(82D0D140, ObserveSimpleModelDraw)
+
+void PinyonShiftUi4DigitalGaugePassBegin(PPCContext& /*ctx*/, uint8_t* base, PPCRegister& r31) {
+  ::pinyon_shift::guest_native::ui4_passive::BeginDigitalGaugeOffscreenPass(base, r31.u32);
+}
+
+void PinyonShiftUi4DigitalGaugePassEnd() {
+  ::pinyon_shift::guest_native::ui4_passive::EndDigitalGaugeOffscreenPass();
+}
+
+// Render-thread deferred executor thunk for TU4 sub_824A9AF8 (vt[20/4](scene_idx, flag)):
+// Exhaustive TU4 caller audit confirms scene_idx == 3 is invoked exclusively by
+// sub_824B0310 (0x824B049C) to open the offscreen CDigitalGauge RTT render window on the
+// render thread. All immediate CFixedFunctionRendererX360 draws for the gauge execute on
+// this same thread between sub_825F2838(scene=3) and sub_825F2850(scene=3, d3d_tex).
+// Main HUD/menu scenes use scene_idx in {1, 2, 4, 5}.
+extern "C" REX_FUNC(__imp__sub_825F2838);
+extern "C" REX_FUNC(sub_825F2838) {
+  auto& ui4 = ::pinyon_shift::native_renderer::ui4_bridge::Ui4PassiveBridge::Instance();
+  if (ui4.IsCaptureEnabled() &&
+      ::pinyon_shift::guest_native::ui4_passive::SafeHostPtr(base, ctx.r4.u32, 12u) != nullptr) {
+    const uint32_t scene_idx =
+        ::pinyon_shift::guest_native::ui4_passive::LoadBe32(base, ctx.r4.u32 + 4u);
+    if (scene_idx == 3u) {
+      ::pinyon_shift::guest_native::ui4_passive::ResetDigitalGaugeOffscreenPass();
+      ::pinyon_shift::guest_native::ui4_passive::BeginOffscreenSceneRenderPass(base, 0u,
+                                                                               scene_idx);
+    } else {
+      ::pinyon_shift::guest_native::ui4_passive::ResetDigitalGaugeOffscreenPass();
+    }
+  }
+  __imp__sub_825F2838(ctx, base);
+}
+
+// Render-thread deferred executor thunk for TU4 sub_82415578 (vt[32/4](scene_idx, d3d_tex)):
+// sub_825F2950 queues CParams { +4: u32 scene_idx, +8: u32 d3d_tex } from the UI update thread,
+// and the render thread invokes sub_825F2850 indirectly via bctrl to close & resolve the
+// offscreen CDigitalGauge RTT pass (scene_idx == 3, non-null d3d_tex).
+extern "C" REX_FUNC(__imp__sub_825F2850);
+extern "C" REX_FUNC(sub_825F2850) {
+  auto& ui4 = ::pinyon_shift::native_renderer::ui4_bridge::Ui4PassiveBridge::Instance();
+  bool close_offscreen = false;
+  if (ui4.IsCaptureEnabled() &&
+      ::pinyon_shift::guest_native::ui4_passive::SafeHostPtr(base, ctx.r4.u32, 12u) != nullptr) {
+    const uint32_t scene_idx =
+        ::pinyon_shift::guest_native::ui4_passive::LoadBe32(base, ctx.r4.u32 + 4u);
+    const uint32_t d3d_tex =
+        ::pinyon_shift::guest_native::ui4_passive::LoadBe32(base, ctx.r4.u32 + 8u);
+    if (scene_idx == 3u || d3d_tex >= 0x10000u) {
+      close_offscreen = true;
+    }
+  }
+  __imp__sub_825F2850(ctx, base);
+  if (close_offscreen) {
+    ::pinyon_shift::guest_native::ui4_passive::ResetDigitalGaugeOffscreenPass();
+  }
+}
 
 #endif  // PINYON_SHIFT_TITLE_UPDATE_V4
