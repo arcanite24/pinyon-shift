@@ -1094,6 +1094,37 @@ name = "PinyonShiftPersistPostViperCheckpoint"
 registers = ["r31"]
 after_instruction = true
 
+# TU4 sub_829900E0 (CFirstTimeCareerActivity::Update): when loading a persisted
+# stage-2 save ("Drive to the festival" in the VW Corrado),
+# CFirstTimeCareerActivity::OnLoad (sub_82994620) restores
+# g_first_time_career_stage == 2 and populates the 3 festival route waypoints
+# at r31+256/240/272 via sub_82993828, but does not replay sub_82989BD0 to
+# install the forced SatNav route (0x8342C2D1). Replay sub_82989BD0(r31) once
+# inside Update as soon as CSatNav and CRoadNet are live so both minimap GPS
+# and 3D racing line appear immediately on stage-2 reload.
+[[midasm_hook]]
+address = 0x82990144
+name = "PinyonShiftRestoreStage2FestivalRoute"
+registers = ["r31"]
+context = true
+
+# TU4 sub_824B0310 (offscreen UI4 Render-To-Texture loop for CDigitalGauge /
+# DigitalGaugeTexture, called once per frame at 0x8241E1A4). Marks the exact
+# begin (0x824B0470, r31 = entry {layer_id, CTextureResource*}) and end
+# (0x824B04B4, immediately after CUI4ForzaUIManager::EndLayer) of each
+# offscreen DigitalGauge RTT pass so Ui4CommandRecorder routes its draws to
+# pass_mode=1 offscreen RTTs instead of leaking onto main pass 0.
+[[midasm_hook]]
+address = 0x824B0470
+name = "PinyonShiftUi4DigitalGaugePassBegin"
+registers = ["r31"]
+context = true
+
+[[midasm_hook]]
+address = 0x824B04B4
+name = "PinyonShiftUi4DigitalGaugePassEnd"
+registers = []
+
 # M4 source-slot classification. PID 31612's malformed-vtable event came from
 # this specific sub_82C6DEF0 call site with source slot 0x43D29E00. Observe
 # only that call immediately before the shared retain helper; do not alter its

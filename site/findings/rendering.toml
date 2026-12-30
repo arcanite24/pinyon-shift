@@ -283,13 +283,31 @@ source = """docs/archive/ANDROID_ODIN_BACKLOG.md Predicated tiling rendered once
 [[finding]]
 group = """Render targets and EDRAM"""
 base = """0x832A4860 (table), sub_82472758, sub_823EF560, sub_82C3EFE0, sub_82456C88, sub_823E9B38, sub_82C3EFF8, sub_82C3F028"""
-v4 = """0x833901F8 (table)"""
+v4 = """0x833901F8 (table), sub_824A1ED0, sub_8241F638, sub_82CFF950, sub_82486370"""
 name = """tiling scenario table"""
-what = """The scene's tiling modes are five static records, 1,232 bytes apart from `0x832A4860`: a vtable, the screen width and height, the MSAA mode (0 1x, 1 2x, 2 4x), the tile count, two words, a zero, then one {left, top, right, bottom} rectangle a tile. In order they are `4xMSAA` (1280x720, three 1280-wide bands of 256, 256 and 208 rows; the race), `2xMSAA` (two bands, 0-512 and 512-720), `NonTiling` (1x, one 1280x720 tile), `Small2xMSAA` (2x, one 1120x584 tile on a 1280x720 screen) and `SplitScreen_NonTiling2xMSAA` (one 1280x368 tile). The `TilingScenario` render setting picks one by name (strings from `0x8223BC68`). Small functions read the fields: width `sub_82472758`, height `sub_823EF560`, MSAA `sub_82C3EFE0`, tile count `sub_82456C88`, the rectangles `sub_823E9B38`, and one tile's width and height `sub_82C3EFF8` and `sub_82C3F028`. The renderer keeps the current record at +9272 and seven render-target sets of 264 bytes per scenario (`sub_824676A0`)."""
-how = """Static reads of the records and their accessors; rewriting records at launch (`pinyon_shift_fh1_scene_size`) and capturing the race."""
+what = """The scene's tiling modes are static records, 1,232 bytes apart from `0x832A4860` (TU4 `0x833901F8`): a vtable, the target width (+4, TU4 `sub_824A1ED0`), height (+8, TU4 `sub_8241F638`), flags/MSAA (+12, TU4 `sub_82CFF950`), surface/tile count (+16, TU4 `sub_82486370`), two words, a zero, then one {left, top, right, bottom} rectangle a tile. `CFixedFunctionRendererX360 + 1124` (`SetRenderTargetInformation` `sub_82D11B08`) stores the tiling scenario index (`2` = NonTiling), which is shared by both main HUD and offscreen `CDigitalGauge` passes."""
+how = """Static reads of the records and their accessors; rewriting records at launch (`pinyon_shift_fh1_scene_size`) and TU4 PPC trace of `sub_8249E800` / `sub_82D11B08`."""
 confidence = """confirmed"""
-note = """The v4 table was found by the same record contents in the patched image (2026-11-12); its accessors are not mapped. The scene-size setting finds the record by its contents on both versions."""
+note = """Negative result (2026-12-29): `CFixedFunctionRendererX360 + 1124` does not distinguish offscreen `CDigitalGauge` RTTs from main HUD passes (both use `2 = NonTiling`)."""
 source = """src/native_renderer/graphics_hooks.cpp ResizeScene; GitHub issues #1069 and #1070"""
+
+[[finding]]
+group = """Render targets and EDRAM"""
+v4 = """sub_824B0310, 0x824B0470, 0x824B04B4, sub_824A9AF8, sub_82415578, sub_825F2838, sub_825F2850, sub_825F2950"""
+name = """TU4 offscreen CDigitalGauge UI4 render-to-texture pass"""
+what = """TU4 `sub_824B0310` (called once per frame on the UI update thread at `0x8241E1A4`) queues every active offscreen `CDigitalGauge` (`DigitalGaugeTexture`) UI4 RTT onto the render thread via `*(ui_mgr+3112)+8` (vtable `0x82003184`): `sub_824A9AF8(r3, 3)` (`vt[20/4]`, deferred executor `sub_825F2838` with `scene_idx == 3`, exclusive to `sub_824B0310` across all 10 TU4 callers) opens the offscreen render window on the render thread, immediate `CFixedFunctionRendererX360` calls draw the gauge (`512x288` viewport) on that same thread, and `sub_82415578(r3, 3, d3d_tex)` (`vt[32/4]`, proxy `sub_825F2950` -> deferred executor `sub_825F2850`) closes and resolves EDRAM into the `IDirect3DTexture9`. Main HUD/menu passes use `scene_idx` in `{1, 2, 4, 5}` and `d3d_tex == 0`. Bracketing `sub_825F2838(scene=3) .. sub_825F2850(scene=3, d3d_tex)` on the render thread tags every immediate and command-group gauge pass as `pass_mode = 1` offscreen RTTs so in-dash gauges never leak onto main pass `0`."""
+how = """TU4 generated PPC inspection of `sub_824B0310`, `sub_824A9AF8`, `sub_82415578`, `sub_825F2720`, `sub_825F2838`, `sub_825F2850`, and `sub_825F2950`, plus live render-thread call-order traces and Android/Windows cockpit captures."""
+confidence = """confirmed"""
+source = """config/rexglue/analysis/main-xex.toml PinyonShiftUi4DigitalGaugePassBegin/End; src/guest_native/ui4_passive_ppc_hooks.cpp"""
+
+[[finding]]
+group = """Render targets and EDRAM"""
+v4 = """sub_82E5B800, sub_82D4F650, sub_82D4D230, sub_82D511B8, sub_825B9FA8, sub_82550920, car+12276, ctex+37, subset+128, job+708..712, livery+208"""
+name = """TU4 deferred livery baker completion byte and decal/stripe inputs"""
+what = """`CCarModel` ready check (`sub_82E5B800`) reads byte `ctex + 37` (not `+38`) on `car_model+936`/`+932` to latch `car_model+985 = 1` once a deferred livery bake finishes. In the leaf visitor (`sub_82D4F650`/`sub_82D4D230`), `subset + 128` holds `CResourcePtr<CTextureResource>` for textured decal `g_TextureSrc2`. `sub_82550920` stores the active retail `Combo_Colors.Sequence` (`1..N`) at `CCar + 12276` (for example `7` on the fresh-save `VIP_Viper_13` for `nodamageBlack.tga` twin black stripes), which distinguishes same-RGB OEM striped variants on unbaked cars where `CLivery + 208..220` remains zero. `sub_825B9FA8` queries `Combo_Colors_Exceptions` / `StripeColors` (`ColorStripe`) and writes the sRGB `vec4` stripe color `(R/255, G/255, B/255, 1.0)` (or `(0, 0, 0, 0)` when unstriped) at `CLivery + 208..220` (`*(*(car + 12292) + 148) + 208`), read both by `BlitSectionToLivery` (`sub_82D511B8`, `g_StripeColor`) and `ReadCarPaint`. In `sub_82D511B8`, `job + 708..711` store D3DCOLOR ARGB bytes for `g_EditColor`, and `job + 712` stores float `g_fEditColorWeight`."""
+how = """TU4 generated PPC inspection of `sub_82E5B800`, `sub_82D4F650`, `sub_82D511B8`, `sub_82550920`, and `sub_825B9FA8`, plus live `VIP_Viper_13` `car+12276 == 7` capture."""
+confidence = """confirmed"""
+source = """src/guest_native/ui4_passive_ppc_hooks.cpp HandleNativeLiveryVisitLeaf, TryExecuteNativeLiveryJob; src/native_renderer/forzatech_bridge/forzatech_bridge.cpp ReadCarPaint"""
 
 [[finding]]
 group = """Render targets and EDRAM"""

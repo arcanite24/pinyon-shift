@@ -1,6 +1,8 @@
 package studio.deimos.pinyonshift;
 
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -359,11 +361,30 @@ public class PinyonShiftActivity extends SDLActivity {
     }
 
     // Copies each driver folder under the package's assets/drivers into
-    // state/drivers, where a file is missing or differs in size.
+    // state/drivers. Stamps state/drivers/.installed with the APK version code
+    // and lastUpdateTime so subsequent launches verify installed files in <1 ms
+    // without decompressing 22+ MB of bundled .so assets on the UI thread.
     private void installBundledDrivers() {
         try {
             String[] names = getAssets().list("drivers");
-            if (names == null) return;
+            if (names == null || names.length == 0) return;
+
+            String stamp = "";
+            try {
+                PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                long vcode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+                stamp = vcode + ":" + pi.lastUpdateTime;
+            } catch (PackageManager.NameNotFoundException ignored) {
+            }
+
+            File stampFile = new File(driversDir, ".installed");
+            if (!stamp.isEmpty() && stampFile.isFile()) {
+                String existing = readTrimmedText(stampFile);
+                if (stamp.equals(existing) && bundledDriversPresent(names)) {
+                    return;
+                }
+            }
+
             for (String name : names) {
                 String[] files = getAssets().list("drivers/" + name);
                 if (files == null || files.length == 0) continue;
@@ -385,8 +406,36 @@ public class PinyonShiftActivity extends SDLActivity {
                     Log.i(TAG, "bundled GPU driver " + name + ": " + file + " installed");
                 }
             }
+            if (!stamp.isEmpty()) {
+                driversDir.mkdirs();
+                try (OutputStream out = new FileOutputStream(stampFile)) {
+                    out.write(stamp.getBytes("UTF-8"));
+                }
+            }
         } catch (IOException error) {
             Log.w(TAG, "bundled GPU drivers not installed", error);
+        }
+    }
+
+    private boolean bundledDriversPresent(String[] names) throws IOException {
+        for (String name : names) {
+            String[] files = getAssets().list("drivers/" + name);
+            if (files == null || files.length == 0) continue;
+            File folder = new File(driversDir, name);
+            for (String file : files) {
+                File target = new File(folder, file);
+                if (!target.isFile() || target.length() <= 0) return false;
+            }
+        }
+        return true;
+    }
+
+    private static String readTrimmedText(File file) {
+        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
+            String line = reader.readLine();
+            return line != null ? line.trim() : "";
+        } catch (IOException ignored) {
+            return "";
         }
     }
 

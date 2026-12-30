@@ -160,6 +160,10 @@ struct RecordedUi4Command {
   ShiftUi4CmdOpcode opcode = SHIFT_UI4_CMD_BEGIN_PASS;
   uint32_t pass_rt_mode = 0;
   uint32_t pass_clear_argb = 0;
+  uint64_t pass_rt_target_id = 0;
+  uint32_t pass_rt_width = 0;
+  uint32_t pass_rt_height = 0;
+  uint8_t pass_mode = 0;
   RecordedFfMeshDraw ff_mesh{};
   RecordedTextDraw text{};
   RecordedOverlayDraw overlay{};
@@ -193,11 +197,17 @@ class Ui4CommandRecorder {
   void ResetFrame(uint32_t frame_index, uint32_t canvas_w = 1280, uint32_t canvas_h = 720);
 
   // Fixed-function pass & command-group ring lifecycle
-  void BeginRender(bool is_cmd, uint32_t rt_mode = 0, uint32_t clear_argb = 0);
+  void BeginRender(bool is_cmd, uint32_t rt_mode = 0, uint32_t clear_argb = 0,
+                   uint64_t rt_target_id = 0, uint32_t rt_width = 0, uint32_t rt_height = 0,
+                   uint8_t pass_mode = 0);
   void EndRender(bool is_cmd);
-  void BeginCommandGroup(uint32_t rt_mode = 0, uint32_t slot_index = UINT32_MAX);
+  void BeginCommandGroup(uint32_t rt_mode = 0, uint32_t slot_index = UINT32_MAX,
+                         uint64_t rt_target_id = 0, uint32_t rt_width = 0, uint32_t rt_height = 0,
+                         uint8_t pass_mode = 0);
   void EndCommandGroup(uint32_t slot_index = UINT32_MAX);
-  void PlayCommandGroup(uint32_t slot_index = UINT32_MAX);
+  void PlayCommandGroup(uint32_t slot_index = UINT32_MAX, uint64_t override_rt_target_id = 0,
+                        uint32_t override_rt_width = 0, uint32_t override_rt_height = 0,
+                        uint8_t override_pass_mode = 0);
 
   // State setters (bank selected by is_cmd)
   void SetViewport(bool is_cmd, float x, float y, float w, float h, float min_z, float max_z);
@@ -314,7 +324,9 @@ class Ui4CommandRecorder {
   std::array<std::vector<RecordedUi4Command>, SHIFT_UI4_CMD_GROUP_RING_SIZE> cmd_staging_ring_{};
   std::array<std::vector<RecordedUi4Command>, SHIFT_UI4_CMD_GROUP_RING_SIZE> cmd_committed_ring_{};
   std::array<bool, SHIFT_UI4_CMD_GROUP_RING_SIZE> cmd_slot_recording_{};
+  std::array<uint64_t, SHIFT_UI4_CMD_GROUP_RING_SIZE> cmd_slot_rt_target_id_{};
   uint32_t imm_pass_depth_ = 0;
+  std::vector<uint64_t> imm_rt_target_stack_;
   std::vector<RecordedUi4Command> imm_staging_commands_;
 
   uint64_t active_overlay_cmdbuf_ = 0;

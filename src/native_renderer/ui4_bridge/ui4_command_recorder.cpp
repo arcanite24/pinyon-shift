@@ -250,6 +250,7 @@ void Ui4CommandRecorder::ResetFrame(uint32_t frame_index, uint32_t canvas_w, uin
   if (imm_pass_depth_ > 0u || !imm_staging_commands_.empty()) {
     ++diag_.torn_pass_deferred;
     imm_pass_depth_ = 0u;
+    imm_rt_target_stack_.clear();
     imm_staging_commands_.clear();
   }
   {
@@ -271,16 +272,25 @@ void Ui4CommandRecorder::EmitCommand(bool is_cmd, RecordedUi4Command cmd) {
   }
 }
 
-void Ui4CommandRecorder::BeginRender(bool is_cmd, uint32_t rt_mode, uint32_t clear_argb) {
+void Ui4CommandRecorder::BeginRender(bool is_cmd, uint32_t rt_mode, uint32_t clear_argb,
+                                     uint64_t rt_target_id, uint32_t rt_width, uint32_t rt_height,
+                                     uint8_t pass_mode) {
   std::lock_guard<std::mutex> lock(mutex_);
   RecordedUi4Command cmd{};
   cmd.opcode = SHIFT_UI4_CMD_BEGIN_PASS;
   cmd.pass_rt_mode = rt_mode;
   cmd.pass_clear_argb = clear_argb;
+  cmd.pass_rt_target_id = rt_target_id;
+  cmd.pass_rt_width = rt_width;
+  cmd.pass_rt_height = rt_height;
+  cmd.pass_mode = pass_mode;
   if (!is_cmd) {
     ++imm_pass_depth_;
+    imm_rt_target_stack_.push_back(rt_target_id);
     imm_staging_commands_.push_back(std::move(cmd));
   } else {
+    const uint32_t idx = record_index_ % SHIFT_UI4_CMD_GROUP_RING_SIZE;
+    cmd_slot_rt_target_id_[idx] = rt_target_id;
     EmitCommand(true, std::move(cmd));
   }
 }
@@ -290,10 +300,38 @@ void Ui4CommandRecorder::EndRender(bool is_cmd) {
   RecordedUi4Command cmd{};
   cmd.opcode = SHIFT_UI4_CMD_END_PASS;
   if (!is_cmd) {
+    if (!imm_rt_target_stack_.empty()) {
+      cmd.pass_rt_target_id = imm_rt_target_stack_.back();
+      imm_rt_target_stack_.pop_back();
+    }
     if (imm_pass_depth_ > 0u) {
       imm_staging_commands_.push_back(std::move(cmd));
       --imm_pass_depth_;
       if (imm_pass_depth_ == 0u) {
+        // Backfill offscreen RTT dimensions from recorded draw viewport when caller
+        // did not know texture dimensions at BeginRender time (e.g. CDigitalGauge).
+        if (!imm_staging_commands_.empty() &&
+            imm_staging_commands_[0].opcode == SHIFT_UI4_CMD_BEGIN_PASS &&
+            imm_staging_commands_[0].pass_rt_target_id != 0u &&
+            (imm_staging_commands_[0].pass_rt_width == 0u ||
+             imm_staging_commands_[0].pass_rt_height == 0u)) {
+          for (const auto& c : imm_staging_commands_) {
+            float vw = 0.0f;
+            float vh = 0.0f;
+            if (c.opcode == SHIFT_UI4_CMD_DRAW_FF_MESH) {
+              vw = c.ff_mesh.rs.viewport[2];
+              vh = c.ff_mesh.rs.viewport[3];
+            } else if (c.opcode == SHIFT_UI4_CMD_DRAW_TEXT) {
+              vw = c.text.rs.viewport[2];
+              vh = c.text.rs.viewport[3];
+            }
+            if (vw >= 16.0f && vh >= 16.0f && vw <= 4096.0f && vh <= 4096.0f) {
+              imm_staging_commands_[0].pass_rt_width = static_cast<uint32_t>(vw + 0.5f);
+              imm_staging_commands_[0].pass_rt_height = static_cast<uint32_t>(vh + 0.5f);
+              break;
+            }
+          }
+        }
         // Atomically commit the entire completed immediate pass into frame_commands_.
         for (auto& c : imm_staging_commands_) {
           frame_commands_.push_back(std::move(c));
@@ -304,11 +342,15 @@ void Ui4CommandRecorder::EndRender(bool is_cmd) {
       frame_commands_.push_back(std::move(cmd));
     }
   } else {
+    const uint32_t idx = record_index_ % SHIFT_UI4_CMD_GROUP_RING_SIZE;
+    cmd.pass_rt_target_id = cmd_slot_rt_target_id_[idx];
     EmitCommand(true, std::move(cmd));
   }
 }
 
-void Ui4CommandRecorder::BeginCommandGroup(uint32_t rt_mode, uint32_t slot_index) {
+void Ui4CommandRecorder::BeginCommandGroup(uint32_t rt_mode, uint32_t slot_index,
+                                           uint64_t rt_target_id, uint32_t rt_width,
+                                           uint32_t rt_height, uint8_t pass_mode) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (slot_index != UINT32_MAX) {
     record_index_ = slot_index % SHIFT_UI4_CMD_GROUP_RING_SIZE;
@@ -317,10 +359,15 @@ void Ui4CommandRecorder::BeginCommandGroup(uint32_t rt_mode, uint32_t slot_index
   auto& staging = cmd_staging_ring_[idx];
   staging.clear();
   cmd_slot_recording_[idx] = true;
+  cmd_slot_rt_target_id_[idx] = rt_target_id;
   is_recording_cmd_group_ = true;
   RecordedUi4Command cmd{};
   cmd.opcode = SHIFT_UI4_CMD_BEGIN_PASS;
   cmd.pass_rt_mode = rt_mode;
+  cmd.pass_rt_target_id = rt_target_id;
+  cmd.pass_rt_width = rt_width;
+  cmd.pass_rt_height = rt_height;
+  cmd.pass_mode = pass_mode;
   staging.push_back(std::move(cmd));
 }
 
@@ -332,6 +379,7 @@ void Ui4CommandRecorder::EndCommandGroup(uint32_t slot_index) {
   if (!cmd_slot_recording_[idx]) return;
   RecordedUi4Command cmd{};
   cmd.opcode = SHIFT_UI4_CMD_END_PASS;
+  cmd.pass_rt_target_id = cmd_slot_rt_target_id_[idx];
   cmd_staging_ring_[idx].push_back(std::move(cmd));
   // Atomically publish the finished staging buffer as the committed slot snapshot so
   // concurrent PlayCommandGroup calls never observe a cleared or partial command group.
@@ -348,7 +396,9 @@ void Ui4CommandRecorder::EndCommandGroup(uint32_t slot_index) {
   record_index_ = (idx + 1u) % SHIFT_UI4_CMD_GROUP_RING_SIZE;
 }
 
-void Ui4CommandRecorder::PlayCommandGroup(uint32_t slot_index) {
+void Ui4CommandRecorder::PlayCommandGroup(uint32_t slot_index, uint64_t override_rt_target_id,
+                                          uint32_t override_rt_width, uint32_t override_rt_height,
+                                          uint8_t override_pass_mode) {
   std::lock_guard<std::mutex> lock(mutex_);
   const uint32_t idx = (slot_index != UINT32_MAX)
                            ? (slot_index % SHIFT_UI4_CMD_GROUP_RING_SIZE)
@@ -357,11 +407,63 @@ void Ui4CommandRecorder::PlayCommandGroup(uint32_t slot_index) {
     ++diag_.torn_group_avoided;
   }
   const auto& slot = cmd_committed_ring_[idx];
+  uint32_t eff_w = override_rt_width;
+  uint32_t eff_h = override_rt_height;
+  bool slot_has_begin = false;
+  bool slot_has_end = false;
+  if (override_rt_target_id != 0u) {
+    for (const auto& cmd : slot) {
+      if (cmd.opcode == SHIFT_UI4_CMD_BEGIN_PASS) slot_has_begin = true;
+      if (cmd.opcode == SHIFT_UI4_CMD_END_PASS) slot_has_end = true;
+      if (eff_w == 0u || eff_h == 0u) {
+        float vw = 0.0f;
+        float vh = 0.0f;
+        if (cmd.opcode == SHIFT_UI4_CMD_DRAW_FF_MESH) {
+          vw = cmd.ff_mesh.rs.viewport[2];
+          vh = cmd.ff_mesh.rs.viewport[3];
+        } else if (cmd.opcode == SHIFT_UI4_CMD_DRAW_TEXT) {
+          vw = cmd.text.rs.viewport[2];
+          vh = cmd.text.rs.viewport[3];
+        }
+        if (vw >= 16.0f && vh >= 16.0f && vw <= 4096.0f && vh <= 4096.0f) {
+          eff_w = static_cast<uint32_t>(vw + 0.5f);
+          eff_h = static_cast<uint32_t>(vh + 0.5f);
+        }
+      }
+    }
+    if (!slot.empty() && !slot_has_begin) {
+      RecordedUi4Command bp{};
+      bp.opcode = SHIFT_UI4_CMD_BEGIN_PASS;
+      bp.pass_rt_target_id = override_rt_target_id;
+      bp.pass_rt_width = eff_w;
+      bp.pass_rt_height = eff_h;
+      bp.pass_mode = override_pass_mode;
+      EmitCommand(false, std::move(bp));
+    }
+  }
   for (const auto& cmd : slot) {
     if (cmd.opcode == SHIFT_UI4_CMD_DRAW_FF_MESH || cmd.opcode == SHIFT_UI4_CMD_DRAW_TEXT) {
       ++diag_.cmd_group_replayed_draws;
     }
-    EmitCommand(false, cmd);
+    if (override_rt_target_id != 0u &&
+        (cmd.opcode == SHIFT_UI4_CMD_BEGIN_PASS || cmd.opcode == SHIFT_UI4_CMD_END_PASS)) {
+      RecordedUi4Command rewritten = cmd;
+      rewritten.pass_rt_target_id = override_rt_target_id;
+      if (rewritten.opcode == SHIFT_UI4_CMD_BEGIN_PASS) {
+        rewritten.pass_rt_width = eff_w;
+        rewritten.pass_rt_height = eff_h;
+        rewritten.pass_mode = override_pass_mode;
+      }
+      EmitCommand(false, std::move(rewritten));
+    } else {
+      EmitCommand(false, cmd);
+    }
+  }
+  if (override_rt_target_id != 0u && !slot.empty() && !slot_has_end) {
+    RecordedUi4Command ep{};
+    ep.opcode = SHIFT_UI4_CMD_END_PASS;
+    ep.pass_rt_target_id = override_rt_target_id;
+    EmitCommand(false, std::move(ep));
   }
   // Consume the committed slot on playback so TU4's 12-slot catch-up loop never
   // replays stale command groups from earlier frames (prevents 2x/3x HUD stacking).
@@ -930,15 +1032,16 @@ ShiftUi4FixedFuncCommandStream Ui4CommandRecorder::BuildCommandStream(uint8_t pr
       ShiftUi4CmdBeginPass bp{};
       bp.hdr.opcode = static_cast<uint32_t>(SHIFT_UI4_CMD_BEGIN_PASS);
       bp.hdr.total_bytes = static_cast<uint32_t>(sizeof(bp));
-      bp.rt_target_id = 0u;
-      bp.rt_width = canvas_w_;
-      bp.rt_height = canvas_h_;
-      bp.clear_flags = 0u;
+      const bool is_offscreen = (cmd.pass_rt_target_id != 0u);
+      bp.rt_target_id = cmd.pass_rt_target_id;
+      bp.rt_width = (is_offscreen && cmd.pass_rt_width > 0u) ? cmd.pass_rt_width : canvas_w_;
+      bp.rt_height = (is_offscreen && cmd.pass_rt_height > 0u) ? cmd.pass_rt_height : canvas_h_;
+      bp.clear_flags = is_offscreen ? SHIFT_UI4_CLEAR_COLOR : 0u;
       bp.clear_argb = cmd.pass_clear_argb;
       bp.ortho_half_pixel_mode = projection_mode;
-      bp.gamma2_encode = 1u;  // FH1 TU4 uses sqrt(abs(...)) gamma-2.0 output.
+      bp.gamma2_encode = is_offscreen ? 0u : 1u;  // Main FH1 uses sqrt gamma-2.0; offscreen DigitalGauge RTT is linear UNORM.
       bp.fm3_pixel_snap = 0u;
-      bp.pass_mode = 0u;
+      bp.pass_mode = is_offscreen ? cmd.pass_mode : 0u;
       AppendBytes(packed_binary_, &bp, sizeof(bp));
       AppendZeroPadTo4(packed_binary_);
       ++emitted_count;
@@ -946,7 +1049,7 @@ ShiftUi4FixedFuncCommandStream Ui4CommandRecorder::BuildCommandStream(uint8_t pr
       ShiftUi4CmdEndPass ep{};
       ep.hdr.opcode = static_cast<uint32_t>(SHIFT_UI4_CMD_END_PASS);
       ep.hdr.total_bytes = static_cast<uint32_t>(sizeof(ep));
-      ep.rt_target_id = 0u;
+      ep.rt_target_id = cmd.pass_rt_target_id;
       AppendBytes(packed_binary_, &ep, sizeof(ep));
       AppendZeroPadTo4(packed_binary_);
       ++emitted_count;

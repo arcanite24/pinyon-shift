@@ -824,12 +824,23 @@ void PinyonShiftApp::OnConfigurePaths(rex::PathConfig& paths) {
     }
   }
   if (!aot_precompile_only && REXCVAR_GET(pinyon_shift_repair_car_cards)) {
-    const size_t repaired = pinyon_shift::save::QuarantineStripedCarCards(
-        paths.user_data_root, state_root / "backups" / "car-cards");
-    if (repaired) {
-      REXLOG_INFO("Moved {} striped car card(s) to backups/car-cards", repaired);
-      pinyon_shift::diagnostics::RecordEvent("save.car_cards.repaired",
-                                             {{"cards", std::to_string(repaired)}});
+    std::error_code car_card_ec;
+    const auto car_card_backup = state_root / "backups" / "car-cards";
+    const auto car_card_stamp = car_card_backup / ".quarantine_checked_v1";
+    const bool already_checked = std::filesystem::is_regular_file(car_card_stamp, car_card_ec);
+    if (!already_checked) {
+      const size_t repaired = pinyon_shift::save::QuarantineStripedCarCards(
+          paths.user_data_root, car_card_backup);
+      if (repaired) {
+        REXLOG_INFO("Moved {} striped car card(s) to backups/car-cards", repaired);
+        pinyon_shift::diagnostics::RecordEvent("save.car_cards.repaired",
+                                               {{"cards", std::to_string(repaired)}});
+      }
+      std::filesystem::create_directories(car_card_backup, car_card_ec);
+      if (!car_card_ec) {
+        std::ofstream stamp_out(car_card_stamp, std::ios::binary | std::ios::trunc);
+        if (stamp_out) stamp_out << "1\n";
+      }
     }
   }
   // Mods play a separate profile (NP-7.5), started from a copy of the

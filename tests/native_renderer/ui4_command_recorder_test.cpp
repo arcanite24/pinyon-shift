@@ -1828,6 +1828,84 @@ void TestAdvancePresentationShowroomEnvMapReady() {
                                                 pm_ptr_addr) == 0u);
 }
 
+void TestOffscreenDigitalGaugeRttPassDoesNotLeakToMainPass() {
+  Ui4CommandRecorder rec;
+  rec.ResetFrame(77, 1280, 720);
+
+  const float quad_vtx[4 * 8] = {
+      0.0f,   0.0f,   0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+      512.0f, 0.0f,   0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f,
+      512.0f, 256.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f,
+      0.0f,   256.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f,
+  };
+  const uint64_t kGaugeRttId = 0x3A110000ull;
+
+  // 1) Immediate offscreen CDigitalGauge pass (sub_824B0310 scope, dims inferred from viewport).
+  rec.BeginRender(false, 2u, 0xFF000000u, kGaugeRttId, 0u, 0u, 1u);
+  rec.SetViewport(false, 0.0f, 0.0f, 512.0f, 256.0f, 0.0f, 1.0f);
+  rec.DrawPrimitive(false, 4, 0, 1, 3,
+                    reinterpret_cast<const uint8_t*>(quad_vtx), 3 * 32u);
+  rec.EndRender(false);
+
+  // 2) Command-group pass recorded on UI thread with tiling rt_mode=2 (rt_target_id=0) and
+  // replayed inside sub_824B0310 with offscreen override (dims inferred from slot viewport).
+  rec.BeginCommandGroup(2u, 0u, 0u, 0u, 0u, 0u);
+  rec.SetViewport(true, 0.0f, 0.0f, 512.0f, 256.0f, 0.0f, 1.0f);
+  rec.DrawPrimitive(true, 4, 0, 1, 3,
+                    reinterpret_cast<const uint8_t*>(quad_vtx), 3 * 32u);
+  rec.EndCommandGroup(0u);
+  rec.PlayCommandGroup(0u, kGaugeRttId, 0u, 0u, 1u);
+
+  // 3) Main backbuffer HUD pass (rt_mode=2, no offscreen override -> targets main canvas 0).
+  rec.BeginRender(false, 2u, 0u);
+  rec.SetViewport(false, 0.0f, 0.0f, 1280.0f, 720.0f, 0.0f, 1.0f);
+  rec.DrawPrimitive(false, 4, 0, 1, 3,
+                    reinterpret_cast<const uint8_t*>(quad_vtx), 3 * 32u);
+  rec.EndRender(false);
+
+  const auto stream = rec.BuildCommandStream(0);
+  assert(stream.command_count == 9u);
+
+  std::vector<ShiftUi4CmdBeginPass> begins;
+  std::vector<ShiftUi4CmdEndPass> ends;
+  size_t off = 0u;
+  while (off + sizeof(ShiftUi4CmdHeader) <= stream.command_bytes_size) {
+    ShiftUi4CmdHeader hdr{};
+    std::memcpy(&hdr, stream.command_bytes + off, sizeof(hdr));
+    assert(hdr.total_bytes >= sizeof(hdr));
+    if (hdr.opcode == SHIFT_UI4_CMD_BEGIN_PASS) {
+      ShiftUi4CmdBeginPass bp{};
+      std::memcpy(&bp, stream.command_bytes + off, sizeof(bp));
+      begins.push_back(bp);
+    } else if (hdr.opcode == SHIFT_UI4_CMD_END_PASS) {
+      ShiftUi4CmdEndPass ep{};
+      std::memcpy(&ep, stream.command_bytes + off, sizeof(ep));
+      ends.push_back(ep);
+    }
+    off += hdr.total_bytes;
+    off = (off + 3u) & ~size_t(3u);
+  }
+  assert(begins.size() == 3u && ends.size() == 3u);
+
+  // Passes 0 & 1 (immediate & command-group offscreen DigitalGauge) must target kGaugeRttId
+  // with linear UNORM output, color clear, and pass_mode == 1 (never leaking to rt_target_id == 0).
+  for (size_t i = 0; i < 2; ++i) {
+    assert(begins[i].rt_target_id == kGaugeRttId);
+    assert(begins[i].rt_width == 512u && begins[i].rt_height == 256u);
+    assert(begins[i].pass_mode == 1u);
+    assert((begins[i].clear_flags & SHIFT_UI4_CLEAR_COLOR) != 0u);
+    assert(begins[i].gamma2_encode == 0u);
+    assert(ends[i].rt_target_id == kGaugeRttId);
+  }
+  // Pass 2 (main backbuffer rt_mode == 2) must target main canvas 0 with gamma2_encode == 1.
+  assert(begins[2].rt_target_id == 0u);
+  assert(begins[2].rt_width == 1280u && begins[2].rt_height == 720u);
+  assert(begins[2].pass_mode == 0u);
+  assert(begins[2].clear_flags == 0u);
+  assert(begins[2].gamma2_encode == 1u);
+  assert(ends[2].rt_target_id == 0u);
+}
+
 }  // namespace
 
 int main() {
@@ -1854,6 +1932,7 @@ int main() {
   TestNativeLiveryBakerAndNegativeControls();
   TestUi4ZeroXenosBypassAndHudCompositePolicies();
   TestAdvancePresentationShowroomEnvMapReady();
+  TestOffscreenDigitalGaugeRttPassDoesNotLeakToMainPass();
   std::cout << "ui4_command_recorder_test: ALL PASS\n";
   return 0;
 }
