@@ -643,7 +643,7 @@ struct SceneSnapshot {
   ShiftCrowdSpectatorState crowd_spectators[kMaxCrowdSpectators]{};
   uint32_t skid_quad_count = 0;
   uint64_t skid_layout_hash = 0;
-  ShiftSkidQuadState skid_quads[kMaxSkidQuads]{};
+  std::shared_ptr<const std::vector<ShiftSkidQuadState>> skid_quads_ptr;
   uint32_t particle_emitter_count = 0;
   uint32_t particle_count = 0;
   uint64_t particle_layout_hash = 0;
@@ -701,6 +701,7 @@ struct SceneSnapshot {
     crowd_layout_hash = 0;
     skid_quad_count = 0;
     skid_layout_hash = 0;
+    skid_quads_ptr.reset();
     particle_emitter_count = 0;
     particle_count = 0;
     particle_layout_hash = 0;
@@ -801,9 +802,7 @@ struct SceneSnapshot {
     }
     skid_quad_count = std::min(src.skid_quad_count, kMaxSkidQuads);
     skid_layout_hash = src.skid_layout_hash;
-    if (skid_quad_count > 0u) {
-      std::memcpy(skid_quads, src.skid_quads, skid_quad_count * sizeof(ShiftSkidQuadState));
-    }
+    skid_quads_ptr = src.skid_quads_ptr;
     particle_emitter_count = std::min(src.particle_emitter_count, kMaxParticleEmitters);
     particle_count = std::min(src.particle_count, kMaxParticles);
     particle_layout_hash = src.particle_layout_hash;
@@ -3970,12 +3969,13 @@ struct SkidmarkRingCache {
   uint32_t ib_write = 0u;
   uint32_t quad_count = 0u;
   uint64_t layout_hash = 0u;
-  std::vector<ShiftSkidQuadState> quads;
+  std::shared_ptr<const std::vector<ShiftSkidQuadState>> quads;
 };
 
 void ProbeWorldSkidmarks(rex::memory::Memory* mem, SkidmarkRingCache& cache, SceneSnapshot& out) {
   out.skid_quad_count = 0u;
   out.skid_layout_hash = 0u;
+  out.skid_quads_ptr.reset();
   if (!mem || !pinyon_shift::fh1::kTitleUpdateV4) return;
   constexpr uint32_t kSkidBase = 0x833D5D50u;
   constexpr uint32_t kMaxVbVerts = 9000u;
@@ -3993,21 +3993,24 @@ void ProbeWorldSkidmarks(rex::memory::Memory* mem, SkidmarkRingCache& cache, Sce
   if (used_quads == 0u || ib_read > kMaxIbIndices || ib_write > kMaxIbIndices ||
       (ib_read & 3u) != 0u || (ib_write & 3u) != 0u) {
     cache.valid = false;
+    cache.quads.reset();
     return;
   }
   if (cache.valid && cache.vb_ptr == vb_ptr && cache.ib_ptr == ib_ptr &&
       cache.used_quads == used_quads && cache.ib_read == ib_read && cache.ib_write == ib_write) {
     out.skid_quad_count = cache.quad_count;
     out.skid_layout_hash = cache.layout_hash;
-    if (cache.quad_count > 0u) {
-      std::memcpy(out.skid_quads, cache.quads.data(),
-                  size_t(cache.quad_count) * sizeof(ShiftSkidQuadState));
-    }
+    out.skid_quads_ptr = cache.quads;
     return;
   }
 
   const uint8_t* vb_host = mem->TranslateVirtual<const uint8_t*>(vb_ptr);
   const uint8_t* ib_host = mem->TranslateVirtual<const uint8_t*>(ib_ptr);
+  auto built = std::make_shared<std::vector<ShiftSkidQuadState>>();
+  const uint32_t est_quads = (ib_read < ib_write)
+                                 ? ((ib_write - ib_read) >> 2u)
+                                 : (((kMaxIbIndices - ib_read) + ib_write) >> 2u);
+  built->reserve(std::min(est_quads, SceneSnapshot::kMaxSkidQuads));
   uint64_t h = 14695981039346656037ull;
   auto mix_u32 = [&](uint32_t v) {
     h ^= uint64_t(v);
@@ -4015,7 +4018,7 @@ void ProbeWorldSkidmarks(rex::memory::Memory* mem, SkidmarkRingCache& cache, Sce
   };
   auto emit_range = [&](uint32_t start_idx, uint32_t end_idx) {
     for (uint32_t idx = start_idx;
-         idx + 4u <= end_idx && out.skid_quad_count < SceneSnapshot::kMaxSkidQuads; idx += 4u) {
+         idx + 4u <= end_idx && built->size() < SceneSnapshot::kMaxSkidQuads; idx += 4u) {
       const uint8_t* ib_p = ib_host + size_t(idx) * 2u;
       const uint16_t vi[4] = {
           ReadHostBeU16(ib_p + 0u),
@@ -4024,28 +4027,35 @@ void ProbeWorldSkidmarks(rex::memory::Memory* mem, SkidmarkRingCache& cache, Sce
           ReadHostBeU16(ib_p + 6u),
       };
       if (vi[0] >= kMaxVbVerts || vi[1] >= kMaxVbVerts || vi[2] >= kMaxVbVerts || vi[3] >= kMaxVbVerts) continue;
-      ShiftSkidQuadState& q = out.skid_quads[out.skid_quad_count];
+      ShiftSkidQuadState q{};
+      uint32_t px0_bits = 0u, pz0_bits = 0u;
       bool ok = true;
       for (int k = 0; k < 4; ++k) {
         const uint8_t* vp = vb_host + size_t(vi[k]) * kVbStride;
-        q.v[k].pos[0] = ReadHostBeF32(vp + 0u);
-        q.v[k].pos[1] = ReadHostBeF32(vp + 4u);
-        q.v[k].pos[2] = ReadHostBeF32(vp + 8u);
-        q.v[k].u = ReadHostBeF32(vp + 12u);
-        q.v[k].v = ReadHostBeF32(vp + 16u);
-        q.v[k].argb = ReadHostBeU32(vp + 24u);
-        if (!std::isfinite(q.v[k].pos[0]) || !std::isfinite(q.v[k].pos[1]) || !std::isfinite(q.v[k].pos[2]) ||
-            !std::isfinite(q.v[k].u) || !std::isfinite(q.v[k].v)) {
+        const uint32_t bx = ReadHostBeU32(vp + 0u);
+        const uint32_t by = ReadHostBeU32(vp + 4u);
+        const uint32_t bz = ReadHostBeU32(vp + 8u);
+        const uint32_t bu = ReadHostBeU32(vp + 12u);
+        const uint32_t bv = ReadHostBeU32(vp + 16u);
+        if (((bx & 0x7F800000u) == 0x7F800000u) || ((by & 0x7F800000u) == 0x7F800000u) ||
+            ((bz & 0x7F800000u) == 0x7F800000u) || ((bu & 0x7F800000u) == 0x7F800000u) ||
+            ((bv & 0x7F800000u) == 0x7F800000u)) {
           ok = false;
           break;
         }
+        std::memcpy(&q.v[k].pos[0], &bx, 4u);
+        std::memcpy(&q.v[k].pos[1], &by, 4u);
+        std::memcpy(&q.v[k].pos[2], &bz, 4u);
+        std::memcpy(&q.v[k].u, &bu, 4u);
+        std::memcpy(&q.v[k].v, &bv, 4u);
+        q.v[k].argb = ReadHostBeU32(vp + 24u);
+        if (k == 0) px0_bits = bx, pz0_bits = bz;
       }
       if (!ok) continue;
       mix_u32(uint32_t(vi[0]) | (uint32_t(vi[2]) << 16u));
       mix_u32(q.v[0].argb ^ q.v[2].argb);
-      mix_u32(uint32_t(std::llround(double(q.v[0].pos[0]) * 100.0)) ^
-              uint32_t(std::llround(double(q.v[0].pos[2]) * 100.0)));
-      ++out.skid_quad_count;
+      mix_u32(px0_bits ^ pz0_bits);
+      built->push_back(q);
     }
   };
   if (ib_read < ib_write) {
@@ -4054,16 +4064,19 @@ void ProbeWorldSkidmarks(rex::memory::Memory* mem, SkidmarkRingCache& cache, Sce
     emit_range(ib_read, kMaxIbIndices);
     if (ib_write > 0u) emit_range(0u, ib_write);
   }
-  out.skid_layout_hash = h ^ (uint64_t(out.skid_quad_count) << 32u) ^ (uint64_t(ib_read) << 16u) ^ uint64_t(ib_write);
+  const uint32_t qcount = uint32_t(built->size());
+  out.skid_quad_count = qcount;
+  out.skid_layout_hash = h ^ (uint64_t(qcount) << 32u) ^ (uint64_t(ib_read) << 16u) ^ uint64_t(ib_write);
+  out.skid_quads_ptr = built;
   cache.valid = true;
   cache.vb_ptr = vb_ptr;
   cache.ib_ptr = ib_ptr;
   cache.used_quads = used_quads;
   cache.ib_read = ib_read;
   cache.ib_write = ib_write;
-  cache.quad_count = out.skid_quad_count;
+  cache.quad_count = qcount;
   cache.layout_hash = out.skid_layout_hash;
-  cache.quads.assign(out.skid_quads, out.skid_quads + out.skid_quad_count);
+  cache.quads = std::move(built);
 }
 
 // TU4 CParticleManagerComponent -> embedded CParticleSystemManagerNew (+16) ->
@@ -7763,8 +7776,8 @@ class BridgeState {
     fd.crowd_spectator_count = psnap.crowd_spectator_count;
     fd.crowd_spectators = psnap.crowd_spectators;
     fd.crowd_layout_hash = psnap.crowd_layout_hash;
-    fd.skid_quad_count = psnap.skid_quad_count;
-    fd.skid_quads = psnap.skid_quads;
+    fd.skid_quad_count = psnap.skid_quads_ptr ? std::min(psnap.skid_quad_count, uint32_t(psnap.skid_quads_ptr->size())) : 0u;
+    fd.skid_quads = (fd.skid_quad_count > 0u) ? psnap.skid_quads_ptr->data() : nullptr;
     fd.skid_layout_hash = psnap.skid_layout_hash;
     fd.particle_emitter_count = psnap.particle_emitter_count;
     fd.particle_emitters = psnap.particle_emitters;
