@@ -389,23 +389,30 @@ public class PinyonShiftActivity extends SDLActivity {
                 case "SM7475": return "725";
                 case "SM7550": return "720";
                 case "SM7675": return "732";
+                case "SM8735": return "825";
                 case "SM8750": return "830";
+                case "SM8850": return "840";
                 default: break;
             }
         }
         return null;
     }
 
-    // Adreno 7xx and 8xx: bundled Mesa 27 Turnip Shift v1 (SDK 35, Vulkan 1.4,
-    // VK_KHR_fragment_shading_rate, fast-locking PROFILED autotuner; measured
-    // faster than Turnip Gen8 V37 on Odin 2 Portal Adreno 740 with zero present
-    // stalls). On AYN Thor (Qualcomm 0676.53 firmware), bundled Turnip can
-    // wedge the GPU until reboot, so keep the system Vulkan driver there.
+    // Bundled Mesa Turnip driver recommendations:
+    // - Adreno 8xx (825/830/840 / SM8750): Turnip Gen8 V37 (StevenMXZ Mesa 26.3
+    //   a995eaeda4), which handles Android 16 QCOM gralloc swapchain tiling
+    //   cleanly on SurfaceFlinger scanout (turnip-shift-v1 Mesa 27.0-devel
+    //   produces UBWC/macrotile snow on Adreno 830).
+    // - Adreno 7xx (730/740/750): Turnip Shift v1 (Odin 2 Portal verified).
+    // - AYN Thor (Qualcomm 0676.53 firmware): bundled Turnip can wedge the GPU
+    //   until reboot, so keep the system Vulkan driver there.
     private static String recommendedDriver(String adreno) {
+        if (adreno == null) return null;
         if (Build.MODEL != null && Build.MODEL.toLowerCase(Locale.ROOT).contains("thor")) {
             return null;
         }
-        return adreno.startsWith("7") || adreno.startsWith("8") ? "turnip-shift-v1" : null;
+        if (adreno.startsWith("8")) return "turnip-gen8-v37";
+        return adreno.startsWith("7") ? "turnip-shift-v1" : null;
     }
 
     // Copies each driver folder under the package's assets/drivers into

@@ -149,7 +149,9 @@ final class LauncherConfig {
                 case "SM7475": return "725";
                 case "SM7550": return "720";
                 case "SM7675": return "732";
+                case "SM8735": return "825";
                 case "SM8750": return "830";
+                case "SM8850": return "840";
                 default: break;
             }
         }
@@ -161,7 +163,8 @@ final class LauncherConfig {
         if (Build.MODEL != null && Build.MODEL.toLowerCase(Locale.ROOT).contains("thor")) {
             return null;
         }
-        return (adreno.startsWith("7") || adreno.startsWith("8")) ? "turnip-shift-v1" : null;
+        if (adreno.startsWith("8")) return "turnip-gen8-v37";
+        return adreno.startsWith("7") ? "turnip-shift-v1" : null;
     }
 
     static String gpuLabel() {
