@@ -4689,18 +4689,22 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
   d.shadow_distance = uint8_t(REXCVAR_GET(pinyon_shift_native_shadow_distance));
   d.velocity_blur = uint8_t(REXCVAR_GET(pinyon_shift_native_velocity_blur));
   d.vrs = REXCVAR_GET(pinyon_shift_native_vrs) ? 1u : 0u;
-  d.tonemapper = uint8_t(REXCVAR_GET(pinyon_shift_native_tonemapper));
+  d.tonemapper = ResolveNativeTonemapperForPreset(
+      q, uint8_t(REXCVAR_GET(pinyon_shift_native_tonemapper)));
   d.car_detail = REXCVAR_GET(pinyon_shift_native_car_detail) ? 1u : 0u;
   d.hex_tiling = REXCVAR_GET(pinyon_shift_native_hex_tiling) ? 1u : 0u;
   d.model_lod = uint8_t(REXCVAR_GET(pinyon_shift_native_model_lod));
   d.draw_distance = uint8_t(REXCVAR_GET(pinyon_shift_native_draw_distance));
-  d.max_lod = REXCVAR_GET(pinyon_shift_native_max_lod) ? 1u : 0u;
+  d.max_lod = ResolveNativeMaxLodForPreset(q, REXCVAR_GET(pinyon_shift_native_max_lod));
   d.rt_mode = uint8_t(REXCVAR_GET(pinyon_shift_native_renderer_rt));
   d.rt_bounces = uint8_t(REXCVAR_GET(pinyon_shift_native_rt_bounces));
   d.rt_spp = uint8_t(REXCVAR_GET(pinyon_shift_native_rt_spp));
   d.rt_denoise = REXCVAR_GET(pinyon_shift_native_rt_denoise) ? 1u : 0u;
   if (q == SHIFT_RENDER_QUALITY_RETAIL) {
-    // Strict Retail Pure isolation: never pass Next-Gen tiers, weather overrides, or XB1 assets to the backend.
+    // Strict Retail Pure isolation: never pass Next-Gen tiers, weather overrides,
+    // tonemapper/max_lod overrides, or XB1 assets to the backend.
+    d.tonemapper = 0u;
+    d.max_lod = 0u;
     d.weather_quality = 0u;
     d.weather_preset = 0u;
     d.atmosphere_quality = 0u;
@@ -5596,7 +5600,10 @@ class BridgeState {
     uint32_t player_dyn_addr = 0u;
     float car_real_rpm[SceneSnapshot::kMaxCars]{};
     uint8_t car_is_traffic[SceneSnapshot::kMaxCars]{};
-    const bool force_max_lod = REXCVAR_GET(pinyon_shift_native_max_lod);
+    const bool force_max_lod =
+        ResolveNativeMaxLodForPreset(uint8_t(REXCVAR_GET(pinyon_shift_native_renderer_quality)),
+                                     REXCVAR_GET(pinyon_shift_native_max_lod),
+                                     IsParityStrictRetailEnabled()) != 0u;
     float player_rx[3]{1.0f, 0.0f, 0.0f};
     float player_ry[3]{0.0f, 1.0f, 0.0f};
     float player_rz[3]{0.0f, 0.0f, 1.0f};

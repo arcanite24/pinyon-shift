@@ -251,4 +251,20 @@ inline bool ShouldCloseNativeFmv(bool native_finished, bool valid_3d_active,
   return false;
 }
 
+// Pure tonemapper & max-LOD Retail Pure lock policy:
+// Retail Pure (quality_preset == 4) and strict retail parity lock tonemapper to
+// 0 (Hable Retail) and max_lod to 0 (Off). All other Native presets (0..3,
+// 5=Custom, 6=Next-Gen, 7=Retail Next-Gen) pass live user selections through.
+inline uint8_t ResolveNativeTonemapperForPreset(uint8_t quality_preset, uint8_t requested,
+                                                bool strict_retail = false) noexcept {
+  if (quality_preset == 4u || strict_retail) return 0u;
+  return requested <= 3u ? requested : 0u;
+}
+
+inline uint8_t ResolveNativeMaxLodForPreset(uint8_t quality_preset, bool requested,
+                                            bool strict_retail = false) noexcept {
+  if (quality_preset == 4u || strict_retail) return 0u;
+  return requested ? 1u : 0u;
+}
+
 }  // namespace pinyon_shift::native_renderer::forzatech_bridge

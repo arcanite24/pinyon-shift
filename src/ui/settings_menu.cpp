@@ -254,6 +254,8 @@ void ApplyRowDescriptions(std::vector<MenuRow>& rows) {
       {"SHADOW CASCADES", "Number of cascaded shadow splits extending outward from the camera."},
       {"ANISOTROPIC FILTERING", "Improves road and texture sharpness at shallow viewing angles."},
       {"RAY TRACING", "Experimental hardware ray tracing mode for supported Vulkan GPUs."},
+      {"TONEMAPPER", "HDR-to-SDR tone mapping curve (Hable Retail, AgX, GT Filmic, or PBR Neutral; locked to Hable on Retail Pure)."},
+      {"MAX LOD", "Force highest-detail LOD0 models and extended draw/stream reach (locked Off on Retail Pure)."},
       {"DISPLAY MODE", "Choose borderless fullscreen, exclusive fullscreen, or windowed mode."},
       {"MONITOR", "Select which display monitor presents the game window."},
       {"REFRESH RATE", "Preferred display refresh rate in exclusive fullscreen mode."},
@@ -1408,7 +1410,9 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       set_both("pinyon_shift_native_vrs",
                kMobile ? (is_ultra ? "false" : "true")
                        : ((is_retail_base || is_ultra) ? "false" : "true"));
-      set_both("pinyon_shift_native_tonemapper", "0");
+      if (prev_q == "4" || Unquote(page.Saved("pinyon_shift_native_tonemapper")).empty()) {
+        set_both("pinyon_shift_native_tonemapper", "0");
+      }
       set_both("pinyon_shift_native_hex_tiling", (!kMobile && (is_ultra || is_high)) ? "true" : "false");
       set_both("pinyon_shift_native_model_lod",
                is_ultra ? "3"
@@ -1420,7 +1424,9 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                : (is_med || is_retail_base) ? "1" : "0");
       set_both("pinyon_shift_native_car_detail",
                (is_ultra || (is_high && !kMobile)) ? "true" : "false");
-      set_both("pinyon_shift_native_max_lod", "false");
+      if (prev_q == "4" || Unquote(page.Saved("pinyon_shift_native_max_lod")).empty()) {
+        set_both("pinyon_shift_native_max_lod", "false");
+      }
       set_both("pinyon_shift_native_weather", is_any_nextgen ? (kMobile ? "2" : "3") : "0");
       set_both("pinyon_shift_native_atmosphere", is_any_nextgen ? "2" : "0");
       set_both("pinyon_shift_native_cloud_shadows", is_any_nextgen ? (kMobile ? "1" : "2") : "0");
@@ -1530,6 +1536,31 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                             {"HYBRID", {{"pinyon_shift_native_renderer_rt", "1"}}},
                             {"PATH TRACE", {{"pinyon_shift_native_renderer_rt", "2"}}}}));
 #endif
+
+    // Tonemapper & Max LOD: directly visible & live-adjustable on all non-Retail Native presets
+    // (Low/Medium/High/Ultra/Custom/Next-Gen/Retail Next-Gen), strictly locked on Retail Pure (q=4).
+    if (SameValue(saved_q, "4")) {
+      MenuRow tm_locked;
+      tm_locked.label = "TONEMAPPER";
+      tm_locked.value = [] { return std::string("HABLE (RETAIL)"); };
+      tm_locked.enabled = [] { return false; };
+      rows.push_back(std::move(tm_locked));
+
+      MenuRow lod_locked;
+      lod_locked.label = "MAX LOD";
+      lod_locked.value = [] { return std::string("OFF"); };
+      lod_locked.enabled = [] { return false; };
+      rows.push_back(std::move(lod_locked));
+    } else {
+      rows.push_back(Setting("TONEMAPPER",
+                             {{"HABLE (RETAIL)", {{"pinyon_shift_native_tonemapper", "0"}}},
+                              {"AGX", {{"pinyon_shift_native_tonemapper", "1"}}},
+                              {"GT FILMIC", {{"pinyon_shift_native_tonemapper", "2"}}},
+                              {"PBR NEUTRAL", {{"pinyon_shift_native_tonemapper", "3"}}}}));
+      rows.push_back(Setting("MAX LOD",
+                             {{"OFF", {{"pinyon_shift_native_max_lod", "false"}}},
+                              {"ON", {{"pinyon_shift_native_max_lod", "true"}}}}));
+    }
 
     // 5. All 17 individual Next-Gen Graphics & XB1 HD Asset Pack toggles (always visible
     // whenever Native ForzaTech is selected; display true effective preset values and
@@ -1803,11 +1834,6 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       add_custom_setting("VARIABLE RATE SHADING",
                          {{"OFF", {{"pinyon_shift_native_vrs", "false"}}},
                           {"ON", {{"pinyon_shift_native_vrs", "true"}}}});
-      add_custom_setting("TONEMAPPER",
-                         {{"HABLE (RETAIL)", {{"pinyon_shift_native_tonemapper", "0"}}},
-                          {"AGX", {{"pinyon_shift_native_tonemapper", "1"}}},
-                          {"GT FILMIC", {{"pinyon_shift_native_tonemapper", "2"}}},
-                          {"PBR NEUTRAL", {{"pinyon_shift_native_tonemapper", "3"}}}});
       add_custom_setting("MODEL LOD",
                          {{"LOW", {{"pinyon_shift_native_model_lod", "0"}}},
                           {"MEDIUM", {{"pinyon_shift_native_model_lod", "1"}}},
@@ -1826,9 +1852,6 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       add_custom_setting("CAR DETAIL",
                          {{"DEFAULT", {{"pinyon_shift_native_car_detail", "false"}}},
                           {"ULTRA", {{"pinyon_shift_native_car_detail", "true"}}}});
-      add_custom_setting("MAX LOD",
-                         {{"OFF", {{"pinyon_shift_native_max_lod", "false"}}},
-                          {"ON", {{"pinyon_shift_native_max_lod", "true"}}}});
       add_custom_setting("HEX TILING",
                          {{"OFF", {{"pinyon_shift_native_hex_tiling", "false"}}},
                           {"ON", {{"pinyon_shift_native_hex_tiling", "true"}}}});
