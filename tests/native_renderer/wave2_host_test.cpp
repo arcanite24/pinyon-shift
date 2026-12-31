@@ -507,6 +507,56 @@ void TestWave4bAndroidFifo120HzAndHudlessSkip() {
          "Post-hitch re-anchor preserves exact integer phase lock with actualPresentTime");
 }
 
+void TestRecommendedDefaultsResetsXb1Assets() {
+  using pinyon_shift::config::HostConfig;
+  using pinyon_shift::platform::ApplyHardwarePresetNow;
+  using pinyon_shift::platform::HardwareGpuInfo;
+  using pinyon_shift::platform::RecommendHardwarePreset;
+
+  const auto tmp_dir =
+      std::filesystem::temp_directory_path() / "pinyon_shift_wave2_xb1_reset_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tmp_dir, ec);
+  std::filesystem::create_directories(tmp_dir, ec);
+  const auto cfg_path = tmp_dir / "custom.toml";
+  {
+    std::ofstream out(cfg_path, std::ios::binary | std::ios::trunc);
+    out << "pinyon_shift_native_renderer_quality = 5\n"
+           "pinyon_shift_native_ssao = 5\n"
+           "pinyon_shift_native_xb1_sky_luts = false\n"
+           "pinyon_shift_native_xb1_car_pbr_vfx = false\n"
+           "pinyon_shift_native_xb1_world_textures = false\n"
+           "pinyon_shift_native_xb1_car_models = false\n"
+           "pinyon_shift_native_xb1_audio = false\n";
+  }
+  HardwareGpuInfo gpu{};
+  gpu.device_name = "NVIDIA GeForce RTX 4080";
+  gpu.is_discrete = true;
+  gpu.vram_bytes = 16ull << 30;
+  gpu.has_dlss = true;
+  const auto preset = RecommendHardwarePreset(gpu);
+  HostConfig cfg(cfg_path);
+  ApplyHardwarePresetNow(preset, cfg);
+
+  HostConfig reloaded(cfg_path);
+  Expect(reloaded.Load(), "Reset config reloads cleanly");
+  Expect(reloaded.Get("pinyon_shift_native_renderer_quality").value_or("") == "4",
+         "Desktop Ultra recommended default resets quality preset to Retail Pure (4)");
+  Expect(reloaded.Get("pinyon_shift_native_ssao").value_or("") == "0",
+         "Recommended defaults reset native SSAO to 0");
+  Expect(reloaded.Get("pinyon_shift_native_xb1_sky_luts").value_or("") == "true",
+         "Recommended defaults reset xb1_sky_luts to true");
+  Expect(reloaded.Get("pinyon_shift_native_xb1_car_pbr_vfx").value_or("") == "true",
+         "Recommended defaults reset xb1_car_pbr_vfx to true");
+  Expect(reloaded.Get("pinyon_shift_native_xb1_world_textures").value_or("") == "true",
+         "Recommended defaults reset xb1_world_textures to true");
+  Expect(reloaded.Get("pinyon_shift_native_xb1_car_models").value_or("") == "true",
+         "Recommended defaults reset xb1_car_models to true");
+  Expect(reloaded.Get("pinyon_shift_native_xb1_audio").value_or("") == "true",
+         "Recommended defaults reset xb1_audio to true");
+  std::filesystem::remove_all(tmp_dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -521,6 +571,7 @@ int main() {
   TestWave4DisplayTimingAndMvfgRefresh();
   TestWave4SelectWorldMapZeroXenosInvariant();
   TestWave4bAndroidFifo120HzAndHudlessSkip();
+  TestRecommendedDefaultsResetsXb1Assets();
 
   if (g_failures != 0) {
     std::cerr << g_failures << " Wave 2 host check(s) failed\n";

@@ -383,6 +383,7 @@ void ApplyHardwarePresetNow(const HardwarePreset& preset, config::HostConfig& co
   // Reset Next-Gen granular overrides back to clean retail defaults so Recommended Defaults
   // clears any prior Custom/Next-Gen overrides cleanly in both live cvars and config.
   static constexpr std::pair<const char*, const char*> kNextGenReset[] = {
+      {"pinyon_shift_native_ssao", "0"},
       {"pinyon_shift_native_weather", "0"},
       {"pinyon_shift_native_weather_preset", "1"},
       {"pinyon_shift_native_wetness_override", "-1.0"},
@@ -394,6 +395,11 @@ void ApplyHardwarePresetNow(const HardwarePreset& preset, config::HostConfig& co
       {"pinyon_shift_native_bloom_grading", "0"},
       {"pinyon_shift_native_headlight_shadows", "0"},
       {"pinyon_shift_native_water", "0"},
+      {"pinyon_shift_native_xb1_sky_luts", "true"},
+      {"pinyon_shift_native_xb1_car_pbr_vfx", "true"},
+      {"pinyon_shift_native_xb1_world_textures", "true"},
+      {"pinyon_shift_native_xb1_car_models", "true"},
+      {"pinyon_shift_native_xb1_audio", "true"},
   };
   for (const auto& [name, literal] : kNextGenReset) {
     rex::cvar::SetFlagByName(name, literal);

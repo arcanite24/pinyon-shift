@@ -51,6 +51,7 @@ bool xeXamIsUIActive();
 
 #if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
 #include <shift/forzatech_render_api.h>
+#include "native_renderer/forzatech_bridge/xb1_abi_compat.h"
 #include <shift/forzatech_session_api.h>
 static_assert(SHIFT_FORZATECH_RENDER_ABI_VERSION >= 30u,
               "horizon1-recomp native render bridge requires ForzaTech Render ABI v29+");
@@ -116,8 +117,8 @@ REXCVAR_DEFINE_UINT32(pinyon_shift_native_renderer_shadow_cascades, kDefaultNati
 REXCVAR_DEFINE_UINT32(
     pinyon_shift_native_renderer_quality, 4, "Graphics",
     "Native ForzaTech renderer quality preset (0=Low, 1=Medium, 2=High, 3=Ultra, 4=Retail Pure, "
-    "5=Custom, 6=Next-Gen)")
-    .range(0, 6)
+    "5=Custom, 6=Next-Gen, 7=Retail Next-Gen)")
+    .range(0, 7)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_UINT32(pinyon_shift_native_renderer_rt, 0, "Graphics",
                       "Native ForzaTech hardware ray tracing (0=Off, 1=Hybrid, 2=PathTrace)")
@@ -170,8 +171,8 @@ REXCVAR_DEFINE_DOUBLE(pinyon_shift_native_mip_bias, 0.0, "Graphics",
     .range(-1.0, 0.5)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_UINT32(pinyon_shift_native_ssao, 0, "Graphics",
-                      "Native ForzaTech GTAO/SSAO quality (0=Off, 1=Low, 2=Medium, 3=High)")
-    .range(0, 3)
+                      "Native ForzaTech GTAO/SSAO quality (0=Off, 1=Low, 2=Medium, 3=High, 4=Ultra, 5=VB-GTAO)")
+    .range(0, 5)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_BOOL(pinyon_shift_native_contact_shadows, false, "Graphics",
                     "Native ForzaTech screen-space contact shadows")
@@ -278,6 +279,25 @@ REXCVAR_DEFINE_UINT32(pinyon_shift_native_headlight_shadows, 0, "Graphics",
 REXCVAR_DEFINE_UINT32(pinyon_shift_native_water, 0, "Graphics",
                       "Native ForzaTech water shading (0=Retail, 1=Enhanced 4-octave)")
     .range(0, 1)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_STRING(
+    pinyon_shift_xb1_assets_root, "", "Graphics",
+    "Optional mounted FH2 Xbox One HD Asset Pack root directory (sets SHIFT_XB1_ASSETS_ROOT when non-empty)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_xb1_sky_luts, true, "Graphics",
+                    "Enable XB1 HD sky LUTs, 4K clouds, moons, and lens flare when Next-Gen is active")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_xb1_car_pbr_vfx, true, "Graphics",
+                    "Enable XB1 HD car PBR maps, cubemaps, and particles when Next-Gen is active")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_xb1_world_textures, true, "Graphics",
+                    "Enable XB1 HD world textures (PGZP 1K-2K BC7/BC5) when Next-Gen is active")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_xb1_car_models, true, "Graphics",
+                    "Enable XB1 high-poly car geometry (.modelbin/.materialbin) when Next-Gen is active")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_xb1_audio, true, "Graphics",
+                    "Enable XB1 HD weather, tire, and ambience audio when Next-Gen is active")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 REXCVAR_DEFINE_UINT32(
@@ -4679,7 +4699,7 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
   d.rt_spp = uint8_t(REXCVAR_GET(pinyon_shift_native_rt_spp));
   d.rt_denoise = REXCVAR_GET(pinyon_shift_native_rt_denoise) ? 1u : 0u;
   if (q == SHIFT_RENDER_QUALITY_RETAIL) {
-    // Strict Retail Pure isolation: never pass Next-Gen tiers or weather overrides to the backend.
+    // Strict Retail Pure isolation: never pass Next-Gen tiers, weather overrides, or XB1 assets to the backend.
     d.weather_quality = 0u;
     d.weather_preset = 0u;
     d.atmosphere_quality = 0u;
@@ -4690,6 +4710,7 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
     d.bloom_grading_mode = 0u;
     d.headlight_shadows = 0u;
     d.water_quality = 0u;
+    SetShiftXb1AssetMask(d, 0u);
     d.wetness_override = -1.0f;
   } else {
     d.weather_quality = uint8_t(REXCVAR_GET(pinyon_shift_native_weather));
@@ -4702,6 +4723,18 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
     d.bloom_grading_mode = uint8_t(REXCVAR_GET(pinyon_shift_native_bloom_grading));
     d.headlight_shadows = uint8_t(REXCVAR_GET(pinyon_shift_native_headlight_shadows));
     d.water_quality = uint8_t(REXCVAR_GET(pinyon_shift_native_water));
+    if (q == SHIFT_RENDER_QUALITY_CUSTOM || q == SHIFT_RENDER_QUALITY_NEXTGEN ||
+        q == kShiftQualityRetailNextGen) {
+      uint8_t xb1_mask = kShiftXb1AssetsCustomMask;
+      if (REXCVAR_GET(pinyon_shift_native_xb1_sky_luts)) xb1_mask |= kShiftXb1AssetSkyLuts;
+      if (REXCVAR_GET(pinyon_shift_native_xb1_car_pbr_vfx)) xb1_mask |= kShiftXb1AssetCarPbrVfx;
+      if (REXCVAR_GET(pinyon_shift_native_xb1_world_textures)) xb1_mask |= kShiftXb1AssetWorldTex;
+      if (REXCVAR_GET(pinyon_shift_native_xb1_car_models)) xb1_mask |= kShiftXb1AssetCarModels;
+      if (REXCVAR_GET(pinyon_shift_native_xb1_audio)) xb1_mask |= kShiftXb1AssetAudio;
+      SetShiftXb1AssetMask(d, xb1_mask);
+    } else {
+      SetShiftXb1AssetMask(d, 0u);
+    }
     d.wetness_override = float(REXCVAR_GET(pinyon_shift_native_wetness_override));
   }
   if (IsParityStrictRetailEnabled()) {
@@ -4717,6 +4750,14 @@ class BridgeState {
   static constexpr uint32_t kTargetSlots = 3;
 
   void Install(rex::system::IGraphicsSystem* gs, const MountConfig& mount) {
+    const std::string xb1_root = REXCVAR_GET(pinyon_shift_xb1_assets_root);
+    if (!xb1_root.empty()) {
+#if defined(_WIN32)
+      _putenv_s("SHIFT_XB1_ASSETS_ROOT", xb1_root.c_str());
+#else
+      setenv("SHIFT_XB1_ASSETS_ROOT", xb1_root.c_str(), 1);
+#endif
+    }
     {
       std::lock_guard<std::mutex> lock(mutex_);
       mount_ = mount;
@@ -8090,7 +8131,8 @@ class BridgeState {
       prev_race_started_vfx_ = false;
     }
     uint8_t pfx = 0u;
-    const bool nextgen_active = (applied_quality_ == SHIFT_RENDER_QUALITY_NEXTGEN);
+    const bool nextgen_active = (applied_quality_ == SHIFT_RENDER_QUALITY_NEXTGEN ||
+                                 applied_quality_ == kShiftQualityRetailNextGen);
     if ((!nextgen_active && REXCVAR_GET(disable_motion_blur)) ||
         REXCVAR_GET(pinyon_shift_native_velocity_blur) == 0u ||
         psnap.suppress_motion_blur || psnap.is_paused || psnap.is_rewinding || psnap.is_showroom) {
@@ -8313,8 +8355,10 @@ class BridgeState {
   void SyncHotReloadAndLiveryLocked(const SceneSnapshot& latest) {
     if (!has_applied_gfx_desc_ || (++gfx_poll_counter_ & 3u) == 0u) {
       const ShiftNativeGraphicsDesc gfx = BuildNativeGraphicsDesc();
-      const bool differs = !has_applied_gfx_desc_ ||
-                           std::memcmp(&gfx, &applied_gfx_desc_, sizeof(gfx)) != 0;
+      const bool differs =
+          !has_applied_gfx_desc_ ||
+          GetShiftXb1AssetMask(gfx) != GetShiftXb1AssetMask(applied_gfx_desc_) ||
+          std::memcmp(&gfx, &applied_gfx_desc_, sizeof(gfx)) != 0;
       if (!differs) {
         has_pending_gfx_desc_ = false;
       } else {
@@ -8347,6 +8391,7 @@ class BridgeState {
               gfx.velocity_blur != applied_gfx_desc_.velocity_blur ||
               gfx.hdr_aa_mode != applied_gfx_desc_.hdr_aa_mode ||
               gfx.quality_preset != applied_gfx_desc_.quality_preset ||
+              GetShiftXb1AssetMask(gfx) != GetShiftXb1AssetMask(applied_gfx_desc_) ||
               std::fabs(gfx.anisotropy - applied_gfx_desc_.anisotropy) > 0.05f ||
               std::fabs(gfx.mip_bias - applied_gfx_desc_.mip_bias) > 1e-3f;
           if (api_.set_graphics) {
@@ -9186,8 +9231,8 @@ class BridgeState {
       uint32_t id;
       const char* label;
     } kPresets[] = {
-        {4u, "Retail Pure"}, {0u, "Low"},   {1u, "Med"},
-        {2u, "High"},        {3u, "Ultra"}, {6u, "Next-Gen"},
+        {4u, "Retail Pure"}, {0u, "Low"},      {1u, "Med"},       {2u, "High"},
+        {3u, "Ultra"},       {6u, "Next-Gen"}, {7u, "Retail NG"},
     };
     ImGui::TextUnformatted("  Preset:");
     for (const auto& pr : kPresets) {
