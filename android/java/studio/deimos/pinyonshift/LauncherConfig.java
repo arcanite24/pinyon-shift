@@ -163,7 +163,7 @@ final class LauncherConfig {
         if (Build.MODEL != null && Build.MODEL.toLowerCase(Locale.ROOT).contains("thor")) {
             return null;
         }
-        if (adreno.startsWith("8")) return "turnip-gen8-v37";
+        if (adreno.startsWith("8")) return "turnip-shift-gen8";
         return adreno.startsWith("7") ? "turnip-shift-v1" : null;
     }
 

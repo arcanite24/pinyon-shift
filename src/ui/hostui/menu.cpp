@@ -23,6 +23,24 @@ bool MenuScreen::SetFocus(size_t index) {
   return true;
 }
 
+LivePreviewMode MenuScreen::CycleLivePreviewMode() {
+  switch (live_preview_mode_) {
+    case LivePreviewMode::kSideBySide:
+      live_preview_mode_ = LivePreviewMode::kFullscreenPeek;
+      break;
+    case LivePreviewMode::kFullscreenPeek:
+      live_preview_mode_ = LivePreviewMode::kOff;
+      break;
+    case LivePreviewMode::kOff:
+      live_preview_mode_ = LivePreviewMode::kSideBySide;
+      break;
+  }
+  if (on_live_preview_changed_) {
+    on_live_preview_changed_(live_preview_mode_);
+  }
+  return live_preview_mode_;
+}
+
 MenuScreen::Result MenuScreen::Handle(NavCommand command) {
   if (command_) {
     // A painted screen handles its own commands; back still leaves it
@@ -34,6 +52,10 @@ MenuScreen::Result MenuScreen::Handle(NavCommand command) {
   }
   if (command == NavCommand::kBack || command == NavCommand::kClose) {
     return Result::kBack;
+  }
+  if (command == NavCommand::kAuxY && live_preview_supported_) {
+    CycleLivePreviewMode();
+    return Result::kChanged;
   }
   if (command >= NavCommand::kPrevTab) {
     return Result::kNone;

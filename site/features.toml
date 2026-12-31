@@ -28,7 +28,7 @@ pinyon = "60 or 120 fps at the correct game speed, and FSR 3 frame generation"
 feature = "Graphics"
 link = "playing.md#graphics-presets"
 xbox = "Fixed"
-pinyon = "Presets, default [native ForzaTech Vulkan 1.3 3D renderer](renderer.md#native-forzatech-3d-renderer) on Windows TU4 builds (default Retail Pure plus optional Next-Gen tier and granular weather, precomputed sky/clouds, PBR/IBL, CSM/PSSM/headlight-shadow, Forward+, foliage, HDR MSAA/bloom/8-LUT, and 4-octave water controls, with Xenos retained for lockstep compare and bisecting), MSAA up to 4x with [measured Vulkan GPU savings](performance.md#the-race), FXAA or SMAA 1x on the world only, anisotropic filtering, a texture size cap for small graphics memory, a colour LUT, optional bloom, motion blur and depth of field; HUD scale, safe zone and update rate"
+pinyon = "Presets, default [native ForzaTech Vulkan 1.3 3D renderer](renderer.md#native-forzatech-3d-renderer) on Windows TU4 builds (default Retail Pure plus optional Next-Gen and Retail Next-Gen tiers with 17 direct live controls for VB-GTAO, weather/puddles, precomputed sky/clouds, PBR/IBL, CSM/PSSM/headlight-shadow, Forward+, foliage, HDR MSAA/bloom/8-LUT, 4-octave water, and 5 XB1 HD Asset Pack subsystems, with Xenos retained for lockstep compare and bisecting), MSAA up to 4x with [measured Vulkan GPU savings](performance.md#the-race), FXAA or SMAA 1x on the world only, anisotropic filtering, a texture size cap for small graphics memory, a colour LUT, optional bloom, motion blur and depth of field; HUD scale, safe zone and update rate"
 
 [[original]]
 feature = "HDR"

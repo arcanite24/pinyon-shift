@@ -1,4 +1,7 @@
 #include "native_renderer/forzatech_bridge/parity_bundle_writer.h"
+#if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
+#include "native_renderer/forzatech_bridge/xb1_abi_compat.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -302,6 +305,7 @@ void ApplyStrictRetailGraphics(ShiftNativeGraphicsDesc& d) {
   d.bloom_grading_mode = 0u;
   d.headlight_shadows = 0u;
   d.water_quality = 0u;
+  SetShiftXb1AssetMask(d, 0u);
   d.wetness_override = -1.0f;
 }
 

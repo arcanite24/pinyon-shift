@@ -916,10 +916,10 @@ class DebugHudState {
     ImGui::Separator();
     ImGui::TextColored(ColorVec4(152, 166, 188), "Native Quality Preset:");
     const std::string cur_q = rex::cvar::GetFlagByName("pinyon_shift_native_renderer_quality");
-    static constexpr const char* kQLabels[] = {"Retail", "Low", "Med", "High", "Ultra", "Next-Gen", "Custom"};
-    static constexpr const char* kQVals[] = {"4", "0", "1", "2", "3", "6", "5"};
-    for (int i = 0; i < 7; ++i) {
-      if (i > 0) ImGui::SameLine();
+    static constexpr const char* kQLabels[] = {"Retail", "Low", "Med", "High", "Ultra", "Next-Gen", "Retail NG", "Custom"};
+    static constexpr const char* kQVals[] = {"4", "0", "1", "2", "3", "6", "7", "5"};
+    for (int i = 0; i < 8; ++i) {
+      if (i > 0 && i != 5) ImGui::SameLine();
       const bool active = (cur_q == kQVals[i]);
       if (active) ImGui::PushStyleColor(ImGuiCol_Button, ColorVec4(42, 146, 92));
       char label[32];
@@ -930,7 +930,7 @@ class DebugHudState {
       if (active) ImGui::PopStyleColor();
     }
 
-    if (cur_q == "6" || cur_q == "5") {
+    if (cur_q == "6" || cur_q == "7" || cur_q == "5") {
       ImGui::TextColored(ColorVec4(152, 166, 188), "Weather Preset:");
       const std::string cur_wp = rex::cvar::GetFlagByName("pinyon_shift_native_weather_preset");
       static constexpr const char* kWpLabels[] = {"Dry", "Dyn", "Ovrcst", "Rain", "Storm"};

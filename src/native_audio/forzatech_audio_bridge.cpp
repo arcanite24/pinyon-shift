@@ -71,6 +71,8 @@ REXCVAR_DECLARE(int32_t, pinyon_shift_mix_wind);
 REXCVAR_DECLARE(int32_t, pinyon_shift_mix_ambience);
 REXCVAR_DECLARE(int32_t, pinyon_shift_mix_music);
 REXCVAR_DECLARE(bool, pinyon_shift_mix_full_dynamic_range);
+REXCVAR_DECLARE(uint32_t, pinyon_shift_native_renderer_quality);
+REXCVAR_DECLARE(bool, pinyon_shift_native_xb1_audio);
 
 namespace pinyon_shift::native_audio::forzatech_audio_bridge {
 namespace {
@@ -124,6 +126,8 @@ struct AudioApi {
   decltype(&shift_audio_set_session_recording) set_session_recording = nullptr;
   decltype(&shift_audio_copy_recent_pcm) copy_recent_pcm = nullptr;
   decltype(&shift_audio_drain_missing_events) drain_missing_events = nullptr;
+  using SetXb1QualityFn = void (*)(ShiftAudioContext* ctx, uint32_t quality_preset);
+  SetXb1QualityFn set_xb1_quality = nullptr;
 
   bool Load() {
     if (handle) return true;
@@ -256,6 +260,7 @@ struct AudioApi {
         reinterpret_cast<decltype(copy_recent_pcm)>(sym("shift_audio_copy_recent_pcm"));
     drain_missing_events = reinterpret_cast<decltype(drain_missing_events)>(
         sym("shift_audio_drain_missing_events"));
+    set_xb1_quality = reinterpret_cast<SetXb1QualityFn>(sym("shift_audio_set_xb1_quality"));
     if (!create || !destroy || !mount_and_open || !push_vehicle_frame || !render_stereo) {
       Unload();
       return false;
@@ -306,6 +311,7 @@ struct AudioApi {
     set_pa_emitter = nullptr;
     render_stereo = nullptr;
     get_stats = nullptr;
+    set_xb1_quality = nullptr;
   }
 };
 
@@ -330,6 +336,7 @@ class AudioBridgeState {
       ctx_ = nullptr;
     }
     api_.Unload();
+    last_xb1_quality_ = UINT32_MAX;
     installed_ = false;
   }
 
@@ -344,6 +351,7 @@ class AudioBridgeState {
                                 : ((in.track_id == 301u) ? 2 : ((in.track_id == 304u) ? 3 : 0));
       const bool fmv = pinyon_shift::native_renderer::forzatech_bridge::IsNativeFmvActive();
       if (g_ready.load(std::memory_order_acquire) && ctx_ && !fmv) {
+        SyncXb1QualityLocked();
         if (api_.set_homespace_mode && hmode != last_homespace_mode_) {
           api_.set_homespace_mode(ctx_, hmode);
           last_homespace_mode_ = hmode;
@@ -853,6 +861,7 @@ class AudioBridgeState {
         return;
       }
       ctx_ = c;
+      SyncXb1QualityLocked();
       if (g_audio_session_recording.load(std::memory_order_acquire) && api_.set_session_recording) {
         api_.set_session_recording(ctx_, 1u);
       }
@@ -889,8 +898,20 @@ class AudioBridgeState {
     });
   }
 
+  void SyncXb1QualityLocked() {
+    if (!ctx_ || !api_.set_xb1_quality) return;
+    const uint32_t q = REXCVAR_GET(pinyon_shift_native_renderer_quality);
+    const bool xb1_audio = REXCVAR_GET(pinyon_shift_native_xb1_audio);
+    const uint32_t eff_q = (q == 4u || q <= 3u || !xb1_audio) ? 4u : ((q == 5u) ? 6u : q);
+    if (eff_q != last_xb1_quality_) {
+      api_.set_xb1_quality(ctx_, eff_q);
+      last_xb1_quality_ = eff_q;
+    }
+  }
+
   void SyncMixAndRadioLocked(const DrivingAudioInput& in) {
     if (!ctx_) return;
+    SyncXb1QualityLocked();
     const int32_t m_eng = REXCVAR_GET(pinyon_shift_mix_engine);
     const int32_t m_opp = REXCVAR_GET(pinyon_shift_mix_opponents);
     const int32_t m_tyr = REXCVAR_GET(pinyon_shift_mix_tyres);
@@ -1095,6 +1116,7 @@ class AudioBridgeState {
   int32_t last_mix_[6]{};
   bool last_fdr_ = false;
   bool last_custom_music_ = false;
+  uint32_t last_xb1_quality_ = UINT32_MAX;
   std::vector<ShiftAudioOtherCar> other_scratch_;
 };
 

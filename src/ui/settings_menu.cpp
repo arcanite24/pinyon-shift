@@ -222,11 +222,13 @@ void ApplyRowDescriptions(std::vector<MenuRow>& rows) {
       {"RETURN TO LAUNCHER", "Exit the active session back to the Pinyon Shift launcher."},
       {"QUIT GAME", "Save and exit Forza Horizon."},
       {"EXIT APP", "Close the application."},
+      {"LIVE WORLD PREVIEW", "View the crisp, unblurred 3D world beside the menu or in Fullscreen Peek (Y / Tab) while adjusting graphics live."},
       {"3D RENDERER", "Switch between Native ForzaTech (Vulkan 1.3) and legacy Xenos PM4 emulation."},
       {"RECOMMENDED DEFAULTS", "Apply balanced graphics settings detected for this GPU and display."},
-      {"QUALITY PRESET", "Overall rendering quality tier (Retail Pure matches original Xbox 360; Next-Gen enables FH2 Xbox One upgrades)."},
+      {"QUALITY PRESET", "Overall rendering quality tier (Retail Pure matches original Xbox 360; Next-Gen and Retail Next-Gen enable FH2 Xbox One upgrades)."},
+      {"AMBIENT OCCLUSION", "Screen-space ambient occlusion tier (GTAO Low..Ultra or visibility-bitmask VB-GTAO SOTA)."},
       {"DYNAMIC WEATHER", "3-stage road dampness, standing puddles with SSR reflections, raindrop ripples, car beading, and GPU rain VFX."},
-      {"WEATHER PRESET", "Select Dynamic cycle, Dry, Overcast, Rain, or Storm (applies live on Next-Gen and Custom presets)."},
+      {"WEATHER PRESET", "Select Dynamic cycle, Dry, Overcast, Rain, or Storm (applies live on Next-Gen, Retail Next-Gen, and Custom)."},
       {"SURFACE WETNESS", "Use automatic weather wetness or pin road and car surface wetness manually from 0% to 100%."},
       {"ATMOSPHERE SKY", "Physical Rayleigh and Mie scattering sky with night airglow, moon halo, and post-storm rainbow."},
       {"CLOUD SHADOWS", "World-space scrolling cloud shadows projected across Colorado terrain and roads."},
@@ -236,6 +238,11 @@ void ApplyRowDescriptions(std::vector<MenuRow>& rows) {
       {"BLOOM & GRADING", "Hue-preserving dual-band bloom, wet surface grading shift, and cockpit exposure curve."},
       {"HEADLIGHT SHADOWS", "Dynamic spot shadow maps for player and nearest AI vehicle headlights at night."},
       {"WATER SHADING", "4-octave animated water normals with depth-based absorption and reflections."},
+      {"XB1 SKY, LUTS & LENS FLARE", "Use FH2 Xbox One 4K clouds, moons, 16x16x16 grading LUTs, and lens flare textures."},
+      {"XB1 HD CAR PBR & PARTICLES", "Use FH2 Xbox One HD car PBR maps, water/glass cubemaps, and particle textures."},
+      {"XB1 HD WORLD TEXTURES", "Use FH2 Xbox One 1K-2K BC7/BC5 world textures when the XB1 HD Asset Pack is mounted."},
+      {"XB1 HIGH-POLY CAR MODELS", "Use FH2 Xbox One high-polygon .modelbin/.materialbin vehicle geometry."},
+      {"XB1 HD WEATHER & TIRE AUDIO", "Use FH2 Xbox One XMA2 rain, storm, wet/dry tire, and quad ambience audio."},
       {"TARGET RESOLUTION", "Internal native 3D render resolution before upscaling or presentation."},
       {"UPSCALER", "Image reconstruction method used to scale the rendered image to output size."},
       {"UPSCALING PRESET", "Trade off internal render scale for sharper image quality or higher FPS."},
@@ -413,6 +420,7 @@ class SettingsPages : public std::enable_shared_from_this<SettingsPages> {
   hostui::HostUi& host_ui_;
   config::HostConfig& config_;
   SettingsServices services_;
+  hostui::LivePreviewMode live_preview_mode_ = hostui::LivePreviewMode::kSideBySide;
 };
 
 MenuRow SettingsPages::Setting(std::string label, std::vector<Choice> choices) {
@@ -1104,6 +1112,43 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
   };
 #endif
 
+  auto live_screen_slot = std::make_shared<MenuScreen*>(nullptr);
+  if (native_active) {
+    MenuRow preview_row;
+    preview_row.label = "LIVE WORLD PREVIEW";
+    preview_row.value = [self = shared_from_this()]() -> std::string {
+      switch (self->live_preview_mode_) {
+        case hostui::LivePreviewMode::kSideBySide:
+          return "SPLIT VIEW";
+        case hostui::LivePreviewMode::kFullscreenPeek:
+          return "FULLSCREEN PEEK";
+        case hostui::LivePreviewMode::kOff:
+          return "OFF";
+      }
+      return "SPLIT VIEW";
+    };
+    preview_row.adjust = [self = shared_from_this(), live_screen_slot](int dir) {
+      static constexpr hostui::LivePreviewMode kOrder[3] = {
+          hostui::LivePreviewMode::kSideBySide,
+          hostui::LivePreviewMode::kFullscreenPeek,
+          hostui::LivePreviewMode::kOff,
+      };
+      int cur = 0;
+      for (int i = 0; i < 3; ++i) {
+        if (kOrder[i] == self->live_preview_mode_) {
+          cur = i;
+          break;
+        }
+      }
+      const hostui::LivePreviewMode next_mode = kOrder[(cur + dir + 3) % 3];
+      self->live_preview_mode_ = next_mode;
+      if (*live_screen_slot) {
+        (*live_screen_slot)->set_live_preview_mode(next_mode);
+      }
+    };
+    rows.push_back(std::move(preview_row));
+  }
+
   {
     MenuRow renderer_row = Setting(
         "3D RENDERER",
@@ -1113,7 +1158,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     renderer_row.adjust = [self = shared_from_this(), base = std::move(base_adjust)](int dir) {
       base(dir);
       auto next = self->Graphics();
-      next->SetFocus(0);
+      for (size_t i = 0; i < next->rows().size(); ++i) {
+        if (next->rows()[i].label == "3D RENDERER") {
+          next->SetFocus(i);
+          break;
+        }
+      }
       self->host_ui_.ReplaceTop(std::move(next));
     };
     rows.push_back(std::move(renderer_row));
@@ -1314,59 +1364,85 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     }
 #endif
 
-    // 3. Quality Preset (Retail Pure / Low / Medium / High / Ultra / Next-Gen / Custom)
+    // 3. Quality Preset (Retail Pure / Low / Medium / High / Ultra / Next-Gen / Retail Next-Gen / Custom)
     const std::string saved_q = Unquote(Saved("pinyon_shift_native_renderer_quality"));
-    {
-      auto seed_custom_from = [this](const std::string& prev_q) {
 #if defined(__ANDROID__)
-        constexpr bool kMobile = true;
+    constexpr bool kMobile = true;
 #else
-        constexpr bool kMobile = false;
+    constexpr bool kMobile = false;
 #endif
-        auto set_both = [this](const char* key, const char* literal) {
-          config_.Set(key, literal);
-          rex::cvar::SetFlagByName(key, Unquote(literal));
-        };
-        const bool is_ultra = (prev_q == "3" || prev_q == "6");
-        const bool is_high = (prev_q == "2");
-        const bool is_med = (prev_q == "1");
-        const bool is_retail = (prev_q == "4");
-        set_both("pinyon_shift_native_ssao",
-                 is_ultra ? (kMobile ? "3" : "3") : is_high ? (kMobile ? "1" : "3") : (is_med && !kMobile) ? "1" : "0");
-        set_both("pinyon_shift_native_contact_shadows",
-                 (is_ultra || (is_high && !kMobile) || (is_med && !kMobile)) ? "true" : "false");
-        set_both("pinyon_shift_native_ssr",
-                 kMobile ? "0" : is_ultra ? "2" : is_high ? "1" : "0");
-        set_both("pinyon_shift_native_volumetric_fog",
-                 kMobile ? (is_ultra ? "1" : "0") : is_ultra ? "2" : is_high ? "1" : "0");
-        set_both("pinyon_shift_native_shadow_pcss",
-                 (is_ultra || is_high || (is_med && !kMobile)) ? "true" : "false");
-        set_both("pinyon_shift_native_shadow_distance", is_ultra ? "2" : is_high ? "1" : "0");
-        if (Unquote(Saved("pinyon_shift_native_velocity_blur")).empty()) {
-          set_both("pinyon_shift_native_velocity_blur",
-                   is_retail ? "3" : is_ultra ? (kMobile ? "1" : "2") : (is_high && !kMobile) ? "1" : "0");
-        }
-        set_both("pinyon_shift_native_vrs", (is_retail || is_ultra) ? "false" : "true");
-        set_both("pinyon_shift_native_tonemapper", "0");
-        set_both("pinyon_shift_native_hex_tiling", (!kMobile && (is_ultra || is_high)) ? "true" : "false");
-        set_both("pinyon_shift_native_model_lod",
-                 (is_ultra || (is_retail && !kMobile)) ? "3" : is_high ? "2" : (is_med || is_retail) ? "1" : "0");
-        set_both("pinyon_shift_native_draw_distance",
-                 (is_ultra || (is_retail && !kMobile)) ? "3" : is_high ? "2" : (is_med || is_retail) ? "1" : "0");
-        set_both("pinyon_shift_native_car_detail",
-                 (is_ultra || (is_retail && !kMobile) || (is_high && !kMobile)) ? "true" : "false");
-        set_both("pinyon_shift_native_max_lod", is_ultra ? "true" : "false");
-        const bool is_nextgen = (prev_q == "6");
-        set_both("pinyon_shift_native_weather", is_nextgen ? (kMobile ? "2" : "3") : "0");
-        set_both("pinyon_shift_native_atmosphere", is_nextgen ? "2" : "0");
-        set_both("pinyon_shift_native_cloud_shadows", is_nextgen ? (kMobile ? "1" : "2") : "0");
-        set_both("pinyon_shift_native_pbr_ibl", is_nextgen ? "2" : "0");
-        set_both("pinyon_shift_native_foliage", is_nextgen ? "2" : "0");
-        set_both("pinyon_shift_native_hdr_aa", is_nextgen ? "1" : "0");
-        set_both("pinyon_shift_native_bloom_grading", is_nextgen ? "2" : "0");
-        set_both("pinyon_shift_native_headlight_shadows", is_nextgen ? (kMobile ? "1" : "2") : "0");
-        set_both("pinyon_shift_native_water", is_nextgen ? "1" : "0");
+    auto seed_custom_from = [](SettingsPages& page, const std::string& prev_q) {
+      auto set_both = [&page](const char* key, const char* literal) {
+        page.config_.Set(key, literal);
+        rex::cvar::SetFlagByName(key, Unquote(literal));
       };
+      const bool is_nextgen = (prev_q == "6");
+      const bool is_retail_ng = (prev_q == "7");
+      const bool is_any_nextgen = (is_nextgen || is_retail_ng);
+      const bool is_retail_base = (prev_q == "4" || is_retail_ng);
+      const bool is_ultra = (prev_q == "3" || is_nextgen);
+      const bool is_high = (prev_q == "2");
+      const bool is_med = (prev_q == "1");
+      set_both("pinyon_shift_native_ssao",
+               is_any_nextgen ? "5"
+               : (prev_q == "3") ? (kMobile ? "3" : "4")
+               : is_high ? (kMobile ? "0" : "3")
+               : (is_med && !kMobile) ? "1" : "0");
+      set_both("pinyon_shift_native_contact_shadows",
+               (is_ultra || ((is_high || is_med) && !kMobile)) ? "true" : "false");
+      set_both("pinyon_shift_native_ssr",
+               kMobile ? "0" : (prev_q == "3") ? "2" : is_high ? "1" : "0");
+      set_both("pinyon_shift_native_volumetric_fog",
+               (prev_q == "3") ? (kMobile ? "1" : "2")
+               : is_nextgen ? "1"
+               : (is_high && !kMobile) ? "1" : "0");
+      set_both("pinyon_shift_native_shadow_pcss",
+               (is_ultra || is_high || (is_med && !kMobile)) ? "true" : "false");
+      set_both("pinyon_shift_native_shadow_distance", is_ultra ? "2" : is_high ? "1" : "0");
+      if (Unquote(page.Saved("pinyon_shift_native_velocity_blur")).empty()) {
+        set_both("pinyon_shift_native_velocity_blur",
+                 (is_retail_base || is_nextgen) ? "3"
+                 : (prev_q == "3") ? (kMobile ? "3" : "2")
+                 : (is_high && !kMobile) ? "1" : "0");
+      }
+      set_both("pinyon_shift_native_vrs",
+               kMobile ? (is_ultra ? "false" : "true")
+                       : ((is_retail_base || is_ultra) ? "false" : "true"));
+      set_both("pinyon_shift_native_tonemapper", "0");
+      set_both("pinyon_shift_native_hex_tiling", (!kMobile && (is_ultra || is_high)) ? "true" : "false");
+      set_both("pinyon_shift_native_model_lod",
+               is_ultra ? "3"
+               : (is_high || (is_retail_base && !kMobile)) ? "2"
+               : (is_med || is_retail_base) ? "1" : "0");
+      set_both("pinyon_shift_native_draw_distance",
+               is_ultra ? "3"
+               : (is_high || (is_retail_base && !kMobile)) ? "2"
+               : (is_med || is_retail_base) ? "1" : "0");
+      set_both("pinyon_shift_native_car_detail",
+               (is_ultra || (is_high && !kMobile)) ? "true" : "false");
+      set_both("pinyon_shift_native_max_lod", "false");
+      set_both("pinyon_shift_native_weather", is_any_nextgen ? (kMobile ? "2" : "3") : "0");
+      set_both("pinyon_shift_native_atmosphere", is_any_nextgen ? "2" : "0");
+      set_both("pinyon_shift_native_cloud_shadows", is_any_nextgen ? (kMobile ? "1" : "2") : "0");
+      set_both("pinyon_shift_native_pbr_ibl", is_any_nextgen ? "2" : "0");
+      set_both("pinyon_shift_native_foliage", is_any_nextgen ? "2" : "0");
+      set_both("pinyon_shift_native_hdr_aa", is_any_nextgen ? "1" : "0");
+      set_both("pinyon_shift_native_bloom_grading", is_any_nextgen ? "2" : "0");
+      set_both("pinyon_shift_native_headlight_shadows", is_any_nextgen ? (kMobile ? "1" : "2") : "0");
+      set_both("pinyon_shift_native_water", is_any_nextgen ? "1" : "0");
+      static constexpr const char* kXb1Keys[] = {
+          "pinyon_shift_native_xb1_sky_luts",
+          "pinyon_shift_native_xb1_car_pbr_vfx",
+          "pinyon_shift_native_xb1_world_textures",
+          "pinyon_shift_native_xb1_car_models",
+          "pinyon_shift_native_xb1_audio",
+      };
+      for (const char* k : kXb1Keys) {
+        const bool keep_on = is_any_nextgen && !SameValue(Unquote(page.Saved(k)), "false");
+        set_both(k, keep_on ? "true" : "false");
+      }
+    };
+    {
       const size_t q_idx = rows.size();
       MenuRow q_row = Setting("QUALITY PRESET",
                               {{"RETAIL PURE", {{"pinyon_shift_native_renderer_quality", "4"}}},
@@ -1375,6 +1451,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                                {"HIGH", {{"pinyon_shift_native_renderer_quality", "2"}}},
                                {"ULTRA", {{"pinyon_shift_native_renderer_quality", "3"}}},
                                {"NEXT-GEN", {{"pinyon_shift_native_renderer_quality", "6"}}},
+                               {"RETAIL NEXT-GEN", {{"pinyon_shift_native_renderer_quality", "7"}}},
                                {"CUSTOM", {{"pinyon_shift_native_renderer_quality", "5"}}}});
       auto base_adjust = std::move(q_row.adjust);
       q_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), seed_custom_from,
@@ -1383,7 +1460,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
         base(dir);
         const std::string new_q = Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
         if (new_q == "5" && prev_q != "5") {
-          seed_custom_from(prev_q);
+          seed_custom_from(*self, prev_q);
           self->Save();
         }
         auto next = self->Graphics();
@@ -1391,22 +1468,6 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
         self->host_ui_.ReplaceTop(std::move(next));
       };
       rows.push_back(std::move(q_row));
-    }
-    // Live Weather Preset & Surface Wetness controls directly on NEXT-GEN (hidden on Retail Pure..Ultra).
-    if (SameValue(saved_q, "6")) {
-      rows.push_back(Setting("WEATHER PRESET",
-                             {{"DRY", {{"pinyon_shift_native_weather_preset", "0"}}},
-                              {"DYNAMIC", {{"pinyon_shift_native_weather_preset", "1"}}},
-                              {"OVERCAST", {{"pinyon_shift_native_weather_preset", "2"}}},
-                              {"RAIN", {{"pinyon_shift_native_weather_preset", "3"}}},
-                              {"STORM", {{"pinyon_shift_native_weather_preset", "4"}}}}));
-      rows.push_back(Setting("SURFACE WETNESS",
-                             {{"AUTO (WEATHER)", {{"pinyon_shift_native_wetness_override", "-1.0"}}},
-                              {"0% DRY", {{"pinyon_shift_native_wetness_override", "0.0"}}},
-                              {"25% DAMP", {{"pinyon_shift_native_wetness_override", "0.25"}}},
-                              {"50% WET", {{"pinyon_shift_native_wetness_override", "0.5"}}},
-                              {"75% PUDDLES", {{"pinyon_shift_native_wetness_override", "0.75"}}},
-                              {"100% SOAKED", {{"pinyon_shift_native_wetness_override", "1.0"}}}}));
     }
 
     // 4. Smart AA Coupling (MSAA + Post-Process AA together, both managed when
@@ -1470,6 +1531,249 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                             {"PATH TRACE", {{"pinyon_shift_native_renderer_rt", "2"}}}}));
 #endif
 
+    // 5. All 17 individual Next-Gen Graphics & XB1 HD Asset Pack toggles (always visible
+    // whenever Native ForzaTech is selected; display true effective preset values and
+    // auto-seed cleanly into CUSTOM when stepping away from a locked preset).
+    auto add_preset_aware_setting =
+        [&](const char* label, const char* cvar_name, std::vector<Choice> choices,
+            std::function<std::string(const std::string&)> effective_for_preset,
+            bool live_on_nextgen) {
+          const size_t row_idx = rows.size();
+          MenuRow row;
+          row.label = label;
+          auto shared = std::make_shared<std::vector<Choice>>(std::move(choices));
+          std::string cvar_key(cvar_name);
+          std::string label_str(label);
+          row.value = [self = shared_from_this(), shared, cvar_key, effective_for_preset] {
+            const std::string cur_q = Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
+            const std::string eff = SameValue(cur_q, "5") ? Unquote(self->Saved(cvar_key))
+                                                          : effective_for_preset(cur_q);
+            for (const auto& c : *shared) {
+              if (!c.values.empty() && SameValue(Unquote(c.values[0].second), eff)) {
+                return c.label;
+              }
+            }
+            return std::string("CUSTOM");
+          };
+          row.adjust = [self = shared_from_this(), shared, cvar_key, label_str,
+                        effective_for_preset, seed_custom_from, live_on_nextgen, row_idx](int dir) {
+            const std::string prev_q = Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
+            const bool is_custom = SameValue(prev_q, "5");
+            const bool is_any_nextgen = (SameValue(prev_q, "6") || SameValue(prev_q, "7"));
+            const std::string eff =
+                is_custom ? Unquote(self->Saved(cvar_key)) : effective_for_preset(prev_q);
+            const auto& opts = *shared;
+            const int count = int(opts.size());
+            int current = -1;
+            for (int i = 0; i < count; ++i) {
+              if (!opts[size_t(i)].values.empty() &&
+                  SameValue(Unquote(opts[size_t(i)].values[0].second), eff)) {
+                current = i;
+                break;
+              }
+            }
+            const int next = current < 0 ? 0 : (current + dir + count) % count;
+            const bool stay_in_preset = is_custom || (live_on_nextgen && is_any_nextgen);
+            if (!stay_in_preset) {
+              seed_custom_from(*self, prev_q);
+              self->config_.Set("pinyon_shift_native_renderer_quality", "5");
+              rex::cvar::SetFlagByName("pinyon_shift_native_renderer_quality", "5");
+            }
+            std::string values;
+            for (const auto& [name, literal] : opts[size_t(next)].values) {
+              self->config_.Set(name, literal);
+              if (!NeedsRestart(name)) {
+                rex::cvar::SetFlagByName(name, Unquote(literal));
+              }
+              values += (values.empty() ? "" : " ") + name + "=" + Unquote(literal);
+            }
+            if (!stay_in_preset) {
+              values += " pinyon_shift_native_renderer_quality=5";
+            }
+            diagnostics::RecordEvent("settings.changed",
+                                     {{"row", label_str},
+                                      {"choice", opts[size_t(next)].label},
+                                      {"values", values}});
+            self->Save();
+            if (!stay_in_preset) {
+              auto next_screen = self->Graphics();
+              next_screen->SetFocus(row_idx);
+              self->host_ui_.ReplaceTop(std::move(next_screen));
+            }
+          };
+          rows.push_back(std::move(row));
+        };
+
+    auto nextgen_eff = [](const char* on_val) {
+      return [on_val](const std::string& q) -> std::string {
+        return (SameValue(q, "6") || SameValue(q, "7")) ? std::string(on_val) : std::string("0");
+      };
+    };
+    auto xb1_asset_eff = [self = shared_from_this()](const char* cvar_name) {
+      std::string key(cvar_name);
+      return [self, key](const std::string& q) -> std::string {
+        if (SameValue(q, "6") || SameValue(q, "7")) {
+          return SameValue(Unquote(self->Saved(key)), "false") ? "false" : "true";
+        }
+        return "false";
+      };
+    };
+
+    // 1. AMBIENT OCCLUSION
+    add_preset_aware_setting(
+        "AMBIENT OCCLUSION", "pinyon_shift_native_ssao",
+        {{"OFF", {{"pinyon_shift_native_ssao", "0"}}},
+         {"LOW", {{"pinyon_shift_native_ssao", "1"}}},
+         {"MEDIUM", {{"pinyon_shift_native_ssao", "2"}}},
+         {"HIGH", {{"pinyon_shift_native_ssao", "3"}}},
+         {"ULTRA", {{"pinyon_shift_native_ssao", "4"}}},
+         {"VB-GTAO (SOTA)", {{"pinyon_shift_native_ssao", "5"}}}},
+        [](const std::string& q) -> std::string {
+          if (SameValue(q, "6") || SameValue(q, "7")) return "5";
+          if (SameValue(q, "3")) return kMobile ? "3" : "4";
+          if (SameValue(q, "2")) return kMobile ? "0" : "3";
+          if (SameValue(q, "1")) return kMobile ? "0" : "1";
+          return "0";
+        },
+        /*live_on_nextgen=*/false);
+    // 2. DYNAMIC WEATHER
+    add_preset_aware_setting(
+        "DYNAMIC WEATHER", "pinyon_shift_native_weather",
+        {{"OFF (RETAIL)", {{"pinyon_shift_native_weather", "0"}}},
+         {"WETNESS ONLY", {{"pinyon_shift_native_weather", "1"}}},
+         {"PUDDLES + SSR", {{"pinyon_shift_native_weather", "2"}}},
+         {"FULL (RAIN/BEADS)", {{"pinyon_shift_native_weather", "3"}}}},
+        nextgen_eff(kMobile ? "2" : "3"),
+        /*live_on_nextgen=*/false);
+    // 3. WEATHER PRESET
+    add_preset_aware_setting(
+        "WEATHER PRESET", "pinyon_shift_native_weather_preset",
+        {{"DRY", {{"pinyon_shift_native_weather_preset", "0"}}},
+         {"DYNAMIC", {{"pinyon_shift_native_weather_preset", "1"}}},
+         {"OVERCAST", {{"pinyon_shift_native_weather_preset", "2"}}},
+         {"RAIN", {{"pinyon_shift_native_weather_preset", "3"}}},
+         {"STORM", {{"pinyon_shift_native_weather_preset", "4"}}}},
+        [self = shared_from_this()](const std::string& q) -> std::string {
+          if (SameValue(q, "6") || SameValue(q, "7")) {
+            const std::string s = Unquote(self->Saved("pinyon_shift_native_weather_preset"));
+            return s.empty() ? "1" : s;
+          }
+          return "0";
+        },
+        /*live_on_nextgen=*/true);
+    // 4. SURFACE WETNESS
+    add_preset_aware_setting(
+        "SURFACE WETNESS", "pinyon_shift_native_wetness_override",
+        {{"AUTO (WEATHER)", {{"pinyon_shift_native_wetness_override", "-1.0"}}},
+         {"0% DRY", {{"pinyon_shift_native_wetness_override", "0.0"}}},
+         {"25% DAMP", {{"pinyon_shift_native_wetness_override", "0.25"}}},
+         {"50% WET", {{"pinyon_shift_native_wetness_override", "0.5"}}},
+         {"75% PUDDLES", {{"pinyon_shift_native_wetness_override", "0.75"}}},
+         {"100% SOAKED", {{"pinyon_shift_native_wetness_override", "1.0"}}}},
+        [self = shared_from_this()](const std::string& q) -> std::string {
+          if (SameValue(q, "6") || SameValue(q, "7")) {
+            const std::string s = Unquote(self->Saved("pinyon_shift_native_wetness_override"));
+            return s.empty() ? "-1.0" : s;
+          }
+          return "-1.0";
+        },
+        /*live_on_nextgen=*/true);
+    // 5. ATMOSPHERE SKY
+    add_preset_aware_setting(
+        "ATMOSPHERE SKY", "pinyon_shift_native_atmosphere",
+        {{"RETAIL", {{"pinyon_shift_native_atmosphere", "0"}}},
+         {"RAYLEIGH + MIE", {{"pinyon_shift_native_atmosphere", "1"}}},
+         {"FULL (+AIRGLOW/BOW)", {{"pinyon_shift_native_atmosphere", "2"}}}},
+        nextgen_eff("2"),
+        /*live_on_nextgen=*/false);
+    // 6. CLOUD SHADOWS
+    add_preset_aware_setting(
+        "CLOUD SHADOWS", "pinyon_shift_native_cloud_shadows",
+        {{"OFF", {{"pinyon_shift_native_cloud_shadows", "0"}}},
+         {"SINGLE LAYER", {{"pinyon_shift_native_cloud_shadows", "1"}}},
+         {"DUAL LAYER", {{"pinyon_shift_native_cloud_shadows", "2"}}}},
+        nextgen_eff(kMobile ? "1" : "2"),
+        /*live_on_nextgen=*/false);
+    // 7. PBR / IBL UPGRADE
+    add_preset_aware_setting(
+        "PBR / IBL UPGRADE", "pinyon_shift_native_pbr_ibl",
+        {{"RETAIL", {{"pinyon_shift_native_pbr_ibl", "0"}}},
+         {"SHADOW CLAMP + FRESNEL", {{"pinyon_shift_native_pbr_ibl", "1"}}},
+         {"FULL (DUAL CLEARCOAT)", {{"pinyon_shift_native_pbr_ibl", "2"}}}},
+        nextgen_eff("2"),
+        /*live_on_nextgen=*/false);
+    // 8. FOLIAGE SSS & WIND
+    add_preset_aware_setting(
+        "FOLIAGE SSS & WIND", "pinyon_shift_native_foliage",
+        {{"RETAIL", {{"pinyon_shift_native_foliage", "0"}}},
+         {"BACKLIT SSS", {{"pinyon_shift_native_foliage", "1"}}},
+         {"SSS + 4-HARMONIC WIND", {{"pinyon_shift_native_foliage", "2"}}}},
+        nextgen_eff("2"),
+        /*live_on_nextgen=*/false);
+    // 9. HDR AA RESOLVE
+    add_preset_aware_setting(
+        "HDR AA RESOLVE", "pinyon_shift_native_hdr_aa",
+        {{"LINEAR MSAA", {{"pinyon_shift_native_hdr_aa", "0"}}},
+         {"TONEMAP MSAA (XB1)", {{"pinyon_shift_native_hdr_aa", "1"}}},
+         {"TAA NATIVE", {{"pinyon_shift_native_hdr_aa", "2"}}},
+         {"UPSCALER NATIVE AA", {{"pinyon_shift_native_hdr_aa", "3"}}}},
+        nextgen_eff("1"),
+        /*live_on_nextgen=*/false);
+    // 10. BLOOM & GRADING
+    add_preset_aware_setting(
+        "BLOOM & GRADING", "pinyon_shift_native_bloom_grading",
+        {{"RETAIL", {{"pinyon_shift_native_bloom_grading", "0"}}},
+         {"DUAL-BAND HUE CAP", {{"pinyon_shift_native_bloom_grading", "1"}}},
+         {"FULL (+WET/COCKPIT)", {{"pinyon_shift_native_bloom_grading", "2"}}}},
+        nextgen_eff("2"),
+        /*live_on_nextgen=*/false);
+    // 11. HEADLIGHT SHADOWS
+    add_preset_aware_setting(
+        "HEADLIGHT SHADOWS", "pinyon_shift_native_headlight_shadows",
+        {{"OFF", {{"pinyon_shift_native_headlight_shadows", "0"}}},
+         {"PLAYER ONLY (2)", {{"pinyon_shift_native_headlight_shadows", "1"}}},
+         {"PLAYER + NEAREST (4)", {{"pinyon_shift_native_headlight_shadows", "2"}}}},
+        nextgen_eff(kMobile ? "1" : "2"),
+        /*live_on_nextgen=*/false);
+    // 12. WATER SHADING
+    add_preset_aware_setting(
+        "WATER SHADING", "pinyon_shift_native_water",
+        {{"RETAIL", {{"pinyon_shift_native_water", "0"}}},
+         {"ENHANCED (4-OCTAVE)", {{"pinyon_shift_native_water", "1"}}}},
+        nextgen_eff("1"),
+        /*live_on_nextgen=*/false);
+    // 13..17. XB1 HD Asset Pack subsystem toggles (live on Next-Gen/Retail Next-Gen/Custom; OFF on Retail Pure..Ultra).
+    add_preset_aware_setting(
+        "XB1 SKY, LUTS & LENS FLARE", "pinyon_shift_native_xb1_sky_luts",
+        {{"OFF", {{"pinyon_shift_native_xb1_sky_luts", "false"}}},
+         {"ON", {{"pinyon_shift_native_xb1_sky_luts", "true"}}}},
+        xb1_asset_eff("pinyon_shift_native_xb1_sky_luts"),
+        /*live_on_nextgen=*/true);
+    add_preset_aware_setting(
+        "XB1 HD CAR PBR & PARTICLES", "pinyon_shift_native_xb1_car_pbr_vfx",
+        {{"OFF", {{"pinyon_shift_native_xb1_car_pbr_vfx", "false"}}},
+         {"ON", {{"pinyon_shift_native_xb1_car_pbr_vfx", "true"}}}},
+        xb1_asset_eff("pinyon_shift_native_xb1_car_pbr_vfx"),
+        /*live_on_nextgen=*/true);
+    add_preset_aware_setting(
+        "XB1 HD WORLD TEXTURES", "pinyon_shift_native_xb1_world_textures",
+        {{"OFF", {{"pinyon_shift_native_xb1_world_textures", "false"}}},
+         {"ON", {{"pinyon_shift_native_xb1_world_textures", "true"}}}},
+        xb1_asset_eff("pinyon_shift_native_xb1_world_textures"),
+        /*live_on_nextgen=*/true);
+    add_preset_aware_setting(
+        "XB1 HIGH-POLY CAR MODELS", "pinyon_shift_native_xb1_car_models",
+        {{"OFF", {{"pinyon_shift_native_xb1_car_models", "false"}}},
+         {"ON", {{"pinyon_shift_native_xb1_car_models", "true"}}}},
+        xb1_asset_eff("pinyon_shift_native_xb1_car_models"),
+        /*live_on_nextgen=*/true);
+    add_preset_aware_setting(
+        "XB1 HD WEATHER & TIRE AUDIO", "pinyon_shift_native_xb1_audio",
+        {{"OFF", {{"pinyon_shift_native_xb1_audio", "false"}}},
+         {"ON", {{"pinyon_shift_native_xb1_audio", "true"}}}},
+        xb1_asset_eff("pinyon_shift_native_xb1_audio"),
+        /*live_on_nextgen=*/true);
+
     // Granular Native graphics knobs (auto-switch preset to CUSTOM when adjusted).
     auto add_custom_setting = [&](const char* label, std::vector<Choice> choices) {
       for (auto& c : choices) {
@@ -1477,12 +1781,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       }
       rows.push_back(Setting(label, std::move(choices)));
     };
-    if (SameValue(Unquote(Saved("pinyon_shift_native_renderer_quality")), "5")) {
-      add_custom_setting("GTAO / SSAO",
-                         {{"OFF", {{"pinyon_shift_native_ssao", "0"}}},
-                          {"LOW", {{"pinyon_shift_native_ssao", "1"}}},
-                          {"MEDIUM", {{"pinyon_shift_native_ssao", "2"}}},
-                          {"HIGH", {{"pinyon_shift_native_ssao", "3"}}}});
+    if (SameValue(saved_q, "5")) {
       add_custom_setting("CONTACT SHADOWS",
                          {{"OFF", {{"pinyon_shift_native_contact_shadows", "false"}}},
                           {"ON", {{"pinyon_shift_native_contact_shadows", "true"}}}});
@@ -1533,56 +1832,6 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       add_custom_setting("HEX TILING",
                          {{"OFF", {{"pinyon_shift_native_hex_tiling", "false"}}},
                           {"ON", {{"pinyon_shift_native_hex_tiling", "true"}}}});
-      add_custom_setting("DYNAMIC WEATHER",
-                         {{"OFF (RETAIL)", {{"pinyon_shift_native_weather", "0"}}},
-                          {"WETNESS ONLY", {{"pinyon_shift_native_weather", "1"}}},
-                          {"PUDDLES + SSR", {{"pinyon_shift_native_weather", "2"}}},
-                          {"FULL (RAIN/BEADS)", {{"pinyon_shift_native_weather", "3"}}}});
-      add_custom_setting("WEATHER PRESET",
-                         {{"DRY", {{"pinyon_shift_native_weather_preset", "0"}}},
-                          {"DYNAMIC", {{"pinyon_shift_native_weather_preset", "1"}}},
-                          {"OVERCAST", {{"pinyon_shift_native_weather_preset", "2"}}},
-                          {"RAIN", {{"pinyon_shift_native_weather_preset", "3"}}},
-                          {"STORM", {{"pinyon_shift_native_weather_preset", "4"}}}});
-      add_custom_setting("SURFACE WETNESS",
-                         {{"AUTO (WEATHER)", {{"pinyon_shift_native_wetness_override", "-1.0"}}},
-                          {"0% DRY", {{"pinyon_shift_native_wetness_override", "0.0"}}},
-                          {"25% DAMP", {{"pinyon_shift_native_wetness_override", "0.25"}}},
-                          {"50% WET", {{"pinyon_shift_native_wetness_override", "0.5"}}},
-                          {"75% PUDDLES", {{"pinyon_shift_native_wetness_override", "0.75"}}},
-                          {"100% SOAKED", {{"pinyon_shift_native_wetness_override", "1.0"}}}});
-      add_custom_setting("ATMOSPHERE SKY",
-                         {{"RETAIL", {{"pinyon_shift_native_atmosphere", "0"}}},
-                          {"RAYLEIGH + MIE", {{"pinyon_shift_native_atmosphere", "1"}}},
-                          {"FULL (+AIRGLOW/BOW)", {{"pinyon_shift_native_atmosphere", "2"}}}});
-      add_custom_setting("CLOUD SHADOWS",
-                         {{"OFF", {{"pinyon_shift_native_cloud_shadows", "0"}}},
-                          {"SINGLE LAYER", {{"pinyon_shift_native_cloud_shadows", "1"}}},
-                          {"DUAL LAYER", {{"pinyon_shift_native_cloud_shadows", "2"}}}});
-      add_custom_setting("PBR / IBL UPGRADE",
-                         {{"RETAIL", {{"pinyon_shift_native_pbr_ibl", "0"}}},
-                          {"SHADOW CLAMP + FRESNEL", {{"pinyon_shift_native_pbr_ibl", "1"}}},
-                          {"FULL (DUAL CLEARCOAT)", {{"pinyon_shift_native_pbr_ibl", "2"}}}});
-      add_custom_setting("FOLIAGE SSS & WIND",
-                         {{"RETAIL", {{"pinyon_shift_native_foliage", "0"}}},
-                          {"BACKLIT SSS", {{"pinyon_shift_native_foliage", "1"}}},
-                          {"SSS + 4-HARMONIC WIND", {{"pinyon_shift_native_foliage", "2"}}}});
-      add_custom_setting("HDR AA RESOLVE",
-                         {{"LINEAR MSAA", {{"pinyon_shift_native_hdr_aa", "0"}}},
-                          {"TONEMAP MSAA (XB1)", {{"pinyon_shift_native_hdr_aa", "1"}}},
-                          {"TAA NATIVE", {{"pinyon_shift_native_hdr_aa", "2"}}},
-                          {"UPSCALER NATIVE AA", {{"pinyon_shift_native_hdr_aa", "3"}}}});
-      add_custom_setting("BLOOM & GRADING",
-                         {{"RETAIL", {{"pinyon_shift_native_bloom_grading", "0"}}},
-                          {"DUAL-BAND HUE CAP", {{"pinyon_shift_native_bloom_grading", "1"}}},
-                          {"FULL (+WET/COCKPIT)", {{"pinyon_shift_native_bloom_grading", "2"}}}});
-      add_custom_setting("HEADLIGHT SHADOWS",
-                         {{"OFF", {{"pinyon_shift_native_headlight_shadows", "0"}}},
-                          {"PLAYER ONLY (2)", {{"pinyon_shift_native_headlight_shadows", "1"}}},
-                          {"PLAYER + NEAREST (4)", {{"pinyon_shift_native_headlight_shadows", "2"}}}});
-      add_custom_setting("WATER SHADING",
-                         {{"RETAIL", {{"pinyon_shift_native_water", "0"}}},
-                          {"ENHANCED (4-OCTAVE)", {{"pinyon_shift_native_water", "1"}}}});
     }
 
     // Colour LUT (LUT STRENGTH shown only when a LUT is active)
@@ -1663,7 +1912,17 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       return NativeSummaryLine();
 #endif
     };
-    return MakeSettingsScreen("GRAPHICS", std::move(rows), std::move(note));
+    auto screen = MakeSettingsScreen("GRAPHICS", std::move(rows), std::move(note));
+    *live_screen_slot = screen.get();
+    screen->set_live_preview_supported(true);
+    screen->set_live_preview_mode(live_preview_mode_);
+    screen->set_on_live_preview_changed([self = shared_from_this()](hostui::LivePreviewMode mode) {
+      self->live_preview_mode_ = mode;
+    });
+    screen->set_live_stats([] {
+      return pinyon_shift::native_renderer::forzatech_bridge::GetLivePreviewStatsSummary();
+    });
+    return screen;
   }
 
   // Legacy Xenos renderer settings (shown only when 3D RENDERER = XENOS).

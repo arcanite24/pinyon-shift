@@ -51,6 +51,7 @@ bool xeXamIsUIActive();
 
 #if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
 #include <shift/forzatech_render_api.h>
+#include "native_renderer/forzatech_bridge/xb1_abi_compat.h"
 #include <shift/forzatech_session_api.h>
 static_assert(SHIFT_FORZATECH_RENDER_ABI_VERSION >= 30u,
               "horizon1-recomp native render bridge requires ForzaTech Render ABI v29+");
@@ -116,8 +117,8 @@ REXCVAR_DEFINE_UINT32(pinyon_shift_native_renderer_shadow_cascades, kDefaultNati
 REXCVAR_DEFINE_UINT32(
     pinyon_shift_native_renderer_quality, 4, "Graphics",
     "Native ForzaTech renderer quality preset (0=Low, 1=Medium, 2=High, 3=Ultra, 4=Retail Pure, "
-    "5=Custom, 6=Next-Gen)")
-    .range(0, 6)
+    "5=Custom, 6=Next-Gen, 7=Retail Next-Gen)")
+    .range(0, 7)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_UINT32(pinyon_shift_native_renderer_rt, 0, "Graphics",
                       "Native ForzaTech hardware ray tracing (0=Off, 1=Hybrid, 2=PathTrace)")
@@ -170,8 +171,8 @@ REXCVAR_DEFINE_DOUBLE(pinyon_shift_native_mip_bias, 0.0, "Graphics",
     .range(-1.0, 0.5)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_UINT32(pinyon_shift_native_ssao, 0, "Graphics",
-                      "Native ForzaTech GTAO/SSAO quality (0=Off, 1=Low, 2=Medium, 3=High)")
-    .range(0, 3)
+                      "Native ForzaTech GTAO/SSAO quality (0=Off, 1=Low, 2=Medium, 3=High, 4=Ultra, 5=VB-GTAO)")
+    .range(0, 5)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_BOOL(pinyon_shift_native_contact_shadows, false, "Graphics",
                     "Native ForzaTech screen-space contact shadows")
@@ -278,6 +279,25 @@ REXCVAR_DEFINE_UINT32(pinyon_shift_native_headlight_shadows, 0, "Graphics",
 REXCVAR_DEFINE_UINT32(pinyon_shift_native_water, 0, "Graphics",
                       "Native ForzaTech water shading (0=Retail, 1=Enhanced 4-octave)")
     .range(0, 1)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_STRING(
+    pinyon_shift_xb1_assets_root, "", "Graphics",
+    "Optional mounted FH2 Xbox One HD Asset Pack root directory (sets SHIFT_XB1_ASSETS_ROOT when non-empty)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_xb1_sky_luts, true, "Graphics",
+                    "Enable XB1 HD sky LUTs, 4K clouds, moons, and lens flare when Next-Gen is active")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_xb1_car_pbr_vfx, true, "Graphics",
+                    "Enable XB1 HD car PBR maps, cubemaps, and particles when Next-Gen is active")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_xb1_world_textures, true, "Graphics",
+                    "Enable XB1 HD world textures (PGZP 1K-2K BC7/BC5) when Next-Gen is active")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_xb1_car_models, true, "Graphics",
+                    "Enable XB1 high-poly car geometry (.modelbin/.materialbin) when Next-Gen is active")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(pinyon_shift_native_xb1_audio, true, "Graphics",
+                    "Enable XB1 HD weather, tire, and ambience audio when Next-Gen is active")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 REXCVAR_DEFINE_UINT32(
@@ -4275,6 +4295,7 @@ std::atomic<uint64_t> g_coherent_sim_step_seq{0u};
 std::atomic<uint64_t> g_observed_world_pass9_count{0u};
 std::atomic<uint64_t> g_livery_bake_generation{0u};
 std::atomic<bool> g_host_ui_suppress_guest_ui4{false};
+std::atomic<bool> g_host_ui_live_preview{false};
 
 // Reads TU4 live main-view lighting/fog/emissive constants snapshotted by value
 // inside sub_82469B18 (pass_id == 9 && sub_pass == 0, right after sub_82443D50).
@@ -4679,7 +4700,7 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
   d.rt_spp = uint8_t(REXCVAR_GET(pinyon_shift_native_rt_spp));
   d.rt_denoise = REXCVAR_GET(pinyon_shift_native_rt_denoise) ? 1u : 0u;
   if (q == SHIFT_RENDER_QUALITY_RETAIL) {
-    // Strict Retail Pure isolation: never pass Next-Gen tiers or weather overrides to the backend.
+    // Strict Retail Pure isolation: never pass Next-Gen tiers, weather overrides, or XB1 assets to the backend.
     d.weather_quality = 0u;
     d.weather_preset = 0u;
     d.atmosphere_quality = 0u;
@@ -4690,6 +4711,7 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
     d.bloom_grading_mode = 0u;
     d.headlight_shadows = 0u;
     d.water_quality = 0u;
+    SetShiftXb1AssetMask(d, 0u);
     d.wetness_override = -1.0f;
   } else {
     d.weather_quality = uint8_t(REXCVAR_GET(pinyon_shift_native_weather));
@@ -4702,6 +4724,18 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
     d.bloom_grading_mode = uint8_t(REXCVAR_GET(pinyon_shift_native_bloom_grading));
     d.headlight_shadows = uint8_t(REXCVAR_GET(pinyon_shift_native_headlight_shadows));
     d.water_quality = uint8_t(REXCVAR_GET(pinyon_shift_native_water));
+    if (q == SHIFT_RENDER_QUALITY_CUSTOM || q == SHIFT_RENDER_QUALITY_NEXTGEN ||
+        q == kShiftQualityRetailNextGen) {
+      uint8_t xb1_mask = kShiftXb1AssetsCustomMask;
+      if (REXCVAR_GET(pinyon_shift_native_xb1_sky_luts)) xb1_mask |= kShiftXb1AssetSkyLuts;
+      if (REXCVAR_GET(pinyon_shift_native_xb1_car_pbr_vfx)) xb1_mask |= kShiftXb1AssetCarPbrVfx;
+      if (REXCVAR_GET(pinyon_shift_native_xb1_world_textures)) xb1_mask |= kShiftXb1AssetWorldTex;
+      if (REXCVAR_GET(pinyon_shift_native_xb1_car_models)) xb1_mask |= kShiftXb1AssetCarModels;
+      if (REXCVAR_GET(pinyon_shift_native_xb1_audio)) xb1_mask |= kShiftXb1AssetAudio;
+      SetShiftXb1AssetMask(d, xb1_mask);
+    } else {
+      SetShiftXb1AssetMask(d, 0u);
+    }
     d.wetness_override = float(REXCVAR_GET(pinyon_shift_native_wetness_override));
   }
   if (IsParityStrictRetailEnabled()) {
@@ -4717,6 +4751,14 @@ class BridgeState {
   static constexpr uint32_t kTargetSlots = 3;
 
   void Install(rex::system::IGraphicsSystem* gs, const MountConfig& mount) {
+    const std::string xb1_root = REXCVAR_GET(pinyon_shift_xb1_assets_root);
+    if (!xb1_root.empty()) {
+#if defined(_WIN32)
+      _putenv_s("SHIFT_XB1_ASSETS_ROOT", xb1_root.c_str());
+#else
+      setenv("SHIFT_XB1_ASSETS_ROOT", xb1_root.c_str(), 1);
+#endif
+    }
     {
       std::lock_guard<std::mutex> lock(mutex_);
       mount_ = mount;
@@ -5320,8 +5362,9 @@ class BridgeState {
       PresentationShowroomSnapshot sr{};
       if (TryGetFreshPresentationShowroom(sr_now_ns, sr)) {
         const bool host_ui_open = rex::kernel::xam::xeXamIsUIActive();
+        const bool live_preview = IsHostUiLivePreview();
         out.host_ui_open = host_ui_open;
-        out.is_paused = host_ui_open;
+        out.is_paused = host_ui_open && !live_preview;
         out.is_showroom = true;
         out.is_rewinding = false;
         out.pure_driving_stage4 = false;
@@ -5449,9 +5492,11 @@ class BridgeState {
       return;
     }
     const bool host_ui_open = rex::kernel::xam::xeXamIsUIActive();
+    const bool live_preview = IsHostUiLivePreview();
     out.host_ui_open = host_ui_open;
-    // Keep pause blur on Pause menus and Host UI (F6); Garage/Autoshow/Paintshop/Hub render crisp 3D.
-    out.is_paused = pause_open || host_ui_open;
+    // Keep pause blur on Pause menus and Host UI (F6), except during Live Graphics Preview
+    // where the real-time 3D world renders unblurred beside/behind the menu.
+    out.is_paused = live_preview ? false : (pause_open || host_ui_open);
     out.is_showroom = is_showroom_track;
     out.is_rewinding = rewind_active;
     out.game_mode = mode;
@@ -5478,7 +5523,8 @@ class BridgeState {
     // active driving so camera and vehicle chassis/wheel hubs share one exact sim step.
     CoherentSimPoseSnapshot coherent{};
     bool use_coherent = false;
-    if (!is_showroom_track && !out.is_paused && (mode == 3u || mode == 17u || mode == 18u)) {
+    if (!is_showroom_track && !out.is_paused && !out.host_ui_open &&
+        (mode == 3u || mode == 17u || mode == 18u)) {
       const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                            std::chrono::steady_clock::now().time_since_epoch())
                                            .count());
@@ -5752,7 +5798,7 @@ class BridgeState {
           if (brake_now && !bf.prev_brake_on) bf.ai_brake_hold_ticks = 15;
           if (bf.ai_brake_hold_ticks > 0) {
             brake_lit = true;
-            if (!out.is_paused) --bf.ai_brake_hold_ticks;
+            if (!out.is_paused && !out.host_ui_open) --bf.ai_brake_hold_ticks;
           }
           bf.prev_brake_on = brake_now;
         }
@@ -5765,7 +5811,8 @@ class BridgeState {
       }
       // Smooth thermal decay for brake rotors so discs cool gradually instead of snapping off.
       auto& rotor_heat = car_rotor_heat_[cs.stable_id];
-      const float rotor_dt = out.is_paused ? 0.0f : std::clamp(out.dt_sec, 0.0f, 0.1f);
+      const bool sim_paused = out.is_paused || out.host_ui_open;
+      const float rotor_dt = sim_paused ? 0.0f : std::clamp(out.dt_sec, 0.0f, 0.1f);
       const float target_heat =
           (std::isfinite(brake_in) && brake_in > 0.15f && cs.speed_mps > 12.0f)
               ? std::clamp(brake_in * (cs.speed_mps / 45.0f), 0.0f, 1.0f)
@@ -5783,7 +5830,7 @@ class BridgeState {
       double cg_fwd_sum = 0.0;
       uint32_t cg_ground_count = 0u;
       auto& spin_angles = car_wheel_spin_[cs.stable_id];
-      const float wheel_dt = out.is_paused ? 0.0f : std::clamp(out.dt_sec, 0.0f, 0.1f);
+      const float wheel_dt = sim_paused ? 0.0f : std::clamp(out.dt_sec, 0.0f, 0.1f);
       // FH1 guest wheel order is [0=FL, 1=FR, 2=RR, 3=RL]; Shift Engine expects
       // [0=FL, 1=FR, 2=RL, 3=RR]. Remap rear corners so spin, slip, skids, smoke,
       // and tyre audio land on the correct side of the car.
@@ -6689,7 +6736,7 @@ class BridgeState {
       if (GuestReadable(mem, FH1_ADDR(0x833023C1u), 1u)) {
         hud_hidden = (ReadU8(mem, FH1_ADDR(0x833023C1u)) != 0u);
       }
-      out.hud.enabled = (!hud_hidden && !out.is_paused) ? 1u : 0u;
+      out.hud.enabled = (!hud_hidden && !out.is_paused && !out.host_ui_open) ? 1u : 0u;
       const bool in_supported_mode =
           (mode == 3u || mode == 17u || mode == 18u || mode == 20u);
       // Exclude v4 Rally (mode 20) from Stage 4 until HUDCoDriver / RallySplitTime are wired.
@@ -6720,7 +6767,7 @@ class BridgeState {
         ai.pure_driving = audio_driving;
         ai.pre_event = pre_event_active;
         ai.vo_ducking = vo_duck_active;
-        ai.is_paused = out.is_paused;
+        ai.is_paused = out.is_paused || out.host_ui_open;
         ai.is_rewinding = out.is_rewinding;
         ai.in_race = out.hud.in_race != 0u;
         ai.is_cockpit = (out.camera_mode == 2u);
@@ -7609,8 +7656,26 @@ class BridgeState {
       }
       if (!shutting_down_.load(std::memory_order_acquire)) {
         const auto prewarm_t0 = std::chrono::steady_clock::now();
-        const uint32_t pw = prewarm_sz.render_w;
-        const uint32_t ph = prewarm_sz.render_h;
+        // Phase-1 UI4 frames often run for several seconds during async content mount
+        // and already populate g_native_live_output_{w,h} with the true swapchain size
+        // (e.g. 2400x1504 on Astra). Recompute prewarm sizing from that live surface so
+        // prewarm allocates the exact driving render target (e.g. 1800x1128) instead of
+        // a 960x540 placeholder that forces a 500 ms wait_idle + resize on frame 1 of 3D.
+        NativeFrameSizing eff_prewarm = prewarm_sz;
+        const uint32_t live_ow = g_native_live_output_w.load(std::memory_order_relaxed);
+        const uint32_t live_oh = g_native_live_output_h.load(std::memory_order_relaxed);
+        if (live_ow >= 640u && live_oh >= 360u &&
+            (live_ow != prewarm_sz.display_w || live_oh != prewarm_sz.display_h)) {
+          rex::system::NativePreSwapRequest live_req{};
+          live_req.width = live_ow;
+          live_req.height = live_oh;
+          live_req.display_surface_width = live_ow;
+          live_req.display_surface_height = live_oh;
+          eff_prewarm =
+              ComputeNativeFrameSizing(live_req, REXCVAR_GET(pinyon_shift_native_renderer_compare));
+        }
+        const uint32_t pw = eff_prewarm.render_w;
+        const uint32_t ph = eff_prewarm.render_h;
         const uint8_t want_mv =
             (IsTemporalUpscalerActive() || IsMotionFrameGenActive()) ? 1u : 0u;
         if (local_api.prewarm_ex) {
@@ -8031,9 +8096,11 @@ class BridgeState {
     }
     // Advance real_time_sec continuously on every presented host frame (144 Hz smooth)
     // when unpaused so animated props, flags, foliage, and crowds never step at 30 Hz.
+    const bool live_preview = IsHostUiLivePreview();
+    const bool effective_paused = psnap.is_paused && !live_preview;
     const auto anim_now = std::chrono::steady_clock::now();
     float smooth_dt = psnap.dt_sec;
-    if (has_host_anim_clock_ && !psnap.is_paused && !psnap.is_rewinding) {
+    if (has_host_anim_clock_ && !effective_paused && !psnap.is_rewinding) {
       const float host_dt = std::clamp(
           std::chrono::duration<float>(anim_now - last_host_anim_tp_).count(), 0.001f, 0.1f);
       host_anim_time_s_ += host_dt;
@@ -8050,7 +8117,7 @@ class BridgeState {
     fd.dt_sec = smooth_dt;
     fd.tunnel_blend = psnap.tunnel_blend;
     std::memcpy(fd.screen_fade_rgba, psnap.screen_fade_rgba, sizeof(fd.screen_fade_rgba));
-    fd.is_paused = psnap.is_paused ? 1u : 0u;
+    fd.is_paused = effective_paused ? 1u : 0u;
     fd.is_showroom = psnap.is_showroom ? 1u : 0u;
     fd.want_motion_vectors = p.want_motion ? 1u : 0u;
     fd.track_id = psnap.track_id;
@@ -8090,7 +8157,8 @@ class BridgeState {
       prev_race_started_vfx_ = false;
     }
     uint8_t pfx = 0u;
-    const bool nextgen_active = (applied_quality_ == SHIFT_RENDER_QUALITY_NEXTGEN);
+    const bool nextgen_active = (applied_quality_ == SHIFT_RENDER_QUALITY_NEXTGEN ||
+                                 applied_quality_ == kShiftQualityRetailNextGen);
     if ((!nextgen_active && REXCVAR_GET(disable_motion_blur)) ||
         REXCVAR_GET(pinyon_shift_native_velocity_blur) == 0u ||
         psnap.suppress_motion_blur || psnap.is_paused || psnap.is_rewinding || psnap.is_showroom) {
@@ -8285,6 +8353,25 @@ class BridgeState {
             info.cpu_ms.vk_record_ms, ns.mutex_wait_ms, ns.livery_sync_ms,
             info.loaded_world_chunks, err);
       }
+      if (last_live_frame_tp_.time_since_epoch().count() != 0) {
+        const float dt = std::chrono::duration<float>(anim_now - last_live_frame_tp_).count();
+        if (dt > 0.0005f && dt < 1.0f) {
+          const float inst_fps = 1.0f / dt;
+          const float alpha = 1.0f - std::exp(-dt / 0.25f);
+          const float prev_fps = live_fps_ema_.load(std::memory_order_relaxed);
+          live_fps_ema_.store(
+              prev_fps > 0.1f ? (prev_fps + (inst_fps - prev_fps) * alpha) : inst_fps,
+              std::memory_order_relaxed);
+          if (info.gpu_frame_ms > 0.0f) {
+            const float prev_gpu = live_gpu_ms_ema_.load(std::memory_order_relaxed);
+            live_gpu_ms_ema_.store(
+                prev_gpu > 0.01f ? (prev_gpu + (info.gpu_frame_ms - prev_gpu) * alpha)
+                                 : info.gpu_frame_ms,
+                std::memory_order_relaxed);
+          }
+        }
+      }
+      last_live_frame_tp_ = anim_now;
       if (api_.get_debug_stats) {
         const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                              std::chrono::steady_clock::now().time_since_epoch())
@@ -8293,6 +8380,7 @@ class BridgeState {
         const bool need_initial = !has_debug_stats_atomic_.load(std::memory_order_relaxed);
         const bool need_once = poll_stats_once_.exchange(false, std::memory_order_acq_rel);
         const bool overlay_vis = debug_overlay_visible_.load(std::memory_order_relaxed) ||
+                                 g_host_ui_live_preview.load(std::memory_order_relaxed) ||
                                  pinyon_shift::diagnostics::IsCpuProfilerEnabled();
         if (need_initial || need_once ||
             ((overlay_vis || now_ns <= active_until) &&
@@ -8311,17 +8399,20 @@ class BridgeState {
   }
 
   void SyncHotReloadAndLiveryLocked(const SceneSnapshot& latest) {
-    if (!has_applied_gfx_desc_ || (++gfx_poll_counter_ & 3u) == 0u) {
+    const bool live_preview = IsHostUiLivePreview();
+    if (!has_applied_gfx_desc_ || live_preview || (++gfx_poll_counter_ & 3u) == 0u) {
       const ShiftNativeGraphicsDesc gfx = BuildNativeGraphicsDesc();
-      const bool differs = !has_applied_gfx_desc_ ||
-                           std::memcmp(&gfx, &applied_gfx_desc_, sizeof(gfx)) != 0;
+      const bool differs =
+          !has_applied_gfx_desc_ ||
+          GetShiftXb1AssetMask(gfx) != GetShiftXb1AssetMask(applied_gfx_desc_) ||
+          std::memcmp(&gfx, &applied_gfx_desc_, sizeof(gfx)) != 0;
       if (!differs) {
         has_pending_gfx_desc_ = false;
       } else {
         const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                              std::chrono::steady_clock::now().time_since_epoch())
                                              .count());
-        constexpr uint64_t kGfxDebounceNs = 300'000'000ull;
+        const uint64_t kGfxDebounceNs = live_preview ? 100'000'000ull : 300'000'000ull;
         bool ready_to_apply = !has_applied_gfx_desc_;
         if (!ready_to_apply) {
           if (!has_pending_gfx_desc_ ||
@@ -8347,6 +8438,7 @@ class BridgeState {
               gfx.velocity_blur != applied_gfx_desc_.velocity_blur ||
               gfx.hdr_aa_mode != applied_gfx_desc_.hdr_aa_mode ||
               gfx.quality_preset != applied_gfx_desc_.quality_preset ||
+              GetShiftXb1AssetMask(gfx) != GetShiftXb1AssetMask(applied_gfx_desc_) ||
               std::fabs(gfx.anisotropy - applied_gfx_desc_.anisotropy) > 0.05f ||
               std::fabs(gfx.mip_bias - applied_gfx_desc_.mip_bias) > 1e-3f;
           if (api_.set_graphics) {
@@ -8673,8 +8765,9 @@ class BridgeState {
       payload.snap.seq = req.frame_sequence;
       payload.snap_ptr = &payload.snap;
     } else if (host_ui_open) {
+      const bool live_preview = IsHostUiLivePreview();
       payload.snap.CopyFrom(*use_snap_ptr);
-      payload.snap.is_paused = true;
+      payload.snap.is_paused = !live_preview;
       payload.snap.host_ui_open = true;
       payload.snap_ptr = &payload.snap;
     } else {
@@ -9050,6 +9143,8 @@ class BridgeState {
     out.native_active = g_bypass_active.load(std::memory_order_acquire);
     out.full_bypass = g_full_bypass_active.load(std::memory_order_acquire);
     out.capture_ms = last_capture_ms_.load(std::memory_order_relaxed);
+    out.live_fps = live_fps_ema_.load(std::memory_order_relaxed);
+    const float ema_gpu_ms = live_gpu_ms_ema_.load(std::memory_order_relaxed);
     std::lock_guard<std::mutex> dlock(debug_stats_mutex_);
     out.has_stats = has_debug_stats_;
     if (has_debug_stats_) {
@@ -9082,10 +9177,14 @@ class BridgeState {
       out.world_tex_bytes = last_debug_stats_.world_tex_bytes;
       out.tod_hours = last_debug_stats_.tod_hours;
       out.adapted_luminance = last_debug_stats_.adapted_luminance;
-      out.gpu_frame_ms = last_debug_stats_.gpu_frame_ms;
+      out.gpu_frame_ms = (ema_gpu_ms > 0.0f && g_host_ui_live_preview.load(std::memory_order_relaxed))
+                             ? ema_gpu_ms
+                             : last_debug_stats_.gpu_frame_ms;
       std::memcpy(out.world_pos, last_debug_stats_.world_pos, sizeof(out.world_pos));
       std::snprintf(out.device_name, sizeof(out.device_name), "%s", last_debug_stats_.device_name);
       std::snprintf(out.features, sizeof(out.features), "%s", last_debug_stats_.features);
+    } else if (ema_gpu_ms > 0.0f) {
+      out.gpu_frame_ms = ema_gpu_ms;
     }
   }
 
@@ -9186,8 +9285,8 @@ class BridgeState {
       uint32_t id;
       const char* label;
     } kPresets[] = {
-        {4u, "Retail Pure"}, {0u, "Low"},   {1u, "Med"},
-        {2u, "High"},        {3u, "Ultra"}, {6u, "Next-Gen"},
+        {4u, "Retail Pure"}, {0u, "Low"},      {1u, "Med"},       {2u, "High"},
+        {3u, "Ultra"},       {6u, "Next-Gen"}, {7u, "Retail NG"},
     };
     ImGui::TextUnformatted("  Preset:");
     for (const auto& pr : kPresets) {
@@ -9417,6 +9516,9 @@ class BridgeState {
   bool cached_prompt_active_ = false;
   ShiftDrivingHudState cached_prompt_hud_{};
   std::chrono::steady_clock::time_point last_host_anim_tp_{};
+  std::chrono::steady_clock::time_point last_live_frame_tp_{};
+  std::atomic<float> live_fps_ema_{0.0f};
+  std::atomic<float> live_gpu_ms_ema_{0.0f};
   float host_anim_time_s_ = 0.0f;
   bool has_host_anim_clock_ = false;
   float prev_wheel_pen_[4]{};
@@ -10166,6 +10268,33 @@ void SetHostUiSuppressingGuestUi4(bool suppress) noexcept {
 
 bool IsHostUiSuppressingGuestUi4() noexcept {
   return g_host_ui_suppress_guest_ui4.load(std::memory_order_acquire);
+}
+
+void SetHostUiLivePreview(bool active) noexcept {
+  g_host_ui_live_preview.store(active, std::memory_order_release);
+}
+
+bool IsHostUiLivePreview() noexcept {
+  return g_host_ui_live_preview.load(std::memory_order_acquire);
+}
+
+std::string GetLivePreviewStatsSummary() {
+  NativeRenderUiSnapshot snap{};
+  GetNativeRenderUiSnapshot(snap);
+  char buf[96]{};
+  if (snap.live_fps > 0.5f && snap.gpu_frame_ms > 0.01f) {
+    std::snprintf(buf, sizeof(buf), "%.0f FPS | %.1f MS GPU", snap.live_fps, snap.gpu_frame_ms);
+    return std::string(buf);
+  }
+  if (snap.live_fps > 0.5f) {
+    std::snprintf(buf, sizeof(buf), "%.0f FPS", snap.live_fps);
+    return std::string(buf);
+  }
+  if (snap.gpu_frame_ms > 0.01f) {
+    std::snprintf(buf, sizeof(buf), "%.1f MS GPU", snap.gpu_frame_ms);
+    return std::string(buf);
+  }
+  return {};
 }
 
 bool DumpNativeFrameManifest(const std::filesystem::path& output_dir, bool include_depth) {

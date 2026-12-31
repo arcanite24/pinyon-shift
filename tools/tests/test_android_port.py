@@ -61,6 +61,7 @@ class AndroidPortTest(unittest.TestCase):
                        for path in (ROOT / "android").rglob("*") if path.is_file())
         self.assertEqual(files, ["AndroidManifest.xml",
                                  "drivers/turnip-gen8-v37/NOTICE.txt",
+                                 "drivers/turnip-shift-gen8/NOTICE.txt",
                                  "drivers/turnip-shift-v1/NOTICE.txt",
                                  "java/studio/deimos/pinyonshift/ConsoleSettingsView.java",
                                  "java/studio/deimos/pinyonshift/GameArchiveImporter.java",
