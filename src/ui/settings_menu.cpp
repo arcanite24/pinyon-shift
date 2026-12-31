@@ -1053,7 +1053,8 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
 #if defined(__ANDROID__)
   auto append_android_driver_rows = [&]() {
     // The Vulkan driver loaded at the next start: AUTO is the one recommended
-    // for the GPU (turnip-shift-v1, bundled, on Adreno 7xx/8xx), SYSTEM the
+    // for the GPU (turnip-gen8-v37 on Adreno 8xx, turnip-shift-v1 on Adreno
+    // 7xx, both bundled), SYSTEM the
     // device's own, and every package under state/drivers (bundled or
     // imported) by its folder name.
     std::vector<Choice> drivers = {{"AUTO", {{"android_gpu_driver", "\"auto\""}}},
