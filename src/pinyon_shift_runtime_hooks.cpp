@@ -7567,6 +7567,16 @@ static void UpdateMapView() {
     } else if (game_recent && frame > loading_start_frame + 2) {
       pinyon_shift::guest_native::ClearLoadingScreenActive();
       loading_active = false;
+    } else if (pinyon_shift::fh1::kTitleUpdateV4 &&
+               pinyon_shift::guest_native::IsUiMgrLoadingScreenActive() &&
+               frame > loading_start_frame + 2) {
+      // TU4 CUIManager ([0x833CAACC]) holds the active loading-screen refcount at +3936:
+      // sub_82703B10 increments it and sub_826F2F08 decrements it to 0 on dismiss.
+      const uint32_t ui_mgr = LoadGuestU32(0x833CAACCu);
+      if (ui_mgr != 0u && LoadGuestU32(ui_mgr + 3936u) == 0u) {
+        pinyon_shift::guest_native::ClearLoadingScreenActive();
+        loading_active = false;
+      }
     }
   }
   pinyon_shift::native_renderer::forzatech_bridge::SetGameViewActive(game_active);

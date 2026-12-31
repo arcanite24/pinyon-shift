@@ -16,6 +16,7 @@ import android.graphics.Color;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -127,10 +128,12 @@ public class PinyonShiftActivity extends SDLActivity {
         // never lays opaque status/navigation bar scrims over the 16:9 game.
         SDLActivity.setWindowStyle(true);
         applyImmersiveFullscreen();
+        applyPreferredSurfaceFrameRate();
         getWindow().getDecorView().post(new Runnable() {
             @Override
             public void run() {
                 applyImmersiveFullscreen();
+                applyPreferredSurfaceFrameRate();
             }
         });
         // A race played on a controller touches nothing, and a screen that
@@ -151,6 +154,7 @@ public class PinyonShiftActivity extends SDLActivity {
         super.onResume();
         SDLActivity.setWindowStyle(true);
         applyImmersiveFullscreen();
+        applyPreferredSurfaceFrameRate();
     }
 
     @Override
@@ -158,9 +162,53 @@ public class PinyonShiftActivity extends SDLActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             applyImmersiveFullscreen();
+            applyPreferredSurfaceFrameRate();
             if (mSurface != null) {
                 mSurface.requestFocus();
             }
+        }
+    }
+
+    // Hint SurfaceFlinger to lock display refresh to an integer multiple of our
+    // configured frame rate (API 30+) so 144/165 Hz panels do not exhibit 3:2
+    // pulldown judder at 60 fps.
+    private void applyPreferredSurfaceFrameRate() {
+        if (Build.VERSION.SDK_INT < 30 || mSurface == null || mSurface.getHolder() == null) {
+            return;
+        }
+        Surface surface = mSurface.getHolder().getSurface();
+        if (surface == null || !surface.isValid()) {
+            return;
+        }
+        float targetFps = 60.0f;
+        try {
+            File external = getExternalFilesDir(null);
+            File base = external != null ? external : getFilesDir();
+            LauncherConfig cfg = new LauncherConfig(base);
+            if (cfg.exists()) {
+                String raw = cfg.get("pinyon_shift_fh1_render_fps_limit", "60");
+                float parsed = Float.parseFloat(raw.trim());
+                if (parsed >= 24.0f && parsed <= 240.0f) {
+                    targetFps = parsed;
+                } else if (parsed == 0.0f) {
+                    targetFps = 0.0f;  // Uncapped: let SurfaceFlinger use panel max refresh.
+                }
+            }
+        } catch (Exception ignored) {
+            // Keep default 60 fps hint.
+        }
+        try {
+            int compat = targetFps > 0.0f
+                    ? Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                    : Surface.FRAME_RATE_COMPATIBILITY_DEFAULT;
+            if (Build.VERSION.SDK_INT >= 31) {
+                surface.setFrameRate(targetFps, compat,
+                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+            } else {
+                surface.setFrameRate(targetFps, compat);
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "Surface.setFrameRate(" + targetFps + ") failed", error);
         }
     }
 

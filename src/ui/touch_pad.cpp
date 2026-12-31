@@ -17,6 +17,9 @@ using rex::X_STATUS;
 constexpr DeviceId kTouchDevice = static_cast<DeviceId>(0x54434850);  // TCHP
 // Hidden this long after the last touch: a controller player never sees it.
 constexpr auto kVisibleAfterTouch = std::chrono::seconds(20);
+// Intentional re-show gesture thresholds after physical gamepad activity hid the overlay.
+constexpr auto kReshowDoubleTapWindow = std::chrono::milliseconds(400);
+constexpr auto kReshowHoldDuration = std::chrono::milliseconds(250);
 // The stick's travel, as a fraction of the window height.
 constexpr float kStickTravel = 0.11f;
 
@@ -78,6 +81,15 @@ TouchPad& TouchPad::Get() {
   return pad;
 }
 
+TouchPad::Mode TouchPad::ParseMode(std::string_view mode_str, bool legacy_enabled) {
+  if (mode_str == "on" || mode_str == "ON" || mode_str == "always") return Mode::kOn;
+  if (mode_str == "off" || mode_str == "OFF") return Mode::kOff;
+  if (mode_str == "auto" || mode_str == "AUTO") {
+    return legacy_enabled ? Mode::kAuto : Mode::kOff;
+  }
+  return legacy_enabled ? Mode::kAuto : Mode::kOff;
+}
+
 const std::vector<TouchPad::Layout>& TouchPad::Controls() {
   // Thumb reach on a landscape phone or handheld: throttle under the right
   // thumb with brake beside it, the face buttons above, the stick anywhere
@@ -115,9 +127,81 @@ void TouchPad::SetSuspended(bool suspended) {
     suspended_ = suspended;
     if (suspended) {
       fingers_.clear();  // the menus take over; nothing stays held
+      hidden_pointers_.clear();
     }
   }
   Changed();
+}
+
+void TouchPad::SetMode(Mode mode) {
+  const auto prev = static_cast<Mode>(mode_.exchange(static_cast<uint8_t>(mode),
+                                                     std::memory_order_acq_rel));
+  if (prev == mode) return;
+  {
+    std::lock_guard lock(mutex_);
+    if (mode == Mode::kOff) {
+      fingers_.clear();
+      hidden_pointers_.clear();
+      last_touch_ = {};
+      hidden_by_gamepad_ = false;
+      visible_hint_.store(false, std::memory_order_release);
+    } else if (mode == Mode::kOn) {
+      hidden_by_gamepad_ = false;
+      hidden_pointers_.clear();
+      visible_hint_.store(!suspended_, std::memory_order_release);
+    } else {
+      visible_hint_.store(!suspended_ && last_touch_ != std::chrono::steady_clock::time_point{},
+                          std::memory_order_release);
+    }
+  }
+  Changed();
+}
+
+TouchPad::Mode TouchPad::GetMode() const {
+  return static_cast<Mode>(mode_.load(std::memory_order_acquire));
+}
+
+void TouchPad::OnGamepadInput() {
+  if (GetMode() != Mode::kAuto) return;
+  // Fast lock-free exit when already hidden by gamepad or never shown.
+  if (!visible_hint_.load(std::memory_order_acquire)) {
+    // Still latch hidden_by_gamepad_ once if never set, so subsequent stray screen brushes
+    // while using a physical controller require an intentional re-show gesture.
+    std::lock_guard lock(mutex_);
+    if (hidden_by_gamepad_) return;
+    hidden_by_gamepad_ = true;
+    hidden_pointers_.clear();
+    last_hidden_down_ = {};
+    return;
+  }
+  bool changed = false;
+  {
+    std::lock_guard lock(mutex_);
+    const bool was_visible =
+        (last_touch_ != std::chrono::steady_clock::time_point{}) || !fingers_.empty();
+    hidden_by_gamepad_ = true;
+    last_touch_ = {};
+    fingers_.clear();
+    hidden_pointers_.clear();
+    last_hidden_down_ = {};
+    visible_hint_.store(false, std::memory_order_release);
+    changed = was_visible;
+  }
+  if (changed) {
+    Changed();
+  }
+}
+
+void TouchPad::ResetForTesting() {
+  std::lock_guard lock(mutex_);
+  fingers_.clear();
+  hidden_pointers_.clear();
+  last_hidden_down_ = {};
+  last_touch_ = {};
+  suspended_ = false;
+  hidden_by_gamepad_ = false;
+  mode_.store(static_cast<uint8_t>(Mode::kAuto), std::memory_order_release);
+  visible_hint_.store(false, std::memory_order_release);
 }
 
 void TouchPad::Place(const Layout& control, float width, float height, float& x,
@@ -164,8 +248,6 @@ void TouchPad::OnTouchEvent(rex::ui::TouchEvent& e) {
   }
   {
     std::lock_guard lock(mutex_);
-    width_ = width;
-    height_ = height;
     const auto insets = window->GetSafeAreaInsets();
     if (float(insets.left) != safe_left_ || float(insets.top) != safe_top_ ||
         float(insets.right) != safe_right_ || float(insets.bottom) != safe_bottom_) {
@@ -176,34 +258,102 @@ void TouchPad::OnTouchEvent(rex::ui::TouchEvent& e) {
     safe_top_ = float(insets.top);
     safe_right_ = float(insets.right);
     safe_bottom_ = float(insets.bottom);
+  }
+  ProcessTouch(e.action(), e.pointer_id(), e.x(), e.y(), width, height,
+               std::chrono::steady_clock::now());
+}
+
+void TouchPad::ProcessTouch(rex::ui::TouchEvent::Action action, uint32_t pointer_id, float x,
+                            float y, float width, float height,
+                            std::chrono::steady_clock::time_point now) {
+  if (width <= 0.0f || height <= 0.0f) return;
+  const Mode mode = GetMode();
+  if (mode == Mode::kOff) return;
+  bool notify = false;
+  {
+    std::lock_guard lock(mutex_);
+    width_ = width;
+    height_ = height;
     if (suspended_) {
       return;
     }
-    last_touch_ = std::chrono::steady_clock::now();
-    switch (e.action()) {
-      case rex::ui::TouchEvent::Action::kDown: {
-        Finger finger;
-        finger.control = Hit(e.x(), e.y(), width, height);
-        finger.origin_x = finger.x = e.x();
-        finger.origin_y = finger.y = e.y();
-        fingers_[e.pointer_id()] = finger;
-        break;
-      }
-      case rex::ui::TouchEvent::Action::kMove: {
-        auto it = fingers_.find(e.pointer_id());
-        if (it != fingers_.end()) {
-          it->second.x = e.x();
-          it->second.y = e.y();
+    if (mode == Mode::kAuto && hidden_by_gamepad_) {
+      // Require an intentional gesture (two-finger tap, double-tap <= 400 ms, or >= 250 ms hold)
+      // to bring back touch controls after physical gamepad input hid them, ignoring stray
+      // single-finger brushes.
+      bool reshow = false;
+      switch (action) {
+        case rex::ui::TouchEvent::Action::kDown: {
+          hidden_pointers_[pointer_id] = now;
+          const bool two_finger = hidden_pointers_.size() >= 2u;
+          const bool double_tap =
+              last_hidden_down_ != std::chrono::steady_clock::time_point{} &&
+              (now >= last_hidden_down_) && (now - last_hidden_down_ <= kReshowDoubleTapWindow);
+          last_hidden_down_ = now;
+          reshow = two_finger || double_tap;
+          break;
         }
-        break;
+        case rex::ui::TouchEvent::Action::kMove: {
+          auto it = hidden_pointers_.find(pointer_id);
+          if (it != hidden_pointers_.end() && now >= it->second &&
+              (now - it->second >= kReshowHoldDuration)) {
+            reshow = true;
+          }
+          break;
+        }
+        case rex::ui::TouchEvent::Action::kUp: {
+          auto it = hidden_pointers_.find(pointer_id);
+          if (it != hidden_pointers_.end() && now >= it->second &&
+              (now - it->second >= kReshowHoldDuration)) {
+            reshow = true;
+          }
+          hidden_pointers_.erase(pointer_id);
+          break;
+        }
+        case rex::ui::TouchEvent::Action::kCancel:
+          hidden_pointers_.erase(pointer_id);
+          break;
       }
-      case rex::ui::TouchEvent::Action::kUp:
-      case rex::ui::TouchEvent::Action::kCancel:
-        fingers_.erase(e.pointer_id());
-        break;
+      if (!reshow) {
+        return;
+      }
+      hidden_by_gamepad_ = false;
+      hidden_pointers_.clear();
+      last_hidden_down_ = {};
+      last_touch_ = now;
+      visible_hint_.store(true, std::memory_order_release);
+      notify = true;
+    } else {
+      last_touch_ = now;
+      visible_hint_.store(true, std::memory_order_release);
+      switch (action) {
+        case rex::ui::TouchEvent::Action::kDown: {
+          Finger finger;
+          finger.control = Hit(x, y, width, height);
+          finger.origin_x = finger.x = x;
+          finger.origin_y = finger.y = y;
+          fingers_[pointer_id] = finger;
+          break;
+        }
+        case rex::ui::TouchEvent::Action::kMove: {
+          auto it = fingers_.find(pointer_id);
+          if (it != fingers_.end()) {
+            it->second.x = x;
+            it->second.y = y;
+          }
+          break;
+        }
+        case rex::ui::TouchEvent::Action::kUp:
+        case rex::ui::TouchEvent::Action::kCancel:
+          fingers_.erase(pointer_id);
+          break;
+      }
+      notify = true;
     }
   }
-  Changed();
+  if (notify) {
+    Changed();
+  }
 }
 
 void TouchPad::Changed() {
@@ -218,15 +368,25 @@ void TouchPad::Changed() {
 }
 
 bool TouchPad::Visible() const {
+  return VisibleAt(std::chrono::steady_clock::now());
+}
+
+bool TouchPad::VisibleAt(std::chrono::steady_clock::time_point now) const {
+  const Mode mode = GetMode();
+  if (mode == Mode::kOff) return false;
   std::lock_guard lock(mutex_);
-  return !suspended_ && last_touch_ != std::chrono::steady_clock::time_point{} &&
-         std::chrono::steady_clock::now() - last_touch_ < kVisibleAfterTouch;
+  if (suspended_) return false;
+  if (mode == Mode::kOn) return true;
+  if (hidden_by_gamepad_) return false;
+  return last_touch_ != std::chrono::steady_clock::time_point{} &&
+         now >= last_touch_ && (now - last_touch_) < kVisibleAfterTouch;
 }
 
 rex::input::X_INPUT_GAMEPAD TouchPad::State() const {
   rex::input::X_INPUT_GAMEPAD pad = {};
+  if (GetMode() == Mode::kOff) return pad;
   std::lock_guard lock(mutex_);
-  if (suspended_) {
+  if (suspended_ || hidden_by_gamepad_) {
     return pad;
   }
   uint16_t buttons = 0;

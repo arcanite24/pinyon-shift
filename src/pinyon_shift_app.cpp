@@ -118,6 +118,10 @@ REXCVAR_DEFINE_BOOL(pinyon_shift_touch_controls, REX_PLATFORM_ANDROID, "Pinyon S
                     "On-screen controls for touch screens: a steering stick, throttle, brake "
                     "and buttons, shown on a touch and hidden after a while without one")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_STRING(pinyon_shift_touch_controls_mode, "auto", "Pinyon Shift",
+                      "On-screen touch controls visibility mode: auto (hide immediately on "
+                      "physical gamepad input), on (always visible), or off")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_UINT32(pinyon_shift_config_schema, 31, "Pinyon Shift",
                       "Pinyon Shift host configuration schema version");
 REXCVAR_DEFINE_STRING(enabled_mods, "", "Mods",
@@ -1206,8 +1210,9 @@ void PinyonShiftApp::OnPostLoadXexImage() {
   auto* provider = graphics ? graphics->provider() : nullptr;
   const auto gpu = pinyon_shift::platform::ProbeActiveGpu(provider);
   const auto preset = pinyon_shift::platform::RecommendHardwarePreset(gpu);
+  const bool render_test = pinyon_shift::fh1_render_test::Enabled();
   size_t applied = 0;
-  if (host_config_ && !pinyon_shift::fh1_render_test::Enabled()) {
+  if (host_config_ && !render_test) {
     applied = pinyon_shift::platform::ApplyRecommendedDefaultsIfUnset(
         preset, *host_config_, config_created_);
     if (applied > 0 && graphics && graphics->presenter()) {
@@ -1219,7 +1224,12 @@ void PinyonShiftApp::OnPostLoadXexImage() {
       {{"gpu", gpu.device_name},
        {"tier", preset.tier_id},
        {"vram_mb", std::to_string(gpu.vram_bytes / (1024ull * 1024ull))},
-       {"applied_defaults", std::to_string(applied)}});
+       {"config_created", config_created_ ? "1" : "0"},
+       {"render_test", render_test ? "1" : "0"},
+       {"applied_defaults", std::to_string(applied)},
+       {"present_effect", rex::cvar::GetFlagByName("present_effect")},
+       {"present_fsr_quality_mode", rex::cvar::GetFlagByName("present_fsr_quality_mode")},
+       {"render_scale_pct", rex::cvar::GetFlagByName("pinyon_shift_native_render_scale_pct")}});
 }
 
 PinyonShiftApp::~PinyonShiftApp() = default;
@@ -1263,6 +1273,8 @@ bool PinyonShiftApp::EnsureHostUi() {
   });
   if (REXCVAR_GET(pinyon_shift_touch_controls)) {
     auto& pad = pinyon_shift::ui::TouchPad::Get();
+    pad.SetMode(pinyon_shift::ui::TouchPad::ParseMode(
+        REXCVAR_GET(pinyon_shift_touch_controls_mode), true));
     window()->AddInputListener(&pad, 0);
     pad.SetChangedCallback([this] {
       if (window()) {
@@ -1415,7 +1427,9 @@ void PinyonShiftApp::ApplyMapView(bool open) {
   map_view_open_ = open;
   if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
     if (auto* presenter = graphics->presenter()) {
-      presenter->SetGuestOutputForceLetterbox(open);
+      const bool xenos_mode =
+          (rex::cvar::GetFlagByName("pinyon_shift_native_renderer") == "xenos");
+      presenter->SetGuestOutputForceLetterbox(xenos_mode && open);
     }
   }
   if (host_ui_) host_ui_->HudChanged();  // the tracked achievement's chip
@@ -1479,17 +1493,32 @@ void PinyonShiftApp::OnPostSetup() {
   PinyonShiftSetForceLetterboxCallback([this](bool force) {
     if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
       if (auto* presenter = graphics->presenter()) {
-        presenter->SetGuestOutputForceLetterbox(force);
+        const bool xenos_mode =
+            (rex::cvar::GetFlagByName("pinyon_shift_native_renderer") == "xenos");
+        presenter->SetGuestOutputForceLetterbox(xenos_mode && force);
       }
     }
   });
   pinyon_shift::guest_native::SetLoadingScreenShownCallback([this]() {
     if (auto* graphics = runtime() ? runtime()->graphics_system() : nullptr) {
       if (auto* presenter = graphics->presenter()) {
-        presenter->SetGuestOutputForceLetterbox(true);
+        const bool xenos_mode =
+            (rex::cvar::GetFlagByName("pinyon_shift_native_renderer") == "xenos");
+        presenter->SetGuestOutputForceLetterbox(xenos_mode);
       }
     }
   });
+  rex::cvar::RegisterChangeCallback(
+      "pinyon_shift_native_renderer", [this](std::string_view, std::string_view) {
+        if (window()) {
+          window()->app_context().CallInUIThreadDeferred([this] { ApplyMapView(map_view_open_); });
+        }
+      });
+  rex::cvar::RegisterChangeCallback(
+      "pinyon_shift_touch_controls_mode", [](std::string_view, std::string_view val) {
+        pinyon_shift::ui::TouchPad::Get().SetMode(pinyon_shift::ui::TouchPad::ParseMode(
+            val, REXCVAR_GET(pinyon_shift_touch_controls)));
+      });
   ApplyMapView(true);
   // WINDOWS HDR switched in the menu applies at once.
   rex::cvar::RegisterChangeCallback("pinyon_shift_windows_hdr",
@@ -1509,6 +1538,8 @@ void PinyonShiftApp::OnPostSetup() {
   if (auto* input = runtime() ? dynamic_cast<rex::input::InputSystem*>(runtime()->input_system())
                               : nullptr) {
     input->SetFeedbackDriving(false);
+    input->SetPhysicalGamepadActivityCallback(
+        [] { pinyon_shift::ui::TouchPad::Get().OnGamepadInput(); });
   }
   // The title-frame hook then sets it each frame from the player's car and
   // this same gameplay-view switch.
@@ -1971,7 +2002,11 @@ void PinyonShiftApp::ApplyFirstRunHardwareDefaults(const rex::ui::vulkan::Vulkan
   const bool capable = discrete && device_local >= (uint64_t(6) << 30) && cores >= 6 &&
                        refresh >= 119.0;
   std::vector<std::pair<const char*, const char*>> settings;
-  if (capable) {
+  // Only apply legacy Xenos FSR 1 / 120 Hz first-run overrides when running
+  // Xenos; Native ForzaTech already applied its tier preset in
+  // OnPostLoadXexImage() via ApplyRecommendedDefaultsIfUnset().
+  const bool native_active = rex::cvar::GetFlagByName("pinyon_shift_native_renderer") != "xenos";
+  if (capable && !native_active) {
     settings = {{"present_effect", "\"fsr\""}, {"pinyon_shift_fh1_render_fps_limit", "120"}};
   }
   // Written to the config only: settings that need a restart, because the
@@ -2353,6 +2388,12 @@ void PinyonShiftApp::OnShutdown() {
   rex::ui::UnregisterBind("bind_game_menu");
   rex::cvar::UnregisterChangeCallbacks("pinyon_shift_hor_plus");
   rex::cvar::UnregisterChangeCallbacks("pinyon_shift_windows_hdr");
+  rex::cvar::UnregisterChangeCallbacks("pinyon_shift_native_renderer");
+  rex::cvar::UnregisterChangeCallbacks("pinyon_shift_touch_controls_mode");
+  if (auto* input = runtime() ? dynamic_cast<rex::input::InputSystem*>(runtime()->input_system())
+                              : nullptr) {
+    input->SetPhysicalGamepadActivityCallback(nullptr);
+  }
   PinyonShiftSetMapViewCallback(nullptr);
   PinyonShiftSetForceLetterboxCallback(nullptr);
   pinyon_shift::guest_native::SetLoadingScreenShownCallback(nullptr);

@@ -64,6 +64,7 @@ bool IsNativeUi4ExecutorReady();
 
 // Track 2 instant save-load Native priming hooks.
 void NotifySaveDecrypted();
+void NotifySignOut();
 void NotifyGuestLiveryBakeCompleted() noexcept;
 uint64_t GetGuestLiveryBakeGeneration() noexcept;
 void PrewarmPlayerCar(int32_t car_id, const char* media_name, uint64_t stable_id);

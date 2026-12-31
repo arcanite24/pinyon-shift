@@ -451,6 +451,29 @@ endif()
 add_executable(pinyon_shift_pad_chord_tests EXCLUDE_FROM_ALL
     tests/input/pad_chord_test.cpp)
 target_link_libraries(pinyon_shift_pad_chord_tests PRIVATE rex::runtime)
+add_executable(pinyon_shift_wave2_host_tests EXCLUDE_FROM_ALL
+    tests/native_renderer/wave2_host_test.cpp
+    src/ui/touch_pad.cpp
+    src/platform/hardware_profile.cpp
+    src/config/host_config.cpp
+    src/platform/host_platform.cpp)
+target_include_directories(pinyon_shift_wave2_host_tests PRIVATE src)
+target_link_libraries(pinyon_shift_wave2_host_tests PRIVATE rex::runtime)
+add_executable(pinyon_shift_npu_backend_tests EXCLUDE_FROM_ALL
+    tests/native_renderer/npu_backend_test.cpp
+    ${REXSDK_DIR}/src/ui/vulkan/npu_device_probe.cpp
+    ${REXSDK_DIR}/src/ui/vulkan/qnn_htp_backend.cpp
+    ${REXSDK_DIR}/src/ui/vulkan/ahwb_vk_bridge.cpp
+    ${REXSDK_DIR}/src/ui/vulkan/vulkan_qnn_upscaler.cpp
+    ${REXSDK_DIR}/src/ui/vulkan/vulkan_qnn_frame_generator.cpp
+    ${REXSDK_DIR}/src/ui/vulkan/vulkan_anf_upscaler.cpp
+    ${REXSDK_DIR}/src/ui/vulkan/vulkan_anf_frame_generator.cpp)
+target_compile_definitions(pinyon_shift_npu_backend_tests PRIVATE REX_HAS_FIDELITYFX_SDK=1)
+target_include_directories(pinyon_shift_npu_backend_tests PRIVATE
+    src
+    ${PINYON_SHIFT_SDK_SOURCE_DIR}/src
+    ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/renderdoc)
+target_link_libraries(pinyon_shift_npu_backend_tests PRIVATE rex::runtime)
 
 add_custom_target(pinyon_shift_host_tests)
 add_dependencies(pinyon_shift_host_tests
@@ -478,6 +501,8 @@ add_dependencies(pinyon_shift_host_tests
     pinyon_shift_loading_screen_aspect_tests
     pinyon_shift_head_tracking_tests
     pinyon_shift_pad_chord_tests
+    pinyon_shift_wave2_host_tests
+    pinyon_shift_npu_backend_tests
     pinyon_shift_mod_hello_telemetry)
 if(TARGET pinyon_shift_shader_override_tests)
     add_dependencies(pinyon_shift_host_tests pinyon_shift_shader_override_tests)

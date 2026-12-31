@@ -17,6 +17,7 @@
 // before; it leaves when loading is done.
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -49,14 +50,19 @@ extern "C" REX_FUNC(PINYON_GUEST_NATIVE_JOIN(__imp__sub_, PINYON_GUEST_NATIVE_PI
 namespace pinyon_shift::guest_native {
 namespace {
 
+constexpr uint32_t kMinTimeOffset = 2072;
 constexpr uint32_t kDeadlineOffset = 2088;
 // -1.0 as a double: the render frame's "no deadline" value.
 constexpr uint64_t kNoDeadline = 0xBFF0000000000000ull;
 // CLoadingScreen::m_bShowBootDisclaimer (read by sub_82614678, cleared by
 // sub_8260A010 when the disclaimer path at 0x8330C7E4 is empty).
 constexpr uint32_t kDisclaimerActiveOffset = 3292;
+// TU4 sub_82703B10 return address into CLoadingScreen::Show (sub_8261A100).
+constexpr uint32_t kTu4UiMgrShowCallerLr = 0x82703E08u;
 
 std::atomic<bool> g_loading_screen_active{false};
+std::atomic<bool> g_loading_from_ui_mgr{false};
+std::atomic<bool> g_title_signout_active{false};
 std::atomic<uint64_t> g_loading_screen_seq{0};
 std::mutex g_loading_cb_mutex;
 std::function<void()> g_loading_shown_callback;
@@ -76,9 +82,29 @@ bool SkipMinimum() { return !REXCVAR_GET(pinyon_shift_loading_screen_minimum); }
 
 bool ShowWithoutMinimum(PPCContext& ctx, uint8_t* base) {
   const uint32_t renderer = ctx.r3.u32;
+  const uint32_t caller_lr = uint32_t(ctx.lr);
   PINYON_GUEST_NATIVE_JOIN(__imp__sub_, PINYON_GUEST_NATIVE_PICK(825A2CB8, 8261A100))(ctx, base);
+  const bool from_ui_mgr =
+      pinyon_shift::fh1::kTitleUpdateV4 && (caller_lr == kTu4UiMgrShowCallerLr);
+  float min_time_sec = 0.0f;
+  if (renderer != 0u) {
+    const uint32_t raw_min = *rex::memory::GuestPtr<rex::be_u32*>(base, renderer + kMinTimeOffset);
+    std::memcpy(&min_time_sec, &raw_min, sizeof(min_time_sec));
+  }
+  // TU4 sub_82703B10 mode 2 (called from CMainTitleScreen::SignOut sub_828538D0 ->
+  // sub_8274B6B0(this, 2)) sets min_time_sec = 3.0f for the "Signing out / Please Wait"
+  // modal overlay while no world is loading. Never extend its deadline for Native priming,
+  // and clear save_decrypted_ so the next sign-in re-primes cleanly.
+  const bool is_ui_signout =
+      from_ui_mgr && std::isfinite(min_time_sec) && (min_time_sec > 2.5f);
+  g_loading_from_ui_mgr.store(from_ui_mgr, std::memory_order_release);
+  g_title_signout_active.store(is_ui_signout, std::memory_order_release);
+  if (is_ui_signout) {
+    pinyon_shift::native_renderer::forzatech_bridge::NotifySignOut();
+  }
   NotifyLoadingScreenShown();
-  if (pinyon_shift::native_renderer::forzatech_bridge::ShouldHoldLoadingScreenForPriming()) {
+  if (!is_ui_signout && !g_title_signout_active.load(std::memory_order_acquire) &&
+      pinyon_shift::native_renderer::forzatech_bridge::ShouldHoldLoadingScreenForPriming()) {
     // Extend the title->freeroam deadline by +14.0 s (15.0 s total, matching outer_cap) so
     // cold ForzaTech init + world priming (including Android/handhelds and save-spawn teleports)
     // finishes completely behind the retail loading screen; MaybeReleaseHeldLoadingScreen clears
@@ -148,6 +174,20 @@ uint64_t LoadingScreenShownSeq() {
 
 void ClearLoadingScreenActive() {
   g_loading_screen_active.store(false, std::memory_order_release);
+  g_loading_from_ui_mgr.store(false, std::memory_order_release);
+  g_title_signout_active.store(false, std::memory_order_release);
+}
+
+bool IsUiMgrLoadingScreenActive() {
+  return g_loading_from_ui_mgr.load(std::memory_order_acquire);
+}
+
+void SetTitleSignOutActive(bool active) {
+  g_title_signout_active.store(active, std::memory_order_release);
+}
+
+bool IsTitleSignOutActive() {
+  return g_title_signout_active.load(std::memory_order_acquire);
 }
 
 void SetLoadingScreenShownCallback(std::function<void()> callback) {

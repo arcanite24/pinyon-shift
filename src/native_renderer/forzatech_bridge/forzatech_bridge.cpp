@@ -4,6 +4,7 @@
 #include "diagnostics/frame_profiler.h"
 #include "fh1_guest_address.h"
 #include "guest_native/guest_native.h"
+#include "guest_native/loading_screen.h"
 #include "native_audio/forzatech_audio_bridge.h"
 #include "native_renderer/forzatech_bridge/bridge_probe_throttle.h"
 #include "native_renderer/forzatech_bridge/bridge_view_policy.h"
@@ -203,7 +204,7 @@ REXCVAR_DEFINE_BOOL(pinyon_shift_native_vrs, kDefaultNativeVrs, "Graphics",
                     "Native ForzaTech variable rate shading (2x2 peripheral VRS)")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_UINT32(pinyon_shift_native_tonemapper, 0, "Graphics",
-                      "Native ForzaTech tonemapper (0=Hable, 1=ACES, 2=AgX, 3=Reinhard)")
+                      "Native ForzaTech tonemapper (0=Hable, 1=AgX, 2=GTFilmic, 3=PbrNeutral)")
     .range(0, 3)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_BOOL(pinyon_shift_native_car_detail, kDefaultNativeCarDetail, "Graphics",
@@ -614,6 +615,9 @@ struct SceneSnapshot {
   float proj00 = 1.0f;
   float proj11 = -1.0f;
   float time_of_day_sec = 45000.0f;
+  uint8_t tod_preset_b_active = 0;
+  uint8_t tod_transition_active = 0;
+  float tod_rate_sec_per_s = 0.0f;
   float real_time_sec = 0.0f;
   float dt_sec = 1.0f / 60.0f;
   float tunnel_blend = 0.0f;
@@ -690,6 +694,9 @@ struct SceneSnapshot {
     proj00 = 1.0f;
     proj11 = -1.0f;
     time_of_day_sec = 45000.0f;
+    tod_preset_b_active = 0;
+    tod_transition_active = 0;
+    tod_rate_sec_per_s = 0.0f;
     real_time_sec = 0.0f;
     dt_sec = 1.0f / 60.0f;
     tunnel_blend = 0.0f;
@@ -748,6 +755,9 @@ struct SceneSnapshot {
     proj00 = src.proj00;
     proj11 = src.proj11;
     time_of_day_sec = src.time_of_day_sec;
+    tod_preset_b_active = src.tod_preset_b_active;
+    tod_transition_active = src.tod_transition_active;
+    tod_rate_sec_per_s = src.tod_rate_sec_per_s;
     real_time_sec = src.real_time_sec;
     dt_sec = src.dt_sec;
     tunnel_blend = src.tunnel_blend;
@@ -2340,10 +2350,20 @@ bool ComputeCarCheckpointProgress(rex::memory::Memory* mem, uint32_t car_addr,
   return true;
 }
 
+bool HasActiveCheckpointTracker(rex::memory::Memory* mem, uint32_t player_car) {
+  const uint32_t tracker = ReadGuestPtr(mem, player_car + 11744u, 112u);
+  if (!tracker || ReadU8(mem, tracker + 97u) == 0u) return false;
+  const uint32_t begin = ReadBeU32(mem, tracker + 20u);
+  const uint32_t end = ReadBeU32(mem, tracker + 24u);
+  if (end <= begin || (end - begin) % 96u != 0u) return false;
+  const uint32_t total = (end - begin) / 96u;
+  return total > 0u && total <= 256u;
+}
+
 void ReadPlayerCheckpoints(rex::memory::Memory* mem, uint32_t player_car, SceneSnapshot& out) {
   out.checkpoint_count = 0;
   const uint32_t tracker = ReadGuestPtr(mem, player_car + 11744u, 112u);
-  if (!tracker) return;
+  if (!tracker || ReadU8(mem, tracker + 97u) == 0u) return;
   const uint32_t begin = ReadBeU32(mem, tracker + 20u);
   const uint32_t end = ReadBeU32(mem, tracker + 24u);
   if (end <= begin || (end - begin) % 96u != 0u) return;
@@ -2795,18 +2815,26 @@ void BuildVulkanVpFromGuestView(const float v_guest[16], float fov_rad, float as
 bool IsTemporalUpscalerActive() {
   const std::string eff = rex::cvar::GetFlagByName("present_effect");
   if (eff != "dlss" && eff != "fsr2" && eff != "fsr3" && eff != "fsr4" && eff != "xess" &&
-      eff != "taa" && eff != "sgsr2") {
+      eff != "taa" && eff != "sgsr2" && eff != "qnn_sr" && eff != "anf_sr") {
     return false;
   }
-  return rex::ui::IsUpscalerAvailable(eff);
+  if (rex::ui::IsUpscalerAvailable(eff)) return true;
+  if (eff == "qnn_sr" || eff == "anf_sr") {
+    return rex::ui::IsUpscalerAvailable("sgsr2");
+  }
+  return false;
 }
 
 bool IsMotionFrameGenActive() {
   const std::string fg = rex::cvar::GetFlagByName("present_frame_generation");
-  if (fg != "fsr3" && fg != "dlss" && fg != "mvfg") {
+  if (fg != "fsr3" && fg != "dlss" && fg != "mvfg" && fg != "qnn_fg" && fg != "anf_fg") {
     return false;
   }
-  return rex::ui::IsFrameGeneratorAvailable(fg);
+  if (rex::ui::IsFrameGeneratorAvailable(fg)) return true;
+  if (fg == "qnn_fg" || fg == "anf_fg") {
+    return rex::ui::IsFrameGeneratorAvailable("mvfg");
+  }
+  return false;
 }
 
 bool IsAnyFrameGenActive() {
@@ -2814,7 +2842,11 @@ bool IsAnyFrameGenActive() {
   if (fg.empty() || fg == "off") {
     return false;
   }
-  return rex::ui::IsFrameGeneratorAvailable(fg);
+  if (rex::ui::IsFrameGeneratorAvailable(fg)) return true;
+  if (fg == "qnn_fg" || fg == "anf_fg") {
+    return rex::ui::IsFrameGeneratorAvailable("mvfg");
+  }
+  return false;
 }
 
 uint32_t RoundEvenClamped(double v, uint32_t lo, uint32_t hi) {
@@ -2844,32 +2876,16 @@ NativeFrameSizing ComputeNativeFrameSizing(const rex::system::NativePreSwapReque
   }
   uint32_t out_w = REXCVAR_GET(pinyon_shift_native_target_width);
   uint32_t out_h = REXCVAR_GET(pinyon_shift_native_target_height);
-  if (out_w == 0u || out_h == 0u) {
-    if (req.display_surface_width >= 640u && req.display_surface_height >= 360u) {
-      out_w = req.display_surface_width;
-      out_h = req.display_surface_height;
-    } else {
-      out_w = req.width;
-      out_h = req.height;
-    }
-  }
-  out_w = RoundEvenClamped(double(out_w), 640u, 7680u);
-  out_h = RoundEvenClamped(double(out_h), 360u, 4320u);
-
   const std::string aspect_str = REXCVAR_GET(pinyon_shift_native_aspect);
-  double forced_aspect = 0.0;
-  if (aspect_str == "16:9") forced_aspect = 16.0 / 9.0;
-  else if (aspect_str == "16:10") forced_aspect = 16.0 / 10.0;
-  else if (aspect_str == "21:9") forced_aspect = 21.0 / 9.0;
-  else if (aspect_str == "32:9") forced_aspect = 32.0 / 9.0;
-  if (forced_aspect > 0.0) {
-    const double cur_aspect = double(out_w) / double(out_h);
-    if (cur_aspect > forced_aspect) {
-      out_w = RoundEvenClamped(double(out_h) * forced_aspect, 640u, out_w);
-    } else {
-      out_h = RoundEvenClamped(double(out_w) / forced_aspect, 360u, out_h);
-    }
-  }
+  const uint32_t surf_w =
+      (req.display_surface_width >= 640u && req.display_surface_height >= 360u)
+          ? req.display_surface_width
+          : req.width;
+  const uint32_t surf_h =
+      (req.display_surface_width >= 640u && req.display_surface_height >= 360u)
+          ? req.display_surface_height
+          : req.height;
+  ResolveNativeOutputAspectSizing(out_w, out_h, surf_w, surf_h, aspect_str);
 
   double scale = double(REXCVAR_GET(pinyon_shift_native_render_scale_pct)) / 100.0;
   if (IsTemporalUpscalerActive()) {
@@ -3154,9 +3170,17 @@ void MulRowMat4(const float a[16], const float b[16], float out_m[16]) {
   }
 }
 
+struct CachedBonePalette {
+  uint64_t last_seq = 0u;
+  std::vector<ShiftAnimBone32> bones;
+};
+
+using AnimBoneFallbackMap = std::unordered_map<uint64_t, CachedBonePalette>;
+
 uint32_t EmitRuntimeAnimSceneMeshes(rex::memory::Memory* mem, uint32_t rt_obj, const float m_scene[16],
                                     const char* obj_name, uint8_t sc_kind, float anim_t, bool push_audio,
-                                    SceneSnapshot& out) {
+                                    SceneSnapshot& out, AnimBoneFallbackMap* bone_fallback = nullptr,
+                                    uint32_t instance_salt = 0u) {
   const uint32_t slot = ReadBeU32(mem, rt_obj + 44u);
   if (slot >= 3u) return 0u;
   const uint32_t model_hdr = ReadGuestPtr(mem, rt_obj + 0u, 72u);
@@ -3233,6 +3257,29 @@ uint32_t EmitRuntimeAnimSceneMeshes(rex::memory::Memory* mem, uint32_t rt_obj, c
           obj_bone_off = dst_off;
           obj_bone_count = bc;
           out.anim_bone_count += bc;
+          if (bone_fallback) {
+            const uint64_t bkey = (uint64_t(rt_obj) << 16u) | uint64_t(oi & 0xFFFFu);
+            auto& ent = (*bone_fallback)[bkey];
+            ent.last_seq = out.seq;
+            ent.bones.assign(out.anim_bones + dst_off, out.anim_bones + dst_off + bc);
+          }
+        }
+      }
+      // 2-frame last-valid bone palette fallback during guest ring-slot flips (bc == 0)
+      // so skinned cutscene rigs never flash invisible or drop to bind-pose.
+      if (obj_bone_count == 0u && bone_fallback) {
+        const uint64_t bkey = (uint64_t(rt_obj) << 16u) | uint64_t(oi & 0xFFFFu);
+        if (const auto it = bone_fallback->find(bkey); it != bone_fallback->end()) {
+          const uint32_t bc = uint32_t(it->second.bones.size());
+          if (bc > 0u && out.seq >= it->second.last_seq && (out.seq - it->second.last_seq) <= 2u &&
+              out.anim_bone_count + bc <= SceneSnapshot::kMaxAnimBones) {
+            const uint32_t dst_off = out.anim_bone_count;
+            std::memcpy(out.anim_bones + dst_off, it->second.bones.data(),
+                        bc * sizeof(ShiftAnimBone32));
+            obj_bone_off = dst_off;
+            obj_bone_count = bc;
+            out.anim_bone_count += bc;
+          }
         }
       }
     }
@@ -3306,7 +3353,9 @@ uint32_t EmitRuntimeAnimSceneMeshes(rex::memory::Memory* mem, uint32_t rt_obj, c
                    SHIFT_ANIM_OBJ_FLAG_AFFINE_3X4 |
                    (mesh_is_skinned ? SHIFT_ANIM_OBJ_FLAG_SKINNED : 0u);
         ao.mesh_group = uint16_t(cur_group);
-        ao.instance_id = (uint64_t(rt_obj) << 16) | uint64_t(cur_group & 0xFFFFu);
+        const uint64_t salt_mix =
+            instance_salt ? (uint64_t(instance_salt) * 0x9E3779B97F4A7C15ull) : 0ull;
+        ao.instance_id = ((uint64_t(rt_obj) << 16) | uint64_t(cur_group & 0xFFFFu)) ^ salt_mix;
         if (mesh_is_skinned) {
           ao.bone_offset = obj_bone_off;
           ao.bone_count = uint16_t(obj_bone_count);
@@ -3573,6 +3622,7 @@ struct WorldAnimProbeCache {
   uint32_t last_skip_airborne = 0u;
   std::vector<ShiftAnimatedObjectState> cached_anims;
   std::vector<ShiftAnimBone32> cached_anim_bones;
+  AnimBoneFallbackMap bone_fallbacks;
 };
 
 struct RetailMapPoiCache {
@@ -3610,7 +3660,7 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
   const bool refresh_anims = ShouldRefreshAnimSceneProbe(
       cache.anim_valid, now_ns, cache.last_anim_ns, focus_x, focus_z, cache.last_anim_x,
       cache.last_anim_z, out.track_id, cache.last_anim_track, out.game_mode, cache.last_anim_mode,
-      skip_airborne_scene, cache.last_skip_airborne, out.is_showroom);
+      skip_airborne_scene, cache.last_skip_airborne, out.is_showroom, out.is_cutscene);
 
   // Fast path: on intermediate 144 Hz frames where both 33 Hz crowds and 71 Hz
   // animated scenes are still fresh, copy cached snapshots without re-walking up
@@ -3842,7 +3892,8 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
       }
       if (stem[0] == '\0') ReadPgeoStemFromRuntimeObj(mem, scene, stem, sizeof(stem));
       if (stem[0] == '\0') continue;
-      EmitRuntimeAnimSceneMeshes(mem, rt_obj, m_scene, stem, 0u, 0.0f, false, out);
+      EmitRuntimeAnimSceneMeshes(mem, rt_obj, m_scene, stem, 0u, 0.0f, false, out,
+                                 &cache.bone_fallbacks);
     }
 
     const uint32_t n_sec = std::min(ReadBeU32(mem, inst_tbl + 4u), 256u);
@@ -3870,12 +3921,18 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
         }
       }
       if (stem[0] == '\0') continue;
-      EmitRuntimeAnimSceneMeshes(mem, rt_obj, m_scene, stem, 0u, 0.0f, false, out);
+      EmitRuntimeAnimSceneMeshes(mem, rt_obj, m_scene, stem, 0u, 0.0f, false, out,
+                                 &cache.bone_fallbacks);
     }
   };
 
-  auto emit_kind4_object = [&](uint32_t obj_pgeo) {
-    if (!mark_seen(obj_pgeo) || out.animated_object_count >= SceneSnapshot::kMaxAnimatedObjects) return;
+  auto emit_kind4_object = [&](uint32_t obj_pgeo, uint32_t ao_handle) {
+    // Distinct dynamic handles (e.g. multiple cutscene actors or laser checkpoints sharing a .pgeo)
+    // deduplicate by handle address rather than collapsing onto a single obj_pgeo.
+    const uint32_t dedup_key = ao_handle ? (ao_handle ^ 0xA5A50001u) : obj_pgeo;
+    if (!mark_seen(dedup_key) || out.animated_object_count >= SceneSnapshot::kMaxAnimatedObjects) {
+      return;
+    }
     if (ReadBeU32(mem, obj_pgeo + 48u) != 1u || ReadU8(mem, obj_pgeo + 64u) == 0u) return;
     if (ReadU8(mem, obj_pgeo + 55u) != 0u || ReadU8(mem, obj_pgeo + 56u) != 0u) return;
     char stem[96]{};
@@ -3884,9 +3941,35 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
     // TU4 sub_82ED9328 (loc_82ED965C): CProceduralAnimatedObject shared rt_obj lives at +144.
     const uint32_t rt_obj = ReadGuestPtr(mem, obj_pgeo + 144u, 112u);
     if (!rt_obj) return;
+    // TU4 sub_82536DF0 / sub_82EE5568 / sub_82EE63A8: dynamic handles (vtable 0x8225712C, e.g.
+    // ANIM_GPLY_Laser_Checkpoint) store 144-byte per-instance records at [ao_h+52..+56) with
+    // a row-major 4x4 world matrix at +32..+95.
+    if (ao_handle && GuestReadable(mem, ao_handle, 100u)) {
+      const uint32_t inst_beg = ReadBeU32(mem, ao_handle + 52u);
+      const uint32_t inst_end = ReadBeU32(mem, ao_handle + 56u);
+      if (inst_beg >= 0x10000u && inst_end > inst_beg && (inst_end - inst_beg) % 144u == 0u) {
+        const uint32_t inst_cnt = (inst_end - inst_beg) / 144u;
+        if (inst_cnt >= 1u && inst_cnt <= 64u && GuestReadable(mem, inst_beg, inst_end - inst_beg)) {
+          for (uint32_t ii = 0u; ii < inst_cnt; ++ii) {
+            if (out.animated_object_count >= SceneSnapshot::kMaxAnimatedObjects) break;
+            float m_inst[16]{};
+            ReadBeMat4(mem, inst_beg + ii * 144u + 32u, m_inst);
+            if (!std::isfinite(m_inst[12]) || !std::isfinite(m_inst[14])) continue;
+            const double dx = double(m_inst[12]) - focus_x;
+            const double dz = double(m_inst[14]) - focus_z;
+            if (dx * dx + dz * dz > kMaxDist2) continue;
+            const uint32_t salt = ao_handle ^ ((ii + 1u) * 0x01000193u);
+            EmitRuntimeAnimSceneMeshes(mem, rt_obj, m_inst, stem, 0u, 0.0f, false, out,
+                                       &cache.bone_fallbacks, salt);
+          }
+          return;
+        }
+      }
+    }
     float m_ident[16] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
                          0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
-    EmitRuntimeAnimSceneMeshes(mem, rt_obj, m_ident, stem, 0u, 0.0f, false, out);
+    EmitRuntimeAnimSceneMeshes(mem, rt_obj, m_ident, stem, 0u, 0.0f, false, out,
+                               &cache.bone_fallbacks, ao_handle);
   };
 
   uint32_t vnode = ReadGuestPtr(mem, view_head + 0u, 20u);
@@ -3908,7 +3991,7 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
           if (!hdr) continue;
           const uint32_t kind = ReadBeU32(mem, hdr + 48u);
           if (refresh_anims && kind == 5u) emit_kind5_scene(pgeo);
-          else if (refresh_anims && kind == 4u) emit_kind4_object(pgeo);
+          else if (refresh_anims && kind == 4u) emit_kind4_object(pgeo, 0u);
           else if (refresh_crowds && kind == 3u) emit_kind3_crowd(pgeo, hdr);
         }
       }
@@ -3917,14 +4000,20 @@ void ProbeWorldAnimatedScenes(rex::memory::Memory* mem, double focus_x, double f
       uint32_t dnode = dhead ? ReadGuestPtr(mem, dhead + 0u, 12u) : 0u;
       for (uint32_t dguard = 0u; dnode && dnode != dhead && dguard < 512u; ++dguard) {
         const uint32_t ao_h = ReadGuestPtr(mem, dnode + 8u, 100u);
+        const uint32_t ao_vt = ao_h ? ReadBeU32(mem, ao_h + 0u) : 0u;
         const uint32_t ao_kind = ao_h ? ReadBeU32(mem, ao_h + 84u) : 0u;
-        if (ao_h && (ao_kind == 5u || ao_kind == 4u || ao_kind == 3u) && ReadU8(mem, ao_h + 92u) == 0u) {
+        const bool is_instanced_dyn_handle =
+            pinyon_shift::fh1::kTitleUpdateV4 && (ao_vt == 0x8225712Cu);
+        if (ao_h &&
+            (ao_kind == 5u || ao_kind == 4u || ao_kind == 3u ||
+             (ao_kind == 0u && is_instanced_dyn_handle)) &&
+            ReadU8(mem, ao_h + 92u) == 0u) {
           const uint32_t hwrap = ReadGuestPtr(mem, ao_h + 88u, 12u);
           const uint32_t pgeo = hwrap ? ReadGuestPtr(mem, hwrap + 8u, 156u) : 0u;
           const uint32_t hdr = pgeo ? ReadGuestPtr(mem, pgeo + 4u, 96u) : 0u;
           const uint32_t kind = hdr ? ReadBeU32(mem, hdr + 48u) : 0u;
           if (refresh_anims && kind == 5u) emit_kind5_scene(pgeo);
-          else if (refresh_anims && kind == 4u) emit_kind4_object(pgeo);
+          else if (refresh_anims && kind == 4u) emit_kind4_object(pgeo, ao_h);
           else if (refresh_crowds && kind == 3u) emit_kind3_crowd(pgeo, hdr);
         }
         dnode = ReadGuestPtr(mem, dnode + 0u, 12u);
@@ -4186,7 +4275,9 @@ void ProbeGuestAuthLighting(rex::memory::Memory* mem, bool is_showroom, SceneSna
     if (obs_tod >= 0.0f && std::isfinite(out.time_of_day_sec)) {
       const float raw_diff = std::fabs(obs_tod - out.time_of_day_sec);
       const float circ_diff = std::min(raw_diff, 86400.0f - raw_diff);
-      if (circ_diff > 300.0f) return;
+      const float tol_sec = AuthLightingTodToleranceSec(
+          out.tod_transition_active != 0u, out.tod_rate_sec_per_s);
+      if (circ_diff > tol_sec) return;
     }
   }
   out.auth_lighting = s;
@@ -4805,12 +4896,16 @@ class BridgeState {
     } else {
       entry_stable_frames_ = 0u;
     }
-    const bool ui4_zero_xenos = ShouldEnableUi4ZeroXenosBypass(
-        REXCVAR_GET(pinyon_shift_native_renderer) == "native",
-        g_renderer_ready.load(std::memory_order_acquire) ||
-            g_phase1_ready.load(std::memory_order_acquire),
-        ui4_bridge::Ui4PassiveBridge::Instance().IsNativeElideEnabled(),
-        compare_mode, cap_active, parity_force);
+    const bool loading_without_3d =
+        pinyon_shift::guest_native::IsLoadingScreenActive() && !snap.valid_3d;
+    const bool ui4_zero_xenos =
+        !loading_without_3d &&
+        ShouldEnableUi4ZeroXenosBypass(
+            REXCVAR_GET(pinyon_shift_native_renderer) == "native",
+            g_renderer_ready.load(std::memory_order_acquire) ||
+                g_phase1_ready.load(std::memory_order_acquire),
+            ui4_bridge::Ui4PassiveBridge::Instance().IsNativeElideEnabled(),
+            compare_mode, cap_active, parity_force);
     const bool want_native_present =
         snap.valid_3d && ready_for_native && (entry_stable_frames_ >= 1u);
     const bool can_bypass =
@@ -5335,10 +5430,15 @@ class BridgeState {
     out.track_id = track_id;
     out.race_started = (mode != 3u && mode != 18u) || !pre_event_active;
 
-    const uint32_t tod = ReadGuestPtr(mem, world + 232, 10512);
+    const uint32_t tod = ReadGuestPtr(mem, world + 232, 10516);
     if (tod) {
       const float sec = ReadBeF32(mem, tod + 10488);
-      if (std::isfinite(sec) && sec >= 0.0f && sec <= 86400.0f) out.time_of_day_sec = sec;
+      out.time_of_day_sec = WrapTimeOfDaySeconds(sec, last_valid_tod_sec_);
+      last_valid_tod_sec_ = out.time_of_day_sec;
+      const float rate = ReadBeF32(mem, tod + 10492);
+      out.tod_rate_sec_per_s = std::isfinite(rate) ? rate : 0.0f;
+      out.tod_transition_active = (ReadU8(mem, tod + 10508) != 0u) ? 1u : 0u;
+      out.tod_preset_b_active = (ReadU8(mem, tod + 10512) != 0u) ? 1u : 0u;
     }
     ProbeGuestAuthLighting(mem, is_showroom_track, out);
 
@@ -5860,7 +5960,6 @@ class BridgeState {
         BuildRearviewMirrorVp(player_rx, player_ry, player_rz, out.cars[0].position,
                               out.mirror_vp, out.mirror_eye);
       }
-      ReadPlayerCheckpoints(mem, player_car_addr, out);
       ReadDrivingLine(mem, out.cars[0].position, out);
       auto us_since = [](std::chrono::steady_clock::time_point t) -> uint64_t {
         return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -5936,7 +6035,10 @@ class BridgeState {
         }
         const bool race_started = ReadU8(mem, manager + 14u) != 0u;
         out.race_started = race_started;
-        hud.in_race = (mode == 3u || mode == 18u || (race_started && out.checkpoint_count > 0u)) ? 1u : 0u;
+        hud.in_race = (mode == 3u || mode == 18u ||
+                       (race_started && HasActiveCheckpointTracker(mem, player_car_addr)))
+                          ? 1u
+                          : 0u;
         uint32_t race_leader_car_addr = 0u;
         uint32_t race_stat_rec_cars[SceneSnapshot::kMaxCars]{};
         uint32_t race_stat_recs[SceneSnapshot::kMaxCars]{};
@@ -6116,6 +6218,9 @@ class BridgeState {
               if (hud.total_cars == 0 && lb_n > 0u) hud.total_cars = int32_t(lb_n);
             }
           }
+          // Read checkpoints after hud.circuit / hud.total_laps / hud.lap are populated so
+          // final_lap and finish-gate detection use live race state.
+          ReadPlayerCheckpoints(mem, player_car_addr, out);
           // Fallback: street/nemesis checkpoint tracker standings when CRaceStatistics is empty.
           if (hud.leaderboard_count == 0u) {
             struct RacerProg {
@@ -6565,8 +6670,9 @@ class BridgeState {
                                 !out.host_ui_open && !rewind_active && !pre_event_active &&
                                 (game_ctrl_owner == 0u) && load_game_ready &&
                                 (out.camera_mode <= 4u) && in_stage4_hud_mode;
+      const bool pre_race_not_started = (mode == 3u || mode == 18u) && !out.race_started;
       out.suppress_motion_blur = ((!out.is_cutscene && game_ctrl_owner != 0u) || pre_event_active ||
-                                  !out.race_started || map_active || narrow_view ||
+                                  pre_race_not_started || map_active || narrow_view ||
                                   is_showroom_track ||
                                   (out.camera_mode > 4u && out.camera_mode != 6u));
       // Keep native audio active during free roam AND the entire pre-start race
@@ -7097,12 +7203,28 @@ class BridgeState {
 
   void NotifySaveDecrypted() { save_decrypted_.store(true, std::memory_order_release); }
 
+  void NotifySignOut() {
+    save_decrypted_.store(false, std::memory_order_release);
+    loading_reprime_armed_.store(false, std::memory_order_release);
+    held_prime_start_ns_.store(0ull, std::memory_order_release);
+    uint32_t renderer = held_loading_renderer_.exchange(0u, std::memory_order_acq_rel);
+    if (renderer != 0u) {
+      auto* ks = rex::system::kernel_state();
+      auto* mem = ks ? ks->memory() : nullptr;
+      if (mem && GuestReadable(mem, renderer + 2088u, 8u)) {
+        constexpr uint64_t kNoDeadline = 0xBFF0000000000000ull;
+        *mem->TranslateVirtual<rex::be_u64*>(renderer + 2088u) = kNoDeadline;
+      }
+    }
+  }
+
   bool ShouldHoldLoadingScreenForPriming() const {
     const bool is_native = (REXCVAR_GET(pinyon_shift_native_renderer) == "native");
     const uint32_t compare_mode = REXCVAR_GET(pinyon_shift_native_renderer_compare);
     const bool decrypted = save_decrypted_.load(std::memory_order_acquire);
+    const bool signout = pinyon_shift::guest_native::IsTitleSignOutActive();
     return pinyon_shift::native_renderer::forzatech_bridge::ShouldHoldLoadingScreenForPriming(
-        is_native, compare_mode, decrypted);
+        is_native, compare_mode, decrypted, signout);
   }
 
   void RegisterLoadingScreenDeadline(uint32_t renderer_guest_addr) {
@@ -7891,6 +8013,7 @@ class BridgeState {
     }
     last_host_anim_tp_ = anim_now;
     fd.time_of_day_sec = psnap.time_of_day_sec;
+    fd.tod_preset_b_active = psnap.tod_preset_b_active;
     fd.tod_index = 0u;
     fd.real_time_sec = host_anim_time_s_;
     fd.dt_sec = smooth_dt;
@@ -7936,7 +8059,9 @@ class BridgeState {
       prev_race_started_vfx_ = false;
     }
     uint8_t pfx = 0u;
-    if (REXCVAR_GET(disable_motion_blur) || REXCVAR_GET(pinyon_shift_native_velocity_blur) == 0u ||
+    const bool nextgen_active = (applied_quality_ == SHIFT_RENDER_QUALITY_NEXTGEN);
+    if ((!nextgen_active && REXCVAR_GET(disable_motion_blur)) ||
+        REXCVAR_GET(pinyon_shift_native_velocity_blur) == 0u ||
         psnap.suppress_motion_blur || psnap.is_paused || psnap.is_rewinding || psnap.is_showroom) {
       pfx |= SHIFT_POST_FX_DISABLE_MOTION_BLUR;
     }
@@ -8425,7 +8550,10 @@ class BridgeState {
         !phase2_ready || (wr == 0u) ||
         (!scene_primed_.load(std::memory_order_acquire) &&
          (!has_primed_focus_.load(std::memory_order_acquire) || !latest_ring_valid_3d));
-    const bool ui4_zero_xenos_swap = ui4_owns_hud && cvar_compare == 0u && cap_st == 0u;
+    const bool loading_no_3d_swap =
+        pinyon_shift::guest_native::IsLoadingScreenActive() && !latest_ring_valid_3d;
+    const bool ui4_zero_xenos_swap =
+        !loading_no_3d_swap && ui4_owns_hud && cvar_compare == 0u && cap_st == 0u;
     if (pre_scene_2d_only && !has_ui4_pre_scene && !ui4_zero_xenos_swap) return false;
     uint32_t compare_mode = cvar_compare;
     if (!pre_scene_2d_only) {
@@ -9113,6 +9241,7 @@ class BridgeState {
   std::atomic<bool> poll_stats_once_{false};
   std::atomic<bool> reset_exposure_on_reentry_{false};
   float tunnel_blend_smooth_ = 0.0f;
+  float last_valid_tod_sec_ = 45000.0f;
   std::atomic<uint32_t> dual_cap_state_{0u};
   uint64_t last_seen_pass9_count_ = 0u;
   uint64_t last_pass9_seq_ = 0u;
@@ -9472,6 +9601,12 @@ void NotifySaveDecrypted() {
 #endif
 }
 
+void NotifySignOut() {
+#if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
+  State().NotifySignOut();
+#endif
+}
+
 void PrewarmPlayerCar(int32_t car_id, const char* media_name, uint64_t stable_id) {
 #if defined(PINYON_SHIFT_HAS_FORZATECH_RENDER) && PINYON_SHIFT_HAS_FORZATECH_RENDER
   State().PrewarmPlayerCar(car_id, media_name, stable_id);
@@ -9667,10 +9802,10 @@ void ObserveWorldDrawContext(uint32_t draw_ctx_guest_addr) {
   const uint32_t manager = holder ? ReadGuestPtr(mem, holder + 4u, 56u) : 0u;
   const uint32_t world = manager ? ReadGuestPtr(mem, manager + 4u, 0x104u) : 0u;
   if (world) {
-    const uint32_t tod = ReadGuestPtr(mem, world + 232u, 10512u);
+    const uint32_t tod = ReadGuestPtr(mem, world + 232u, 10516u);
     if (tod) {
       const float sec = ReadBeF32(mem, tod + 10488u);
-      if (std::isfinite(sec) && sec >= 0.0f && sec <= 86400.0f) live_tod_sec = sec;
+      if (std::isfinite(sec)) live_tod_sec = WrapTimeOfDaySeconds(sec, -1.0f);
     }
     const uint32_t session = ReadGuestPtr(mem, world + 124u, 68u);
     if (session) live_track_id = ReadBeU32(mem, session + 60u);

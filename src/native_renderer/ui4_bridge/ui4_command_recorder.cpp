@@ -1000,6 +1000,20 @@ ShiftUi4FixedFuncCommandStream Ui4CommandRecorder::BuildCommandStream(uint8_t pr
                            map_committed_pass_[0].opcode == SHIFT_UI4_CMD_MAP_PASS_BEGIN;
     const bool committed_is_inline = has_begin && map_committed_pass_[0].map_begin.use_rtt == 0u;
     const bool committed_is_rtt = has_begin && map_committed_pass_[0].map_begin.use_rtt != 0u;
+    // When sub_826E22A8 elides CMapRenderDevice on the driving minimap and emits
+    // CUSTOM_MAP without a fresh RTT MAP_PASS_BEGIN in the same frame, clear stale
+    // RTT map_committed_pass_ so it cannot hijack the stream and suppress handle_map.
+    // Preserve inline World Map static-hold carry-over (committed_is_inline).
+    bool active_has_custom_map = false;
+    for (const auto& ac : *active_cmds) {
+      if (ac.opcode == SHIFT_UI4_CMD_CUSTOM_MAP) {
+        active_has_custom_map = true;
+        break;
+      }
+    }
+    if (!map_updated_this_frame_ && committed_is_rtt && active_has_custom_map) {
+      map_committed_pass_.clear();
+    }
     const bool rtt_map_alive = committed_is_rtt && ActiveCommandsReferenceMapRt(*active_cmds);
     const bool inline_map_alive =
         committed_is_inline && ActiveCommandsReferenceInlineCustomMap(*active_cmds);
@@ -1401,7 +1415,16 @@ std::string Ui4CommandRecorder::ExportFrameJson() const {
                            map_committed_pass_[0].opcode == SHIFT_UI4_CMD_MAP_PASS_BEGIN;
     const bool committed_is_inline = has_begin && map_committed_pass_[0].map_begin.use_rtt == 0u;
     const bool committed_is_rtt = has_begin && map_committed_pass_[0].map_begin.use_rtt != 0u;
-    const bool rtt_map_alive = committed_is_rtt && ActiveCommandsReferenceMapRt(*active_cmds);
+    bool active_has_custom_map = false;
+    for (const auto& ac : *active_cmds) {
+      if (ac.opcode == SHIFT_UI4_CMD_CUSTOM_MAP) {
+        active_has_custom_map = true;
+        break;
+      }
+    }
+    const bool stale_rtt_map = !map_updated_this_frame_ && committed_is_rtt && active_has_custom_map;
+    const bool rtt_map_alive =
+        !stale_rtt_map && committed_is_rtt && ActiveCommandsReferenceMapRt(*active_cmds);
     const bool inline_map_alive =
         committed_is_inline && ActiveCommandsReferenceInlineCustomMap(*active_cmds);
     if (!map_committed_pass_.empty() &&

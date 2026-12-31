@@ -231,17 +231,19 @@ final class LauncherConfig {
         if (isElite) {
             return setBatch(new String[][] {
                     {"pinyon_shift_native_renderer", "\"native\""},
-                    {"pinyon_shift_native_target_width", "1920"},
-                    {"pinyon_shift_native_target_height", "1080"},
-                    {"pinyon_shift_native_render_scale_pct", "100"},
-                    {"present_effect", "\"bilinear\""},
+                    {"pinyon_shift_native_target_width", "0"},
+                    {"pinyon_shift_native_target_height", "0"},
+                    {"pinyon_shift_native_aspect", "\"auto\""},
+                    {"pinyon_shift_native_render_scale_pct", "80"},
+                    {"present_effect", "\"sgsr2\""},
+                    {"present_fsr_quality_mode", "\"auto\""},
                     {"present_frame_generation", "\"off\""},
-                    {"pinyon_shift_native_renderer_quality", "2"},
+                    {"pinyon_shift_native_renderer_quality", "3"},
                     {"pinyon_shift_native_renderer_msaa", "2"},
                     {"pinyon_shift_native_anisotropy", "8"},
                     {"pinyon_shift_native_renderer_shadow_size", "2048"},
                     {"pinyon_shift_native_renderer_shadow_cascades", "2"},
-                    {"pinyon_shift_native_vrs", "true"},
+                    {"pinyon_shift_native_vrs", "false"},
                     {"pinyon_shift_fh1_render_fps_limit", "60"},
                     {"android_gpu_driver", "\"auto\""},
                     {"android_gpu_turbo", turboLit}
@@ -251,6 +253,7 @@ final class LauncherConfig {
                     {"pinyon_shift_native_renderer", "\"native\""},
                     {"pinyon_shift_native_target_width", "1920"},
                     {"pinyon_shift_native_target_height", "1080"},
+                    {"pinyon_shift_native_aspect", "\"auto\""},
                     {"pinyon_shift_native_render_scale_pct", "100"},
                     {"present_effect", "\"bilinear\""},
                     {"present_frame_generation", "\"off\""},
@@ -269,6 +272,7 @@ final class LauncherConfig {
                     {"pinyon_shift_native_renderer", "\"native\""},
                     {"pinyon_shift_native_target_width", "1280"},
                     {"pinyon_shift_native_target_height", "720"},
+                    {"pinyon_shift_native_aspect", "\"auto\""},
                     {"pinyon_shift_native_render_scale_pct", "85"},
                     {"present_effect", "\"sgsr2\""},
                     {"present_frame_generation", "\"off\""},
@@ -302,6 +306,8 @@ final class LauncherConfig {
         if (val == null) return "Off (Native)";
         switch (val.toLowerCase(Locale.ROOT)) {
             case "sgsr2": return "Qualcomm SGSR 2";
+            case "qnn_sr": return "Qualcomm NPU SR (HTP)";
+            case "anf_sr": return "Adreno Neural Fusion SR";
             case "fsr3": return "FSR 3";
             case "fsr2": return "FSR 2";
             case "taa": return "Native TAA";
@@ -314,6 +320,8 @@ final class LauncherConfig {
 
     static String formatFrameGen(String val) {
         if ("mvfg".equalsIgnoreCase(val)) return "MVFG (2x)";
+        if ("qnn_fg".equalsIgnoreCase(val)) return "Qualcomm NPU FG (2x)";
+        if ("anf_fg".equalsIgnoreCase(val)) return "Adreno Neural Fusion FG";
         if ("fsr3".equalsIgnoreCase(val)) return "FSR 3 FG";
         return "Off";
     }

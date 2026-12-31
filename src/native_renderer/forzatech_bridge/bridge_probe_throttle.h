@@ -37,8 +37,9 @@ inline bool ShouldRefreshAnimSceneProbe(bool cache_valid, uint64_t now_ns, uint6
                                         double last_focus_z, uint32_t track_id,
                                         uint32_t last_track_id, uint32_t game_mode,
                                         uint32_t last_game_mode, uint32_t skip_airborne,
-                                        uint32_t last_skip_airborne, bool is_showroom) noexcept {
-  if (!cache_valid || is_showroom) return true;
+                                        uint32_t last_skip_airborne, bool is_showroom,
+                                        bool is_cutscene = false) noexcept {
+  if (!cache_valid || is_showroom || is_cutscene) return true;
   if (track_id != last_track_id || game_mode != last_game_mode ||
       skip_airborne != last_skip_airborne) {
     return true;

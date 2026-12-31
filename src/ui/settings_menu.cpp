@@ -135,18 +135,20 @@ std::string Lower(std::string text) {
 bool IsTemporalEffect(std::string_view effect) {
   return SameValue(effect, "fsr2") || SameValue(effect, "fsr3") || SameValue(effect, "fsr4") ||
          SameValue(effect, "dlss") || SameValue(effect, "xess") || SameValue(effect, "taa") ||
-         SameValue(effect, "sgsr2");
+         SameValue(effect, "sgsr2") || SameValue(effect, "qnn_sr") || SameValue(effect, "anf_sr");
 }
 
 std::string TemporalUpscalerLabel(std::string_view id) {
-  return SameValue(id, "fsr2")    ? "FSR 2"
-         : SameValue(id, "fsr3")  ? "FSR 3"
-         : SameValue(id, "fsr4")  ? "FSR 4"
-         : SameValue(id, "dlss")  ? "DLSS"
-         : SameValue(id, "xess")  ? "XESS"
-         : SameValue(id, "taa")   ? "NATIVE TAA"
-         : SameValue(id, "sgsr2") ? "QUALCOMM SGSR 2"
-                                  : Upper(std::string(id));
+  return SameValue(id, "fsr2")     ? "FSR 2"
+         : SameValue(id, "fsr3")   ? "FSR 3"
+         : SameValue(id, "fsr4")   ? "FSR 4"
+         : SameValue(id, "dlss")   ? "DLSS"
+         : SameValue(id, "xess")   ? "XESS"
+         : SameValue(id, "taa")    ? "NATIVE TAA"
+         : SameValue(id, "sgsr2")  ? "QUALCOMM SGSR 2"
+         : SameValue(id, "qnn_sr") ? "QUALCOMM NPU SR (HTP)"
+         : SameValue(id, "anf_sr") ? "ADRENO NEURAL FUSION SR"
+                                   : Upper(std::string(id));
 }
 
 std::string FrameGeneratorLabel(std::string_view id) {
@@ -154,6 +156,8 @@ std::string FrameGeneratorLabel(std::string_view id) {
   if (SameValue(id, "dlss")) return "DLSS";
   if (SameValue(id, "lsfg")) return "LOSSLESS SCALING (LSFG)";
   if (SameValue(id, "mvfg")) return "MOTION-VECTOR FG (2X)";
+  if (SameValue(id, "qnn_fg")) return "QUALCOMM NPU FG (2X)";
+  if (SameValue(id, "anf_fg")) return "ADRENO NEURAL FUSION FG (2X)";
   return Upper(std::string(id));
 }
 
@@ -248,7 +252,8 @@ void ApplyRowDescriptions(std::vector<MenuRow>& rows) {
       {"REFRESH RATE", "Preferred display refresh rate in exclusive fullscreen mode."},
       {"VSYNC", "Synchronize frame presentation with the display refresh rate to prevent tearing."},
       {"FRAME RATE LIMIT", "Cap output frames per second, or leave unlocked for minimum latency."},
-      {"ASPECT RATIO", "Override viewport aspect ratio or follow the current window shape."},
+      {"ASPECT RATIO", "Fill non-16:9 screens automatically or constrain to a fixed aspect ratio."},
+      {"TOUCH CONTROLS", "Auto-hide on-screen touch controls when a physical controller is used, or keep always on/off."},
       {"HDR", "Enable high dynamic range output on compatible displays."},
       {"HDR CALIBRATION", "Adjust peak brightness and paper-white levels using test patterns."},
       {"FOV SCALE", "Adjust driving camera field of view relative to the retail camera."},
@@ -684,10 +689,14 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
     rows.push_back(Setting("WINDOW SIZE", std::move(sizes)));
   }
 #endif
-  // Legacy Xenos aspect/ultrawide stretch controls: Native ForzaTech computes
-  // true square-pixel aspect automatically (and exposes ASPECT RATIO in
-  // F6 > GRAPHICS), so hide these to avoid conflicting aspect settings.
-  if (!native_active) {
+  if (native_active) {
+    rows.push_back(Setting("ASPECT RATIO",
+                           {{"AUTO (FILL)", {{"pinyon_shift_native_aspect", "\"auto\""}}},
+                            {"16:9 (LETTERBOX)", {{"pinyon_shift_native_aspect", "\"16:9\""}}},
+                            {"16:10", {{"pinyon_shift_native_aspect", "\"16:10\""}}},
+                            {"21:9", {{"pinyon_shift_native_aspect", "\"21:9\""}}},
+                            {"32:9", {{"pinyon_shift_native_aspect", "\"32:9\""}}}}));
+  } else {
     rows.push_back(Setting("ASPECT RATIO",
                            {{"LETTERBOX", {{"present_letterbox", "true"},
                                            {"present_allow_overscan_cutoff", "false"}}},
@@ -1153,8 +1162,8 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       rows.push_back(Setting("TARGET RESOLUTION", std::move(targets)));
     }
     rows.push_back(Setting("ASPECT RATIO",
-                           {{"AUTO", {{"pinyon_shift_native_aspect", "\"auto\""}}},
-                            {"16:9", {{"pinyon_shift_native_aspect", "\"16:9\""}}},
+                           {{"AUTO (FILL)", {{"pinyon_shift_native_aspect", "\"auto\""}}},
+                            {"16:9 (LETTERBOX)", {{"pinyon_shift_native_aspect", "\"16:9\""}}},
                             {"16:10", {{"pinyon_shift_native_aspect", "\"16:10\""}}},
                             {"21:9", {{"pinyon_shift_native_aspect", "\"21:9\""}}},
                             {"32:9", {{"pinyon_shift_native_aspect", "\"32:9\""}}}}));
@@ -1168,17 +1177,27 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
           services_.upscalers ? services_.upscalers() : std::vector<rex::ui::UpscalerInfo>{};
       std::stable_sort(upscalers.begin(), upscalers.end(),
                        [](const auto& a, const auto& b) { return a.id < b.id; });
+      std::string saved_unavail_reason;
       for (const auto& info : upscalers) {
-        if (info.kind != rex::ui::UpscalerKind::kTemporal ||
-            (!info.available && !SameValue(saved_eff, info.id))) {
+        if (info.kind != rex::ui::UpscalerKind::kTemporal) continue;
+        const bool is_npu_provider = SameValue(info.id, "qnn_sr") || SameValue(info.id, "anf_sr");
+        if (!info.available && !SameValue(saved_eff, info.id) && !is_npu_provider) {
           continue;
         }
         std::string label = TemporalUpscalerLabel(info.id);
-        if (!info.available) label += " (UNAVAILABLE)";
+        if (!info.available) {
+          label += is_npu_provider ? " (FALLBACK: SGSR 2)" : " (UNAVAILABLE)";
+          if (SameValue(saved_eff, info.id) && !info.unavailable_reason.empty()) {
+            saved_unavail_reason = info.unavailable_reason;
+          }
+        }
         upscaler_choices.push_back({label, {{"present_effect", "\"" + info.id + "\""}}});
       }
       const size_t up_idx = rows.size();
       MenuRow up_row = Setting("UPSCALER", std::move(upscaler_choices));
+      if (!saved_unavail_reason.empty()) {
+        up_row.description = saved_unavail_reason;
+      }
       auto base_adjust = std::move(up_row.adjust);
       up_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), up_idx](int dir) {
         base(dir);
@@ -1209,7 +1228,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     }
     if (!temporal_aa_active || SameValue(Unquote(Saved("present_fsr_quality_mode")), "auto")) {
       std::vector<Choice> pcts;
-      for (int p : {50, 67, 75, 85, 100, 125, 150}) {
+      for (int p : {50, 67, 75, 80, 85, 100, 125, 150}) {
         pcts.push_back(
             {std::to_string(p) + "%", {{"pinyon_shift_native_render_scale_pct", std::to_string(p)}}});
       }
@@ -1239,10 +1258,17 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     if (services_.frame_generators) {
       std::vector<Choice> generators = {{"OFF", {{"present_frame_generation", "\"off\""}}}};
       const std::string saved_fg = Unquote(Saved("present_frame_generation"));
+      std::string saved_fg_reason;
       for (const rex::ui::UpscalerInfo& info : services_.frame_generators()) {
-        if (info.available || SameValue(saved_fg, info.id)) {
+        const bool is_npu_fg = SameValue(info.id, "qnn_fg") || SameValue(info.id, "anf_fg");
+        if (info.available || SameValue(saved_fg, info.id) || is_npu_fg) {
           std::string label = FrameGeneratorLabel(info.id);
-          if (!info.available) label += " (UNAVAILABLE)";
+          if (!info.available) {
+            label += is_npu_fg ? " (FALLBACK: MVFG)" : " (UNAVAILABLE)";
+            if (SameValue(saved_fg, info.id) && !info.unavailable_reason.empty()) {
+              saved_fg_reason = info.unavailable_reason;
+            }
+          }
           generators.push_back(
               {std::move(label), {{"present_frame_generation", "\"" + info.id + "\""}}});
         }
@@ -1250,6 +1276,9 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       if (generators.size() > 1) {
         const size_t fg_idx = rows.size();
         MenuRow fg_row = Setting("FRAME GENERATION", std::move(generators));
+        if (!saved_fg_reason.empty()) {
+          fg_row.description = saved_fg_reason;
+        }
         auto base_adjust = std::move(fg_row.adjust);
         fg_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), fg_idx](int dir) {
           base(dir);
@@ -3302,6 +3331,13 @@ std::unique_ptr<MenuScreen> SettingsPages::Controls() {
                           {"50%", {{"pad_rumble_strength", "50"}}},
                           {"75%", {{"pad_rumble_strength", "75"}}},
                           {"100%", {{"pad_rumble_strength", "100"}}}}));
+  rows.push_back(Setting("TOUCH CONTROLS",
+                         {{"AUTO", {{"pinyon_shift_touch_controls_mode", "\"auto\""},
+                                    {"pinyon_shift_touch_controls", "true"}}},
+                          {"ON", {{"pinyon_shift_touch_controls_mode", "\"on\""},
+                                  {"pinyon_shift_touch_controls", "true"}}},
+                          {"OFF", {{"pinyon_shift_touch_controls_mode", "\"off\""},
+                                   {"pinyon_shift_touch_controls", "false"}}}}));
   rows.push_back(Toggle("MOUSE AND KEYBOARD", "mnk_mode"));
   rows.push_back(Setting("MOUSE",
                          {{"OFF", {{"mnk_mouse", "false"}, {"mnk_mouse_steering", "false"}}},

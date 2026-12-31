@@ -177,21 +177,21 @@ HardwarePreset RecommendHardwarePreset(const HardwareGpuInfo& gpu) {
       p.tier_label = "ANDROID FLAGSHIP (8 ELITE)";
       p.settings = {
           {"pinyon_shift_native_renderer", "\"native\""},
-          {"pinyon_shift_native_target_width", "1920"},
-          {"pinyon_shift_native_target_height", "1080"},
+          {"pinyon_shift_native_target_width", "0"},
+          {"pinyon_shift_native_target_height", "0"},
           {"pinyon_shift_native_aspect", "\"auto\""},
-          {"present_effect", "\"bilinear\""},
-          {"present_fsr_quality_mode", "\"nativeaa\""},
-          {"pinyon_shift_native_render_scale_pct", "100"},
+          {"present_effect", "\"sgsr2\""},
+          {"present_fsr_quality_mode", "\"auto\""},
+          {"pinyon_shift_native_render_scale_pct", "80"},
           {"present_fsr_sharpness_reduction", "0.5"},
           {"present_frame_generation", "\"off\""},
-          {"pinyon_shift_native_renderer_quality", "2"},
+          {"pinyon_shift_native_renderer_quality", "3"},
           {"pinyon_shift_native_renderer_msaa", "2"},
           {"swap_post_effect", "\"none\""},
           {"pinyon_shift_native_anisotropy", "8"},
           {"pinyon_shift_native_renderer_shadow_size", "2048"},
           {"pinyon_shift_native_renderer_shadow_cascades", "2"},
-          {"pinyon_shift_native_vrs", "true"},
+          {"pinyon_shift_native_vrs", "false"},
           {"pinyon_shift_fh1_render_fps_limit", "60"},
           {"host_present_fps_limit", "0"},
           {"android_gpu_turbo", IsAirCooledAndroidDevice() ? "true" : "false"},
@@ -339,15 +339,27 @@ size_t ApplyRecommendedDefaultsIfUnset(const HardwarePreset& preset,
                                        config::HostConfig& config,
                                        bool config_created) {
   config.Load();
+  // Upgrading from a pre-Native config (e.g. 0.5.1) carries legacy Xenos
+  // `present_effect = "bilinear"` from DefaultConfigText(). Upgrade that
+  // default cleanly once when initializing Native ForzaTech settings, while
+  // still preserving any explicit user-chosen upscaler.
+  const bool native_uninitialized = !config.Get("pinyon_shift_native_renderer").has_value();
   size_t applied = 0;
   for (const auto& [name, literal] : preset.settings) {
     // Respect explicit CLI overrides (used by benchmarks, tests, and launch scripts).
     if (rex::cvar::GetFlagSource(name) == rex::cvar::Source::kCommandLine) {
       continue;
     }
-    // On existing installs, never overwrite settings already present in pinyon_shift.toml.
-    if (!config_created && config.Get(name).has_value()) {
-      continue;
+    // On existing installs, never overwrite settings already present in pinyon_shift.toml,
+    // except upgrading legacy Xenos `present_effect = "bilinear"` on first Native migration.
+    const auto existing = config.Get(name);
+    if (!config_created && existing.has_value()) {
+      const bool upgrade_legacy_bilinear =
+          native_uninitialized && name == "present_effect" &&
+          ToLowerAscii(UnquoteLiteral(*existing)) == "bilinear";
+      if (!upgrade_legacy_bilinear) {
+        continue;
+      }
     }
     const std::string unquoted = UnquoteLiteral(literal);
     rex::cvar::SetFlagByName(name, unquoted);
