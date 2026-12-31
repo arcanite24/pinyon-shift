@@ -97,6 +97,8 @@
                 <WrapPanel x:Name="NavPanel" IsVisible="False" Margin="0,4,0,0">
                     <Button x:Name="SettingsButton" Classes="quiet nav" Content="Settings" Click="SettingsButton_Click"
                             ToolTip.Tip="Configure Native ForzaTech quality, resolution, display mode, VSync, upscaler, and audio."/>
+                    <Button x:Name="Xb1Button" Classes="quiet nav" Content="HD Pack" Click="Xb1Button_Click"
+                            ToolTip.Tip="Link or import an optional Forza Horizon 2 (Xbox One) HD Asset Pack."/>
                     <Button x:Name="DlcButton" Classes="quiet nav" Content="DLC &amp; TU4" Click="DlcButton_Click"
                             ToolTip.Tip="Import and manage your owned downloadable content and Title Update 4."/>
                     <Button x:Name="ModsButton" Classes="quiet nav" Content="Mods" Click="ModsButton_Click"
@@ -148,10 +150,13 @@
                                       HorizontalAlignment="Stretch" SelectedIndex="0"
                                       SelectionChanged="GraphicsChoice_Changed">
                                 <ComboBoxItem Tag="4">Retail Pure (Default)</ComboBoxItem>
+                                <ComboBoxItem Tag="7">Retail Next-Gen</ComboBoxItem>
+                                <ComboBoxItem Tag="6">Next-Gen</ComboBoxItem>
                                 <ComboBoxItem Tag="3">Ultra</ComboBoxItem>
                                 <ComboBoxItem Tag="2">High</ComboBoxItem>
                                 <ComboBoxItem Tag="1">Medium</ComboBoxItem>
                                 <ComboBoxItem Tag="0">Low</ComboBoxItem>
+                                <ComboBoxItem Tag="5">Custom</ComboBoxItem>
                             </ComboBox>
                             <TextBlock Grid.Column="4" Text="Target resolution" FontSize="13"
                                        Foreground="{StaticResource MutedBrush}"/>
@@ -193,6 +198,8 @@
                                     <ComboBoxItem Tag="fsr2">FSR 2</ComboBoxItem>
                                     <ComboBoxItem Tag="fsr3">FSR 3</ComboBoxItem>
                                     <ComboBoxItem Tag="dlss">DLSS (Windows)</ComboBoxItem>
+                                    <ComboBoxItem Tag="xess">XeSS</ComboBoxItem>
+                                    <ComboBoxItem Tag="sgsr2">SGSR 2</ComboBoxItem>
                                 </ComboBox>
                                 <ComboBox Grid.Column="2" x:Name="FpsLimitCombo" HorizontalAlignment="Stretch" SelectedIndex="0"
                                           SelectionChanged="GraphicsChoice_Changed">
@@ -243,6 +250,50 @@
                             <Button x:Name="RestoreGraphicsButton" Classes="link" Content="Restore backup"
                                     Click="RestoreGraphics_Click" Margin="0,0,0,8" VerticalAlignment="Center"/>
                         </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Optional Forza Horizon 2 (Xbox One) HD Asset Pack importer & linker. -->
+                <Border x:Name="Xb1Panel" IsVisible="False" Margin="0,20,0,0" Padding="26,22"
+                        CornerRadius="14" Background="{StaticResource SurfaceBrush}">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Xbox One HD Asset Pack (Optional)" FontSize="17" FontWeight="SemiBold"/>
+                        <TextBlock FontSize="13" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                                   Text="Mount 4K clouds, 16³ LUTs, high-res car PBR/particles, 2K world/cliff textures, and XMA2 rain/tire audio from your own Forza Horizon 2 (Xbox One) dump. Retail Pure stays 100% untouched."/>
+                        <Border Background="#111914" CornerRadius="10" Padding="14,12">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="Xb1PathText" FontFamily="monospace" FontSize="12.5"
+                                           Foreground="{StaticResource FogBrush}" TextWrapping="Wrap"
+                                           Text="No Xbox One dump configured"/>
+                                <TextBlock x:Name="Xb1SummaryText" FontSize="12.5"
+                                           Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                        <WrapPanel>
+                            <Button x:Name="Xb1LinkFolderButton" Classes="action" Content="Use dump folder (instant)"
+                                    Click="Xb1LinkFolder_Click" Margin="0,0,10,8"/>
+                            <Button x:Name="Xb1ImportFolderButton" Classes="quiet" Content="Import folder"
+                                    Click="Xb1ImportFolder_Click" Margin="0,0,10,8"/>
+                            <Button x:Name="Xb1ImportArchiveButton" Classes="quiet" Content="Import archive (.zip/.rar/.7z)"
+                                    Click="Xb1ImportArchive_Click" Margin="0,0,10,8"/>
+                            <Button x:Name="Xb1EnableRetailNextGenButton" Classes="quiet" Content="Use Retail Next-Gen"
+                                    Click="Xb1EnableRetailNextGen_Click" Margin="0,0,10,8"/>
+                            <Button x:Name="Xb1EnableNextGenButton" Classes="quiet" Content="Use Next-Gen"
+                                    Click="Xb1EnableNextGen_Click" Margin="0,0,10,8"/>
+                            <Button x:Name="Xb1ClearButton" Classes="quiet" Content="Disconnect"
+                                    Click="Xb1Clear_Click" Margin="0,0,10,8"/>
+                            <Button Classes="quiet" Content="Done" Click="CloseXb1_Click" Margin="0,0,0,8"/>
+                        </WrapPanel>
+                        <StackPanel x:Name="Xb1ProgressPanel" IsVisible="False" Spacing="6">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Classes="link" Content="Cancel" Click="Xb1CancelImport_Click"/>
+                                <TextBlock x:Name="Xb1ProgressText" FontSize="12.5" VerticalAlignment="Center"
+                                           Foreground="{StaticResource FogBrush}" TextWrapping="Wrap"/>
+                            </DockPanel>
+                            <ProgressBar x:Name="Xb1ProgressBar" Minimum="0" Maximum="100" Value="0"/>
+                        </StackPanel>
+                        <TextBlock x:Name="Xb1ActionStatusText" FontSize="12.5"
+                                   Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>
 

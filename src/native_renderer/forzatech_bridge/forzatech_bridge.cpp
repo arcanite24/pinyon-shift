@@ -280,6 +280,10 @@ REXCVAR_DEFINE_UINT32(pinyon_shift_native_water, 0, "Graphics",
                       "Native ForzaTech water shading (0=Retail, 1=Enhanced 4-octave)")
     .range(0, 1)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_UINT32(pinyon_shift_native_hd_cliffs, 0, "Graphics",
+                      "Native ForzaTech HD cliffs & hillsides (0=Retail, 1=XB1 2K rock + extended normals)")
+    .range(0, 1)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_STRING(
     pinyon_shift_xb1_assets_root, "", "Graphics",
     "Optional mounted FH2 Xbox One HD Asset Pack root directory (sets SHIFT_XB1_ASSETS_ROOT when non-empty)")
@@ -4716,6 +4720,7 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
     d.headlight_shadows = 0u;
     d.water_quality = 0u;
     SetShiftXb1AssetMask(d, 0u);
+    SetShiftTerrainCliffsQuality(d, 0u);
     d.wetness_override = -1.0f;
   } else {
     d.weather_quality = uint8_t(REXCVAR_GET(pinyon_shift_native_weather));
@@ -4728,6 +4733,7 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
     d.bloom_grading_mode = uint8_t(REXCVAR_GET(pinyon_shift_native_bloom_grading));
     d.headlight_shadows = uint8_t(REXCVAR_GET(pinyon_shift_native_headlight_shadows));
     d.water_quality = uint8_t(REXCVAR_GET(pinyon_shift_native_water));
+    SetShiftTerrainCliffsQuality(d, uint8_t(REXCVAR_GET(pinyon_shift_native_hd_cliffs)));
     if (q == SHIFT_RENDER_QUALITY_CUSTOM || q == SHIFT_RENDER_QUALITY_NEXTGEN ||
         q == kShiftQualityRetailNextGen) {
       uint8_t xb1_mask = kShiftXb1AssetsCustomMask;

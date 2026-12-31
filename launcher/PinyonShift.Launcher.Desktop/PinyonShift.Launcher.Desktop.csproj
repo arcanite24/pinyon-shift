@@ -37,6 +37,7 @@
     <Compile Include="..\Shared\LauncherUpdate.cs" Link="Shared\LauncherUpdate.cs" />
     <Compile Include="..\Shared\LaunchArgs.cs" Link="Shared\LaunchArgs.cs" />
     <Compile Include="..\Shared\GameInstaller.cs" Link="Shared\GameInstaller.cs" />
+    <Compile Include="..\Shared\Xb1AssetImporter.cs" Link="Shared\Xb1AssetImporter.cs" />
     <Compile Include="..\Shared\AndroidShare.cs" Link="Shared\AndroidShare.cs" />
     <Compile Include="..\Shared\AndroidShareContent.cs" Link="Shared\AndroidShareContent.cs" />
     <Compile Include="..\Shared\QrCode.cs" Link="Shared\QrCode.cs" />

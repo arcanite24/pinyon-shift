@@ -238,6 +238,7 @@ void ApplyRowDescriptions(std::vector<MenuRow>& rows) {
       {"BLOOM & GRADING", "Hue-preserving dual-band bloom, wet surface grading shift, and cockpit exposure curve."},
       {"HEADLIGHT SHADOWS", "Dynamic spot shadow maps for player and nearest AI vehicle headlights at night."},
       {"WATER SHADING", "4-octave animated water normals with depth-based absorption and reflections."},
+      {"HD CLIFFS & HILLSIDES", "Xbox One 2K BC7/BC5 cliff & hillside rock textures, extended 240-420m hillside normals, and Spire blend-noise transitions."},
       {"XB1 SKY, LUTS & LENS FLARE", "Use FH2 Xbox One 4K clouds, moons, 16x16x16 grading LUTs, and lens flare textures."},
       {"XB1 HD CAR PBR & PARTICLES", "Use FH2 Xbox One HD car PBR maps, water/glass cubemaps, and particle textures."},
       {"XB1 HD WORLD TEXTURES", "Use FH2 Xbox One 1K-2K BC7/BC5 world textures when the XB1 HD Asset Pack is mounted."},
@@ -1436,6 +1437,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       set_both("pinyon_shift_native_bloom_grading", is_any_nextgen ? "2" : "0");
       set_both("pinyon_shift_native_headlight_shadows", is_any_nextgen ? (kMobile ? "1" : "2") : "0");
       set_both("pinyon_shift_native_water", is_any_nextgen ? "1" : "0");
+      set_both("pinyon_shift_native_hd_cliffs", is_any_nextgen ? "1" : "0");
       static constexpr const char* kXb1Keys[] = {
           "pinyon_shift_native_xb1_sky_luts",
           "pinyon_shift_native_xb1_car_pbr_vfx",
@@ -1771,6 +1773,13 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
         "WATER SHADING", "pinyon_shift_native_water",
         {{"RETAIL", {{"pinyon_shift_native_water", "0"}}},
          {"ENHANCED (4-OCTAVE)", {{"pinyon_shift_native_water", "1"}}}},
+        nextgen_eff("1"),
+        /*live_on_nextgen=*/false);
+    // 13. HD CLIFFS & HILLSIDES
+    add_preset_aware_setting(
+        "HD CLIFFS & HILLSIDES", "pinyon_shift_native_hd_cliffs",
+        {{"RETAIL", {{"pinyon_shift_native_hd_cliffs", "0"}}},
+         {"HD CLIFFS (XB1)", {{"pinyon_shift_native_hd_cliffs", "1"}}}},
         nextgen_eff("1"),
         /*live_on_nextgen=*/false);
     // 13..17. XB1 HD Asset Pack subsystem toggles (live on Next-Gen/Retail Next-Gen/Custom; OFF on Retail Pure..Ultra).

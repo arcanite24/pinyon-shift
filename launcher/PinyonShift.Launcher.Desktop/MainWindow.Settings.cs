@@ -163,7 +163,14 @@ public partial class MainWindow
         var renderer = SelectedTag(RendererCombo, "native") == "native" ? "Native ForzaTech" : "Xenos";
         var quality = SelectedTag(QualityCombo, "4") switch
         {
-            "0" => "Low", "1" => "Medium", "2" => "High", "3" => "Ultra", _ => "Retail Pure",
+            "0" => "Low",
+            "1" => "Medium",
+            "2" => "High",
+            "3" => "Ultra",
+            "5" => "Custom",
+            "6" => "Next-Gen",
+            "7" => "Retail Next-Gen",
+            _ => "Retail Pure",
         };
         var res = SelectedTag(TargetResCombo, "desktop") switch
         {

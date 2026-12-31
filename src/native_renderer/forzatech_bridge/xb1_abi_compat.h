@@ -42,4 +42,32 @@ inline uint8_t GetShiftXb1AssetMask(const T& desc) noexcept {
   }
 }
 
+template <typename T>
+inline void SetShiftTerrainCliffsQuality(T& desc, uint8_t val) noexcept {
+  if constexpr (requires { desc.terrain_cliffs_quality; }) {
+    static_assert(offsetof(T, terrain_cliffs_quality) == 51u,
+                  "ShiftNativeGraphicsDesc::terrain_cliffs_quality must reside at offset 51");
+    desc.terrain_cliffs_quality = val;
+  } else if constexpr (requires { desc.xb1_asset_mask; }) {
+    static_assert(offsetof(T, nextgen_pad) == 51u,
+                  "ShiftNativeGraphicsDesc::nextgen_pad must alias terrain_cliffs_quality at offset 51");
+    desc.nextgen_pad = val;
+  } else {
+    static_assert(offsetof(T, nextgen_pad) == 50u,
+                  "ShiftNativeGraphicsDesc::nextgen_pad[1] must alias terrain_cliffs_quality at offset 51");
+    desc.nextgen_pad[1] = val;
+  }
+}
+
+template <typename T>
+inline uint8_t GetShiftTerrainCliffsQuality(const T& desc) noexcept {
+  if constexpr (requires { desc.terrain_cliffs_quality; }) {
+    return desc.terrain_cliffs_quality;
+  } else if constexpr (requires { desc.xb1_asset_mask; }) {
+    return desc.nextgen_pad;
+  } else {
+    return desc.nextgen_pad[1];
+  }
+}
+
 }  // namespace pinyon_shift::native_renderer::forzatech_bridge

@@ -9,7 +9,7 @@ namespace PinyonShift.Launcher.Desktop;
 // outlined and a second click closes it.
 public partial class MainWindow
 {
-    private enum Panel { None, Settings, Dlc, Mods, Radio, Android, Saves }
+    private enum Panel { None, Settings, Xb1, Dlc, Mods, Radio, Android, Saves }
 
     private Panel _panel = Panel.None;
 
@@ -19,6 +19,7 @@ public partial class MainWindow
         if (_panel == Panel.Android && panel != Panel.Android) StopAndroidShare();
         _panel = panel;
         SettingsPanel.IsVisible = panel == Panel.Settings;
+        Xb1Panel.IsVisible = panel == Panel.Xb1;
         DlcPanel.IsVisible = panel == Panel.Dlc;
         ModsPanel.IsVisible = panel == Panel.Mods;
         RadioPanel.IsVisible = panel == Panel.Radio;
@@ -26,7 +27,7 @@ public partial class MainWindow
         SavesPanel.IsVisible = panel == Panel.Saves;
         foreach (var (button, owner) in new (Button, Panel)[]
                  {
-                     (SettingsButton, Panel.Settings), (DlcButton, Panel.Dlc), (ModsButton, Panel.Mods),
+                     (SettingsButton, Panel.Settings), (Xb1Button, Panel.Xb1), (DlcButton, Panel.Dlc), (ModsButton, Panel.Mods),
                      (RadioButton, Panel.Radio),
                      (AndroidButton, Panel.Android), (SavesButton, Panel.Saves),
                  })
@@ -49,6 +50,7 @@ public partial class MainWindow
         switch (panel)
         {
             case Panel.Settings: await LoadSettingsAsync(); break;
+            case Panel.Xb1: RefreshXb1Panel(); break;
             case Panel.Dlc: await LoadDlcPanelAsync(); break;
             case Panel.Mods:
                 _modFactsShown = false;
@@ -64,6 +66,7 @@ public partial class MainWindow
     private Control? PanelControl(Panel panel) => panel switch
     {
         Panel.Settings => SettingsPanel,
+        Panel.Xb1 => Xb1Panel,
         Panel.Dlc => DlcPanel,
         Panel.Mods => ModsPanel,
         Panel.Radio => RadioPanel,
@@ -73,6 +76,7 @@ public partial class MainWindow
     };
 
     private async void SettingsButton_Click(object? sender, RoutedEventArgs e) => await OpenPanelAsync(Panel.Settings);
+    private async void Xb1Button_Click(object? sender, RoutedEventArgs e) => await OpenPanelAsync(Panel.Xb1);
     private async void DlcButton_Click(object? sender, RoutedEventArgs e) => await OpenPanelAsync(Panel.Dlc);
     private async void ModsButton_Click(object? sender, RoutedEventArgs e) => await OpenPanelAsync(Panel.Mods);
     private async void RadioButton_Click(object? sender, RoutedEventArgs e) => await OpenPanelAsync(Panel.Radio);
@@ -105,7 +109,7 @@ public partial class MainWindow
                     PercentText.Text = "47%";
                     ProgressMessage.Text = "Extracting Forza Horizon disc files…";
                     break;
-                case "settings" or "dlc" or "mods" or "radio" or "android" or "saves":
+                case "settings" or "xb1" or "dlc" or "mods" or "radio" or "android" or "saves":
                     ShowMode(Mode.Ready);
                     var panel = Enum.Parse<Panel>(state, ignoreCase: true);
                     await OpenPanelAsync(panel);
