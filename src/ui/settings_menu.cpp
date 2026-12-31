@@ -450,10 +450,16 @@ MenuRow SettingsPages::Setting(std::string label, std::vector<Choice> choices) {
     const int next = current < 0 ? 0 : (current + direction + count) % count;
     // A crash report then shows what was changed just before (#542).
     std::string values;
+    bool refresh_display_rate = false;
     for (const auto& [name, literal] : choices[size_t(next)].values) {
       config_.Set(name, literal);
       if (!NeedsRestart(name)) {
         rex::cvar::SetFlagByName(name, Unquote(literal));
+      }
+      if (name == "pinyon_shift_fh1_render_fps_limit" ||
+          name == "present_frame_generation" ||
+          name == "present_frame_generation_multiplier") {
+        refresh_display_rate = true;
       }
       values += (values.empty() ? "" : " ") + name + "=" + Unquote(literal);
     }
@@ -461,6 +467,13 @@ MenuRow SettingsPages::Setting(std::string label, std::vector<Choice> choices) {
                                                   {"choice", choices[size_t(next)].label},
                                                   {"values", values}});
     Save();
+#if defined(__ANDROID__)
+    if (refresh_display_rate) {
+      rex::ui::vulkan::CallAndroidActivityMethod("refreshDisplayFrameRate");
+    }
+#else
+    (void)refresh_display_rate;
+#endif
   };
   if (restart) {
     row.restart_pending = [this, shared] {

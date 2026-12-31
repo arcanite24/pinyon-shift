@@ -122,6 +122,7 @@ public class PinyonShiftActivity extends SDLActivity {
                 }
             }
         }
+        applyPreferredSurfaceFrameRate();
         recordDisplayEnvironment();
         super.onCreate(savedInstanceState);
         // Override SDLActivity.onCreate()'s setWindowStyle(false) so Android
@@ -169,18 +170,16 @@ public class PinyonShiftActivity extends SDLActivity {
         }
     }
 
-    // Hint SurfaceFlinger to lock display refresh to an integer multiple of our
-    // configured frame rate (API 30+) so 144/165 Hz panels do not exhibit 3:2
-    // pulldown judder at 60 fps.
+    private float preferredDisplayRefreshHz = 0.0f;
+
+    // Hint SurfaceFlinger AND WindowManager preferredDisplayModeId to lock
+    // display refresh to an exact integer multiple of our configured frame rate
+    // (preferring 120 Hz over 60 Hz on 120/165 Hz panels like RedMagic Astra so
+    // VSync miss penalty is halved to 8.33 ms AND 2x MVFG runs full 60->120 fps).
     private void applyPreferredSurfaceFrameRate() {
-        if (Build.VERSION.SDK_INT < 30 || mSurface == null || mSurface.getHolder() == null) {
-            return;
-        }
-        Surface surface = mSurface.getHolder().getSurface();
-        if (surface == null || !surface.isValid()) {
-            return;
-        }
         float targetFps = 60.0f;
+        String fg = "off";
+        int fgMult = 2;
         try {
             File external = getExternalFilesDir(null);
             File base = external != null ? external : getFilesDir();
@@ -193,23 +192,143 @@ public class PinyonShiftActivity extends SDLActivity {
                 } else if (parsed == 0.0f) {
                     targetFps = 0.0f;  // Uncapped: let SurfaceFlinger use panel max refresh.
                 }
+                fg = cfg.get("present_frame_generation", "off").trim().replace("\"", "");
+                try {
+                    fgMult = Math.max(2, Math.min(4, Integer.parseInt(
+                            cfg.get("present_frame_generation_multiplier", "2").trim())));
+                } catch (Exception ignoredMult) {
+                }
             }
         } catch (Exception ignored) {
             // Keep default 60 fps hint.
         }
+        // Launch Intent args (--pinyon_shift_fh1_render_fps_limit=...,
+        // --present_frame_generation=..., --present_frame_generation_multiplier=...)
+        // override LauncherConfig just as cvar parsing does in native code.
         try {
-            int compat = targetFps > 0.0f
+            Intent intent = getIntent();
+            String[] launchArgs = intent != null ? intent.getStringArrayExtra("args") : null;
+            if (launchArgs != null) {
+                for (String arg : launchArgs) {
+                    if (arg == null) continue;
+                    if (arg.startsWith("--pinyon_shift_fh1_render_fps_limit=")) {
+                        float parsed = Float.parseFloat(arg.substring(36).trim());
+                        if (parsed == 0.0f || (parsed >= 24.0f && parsed <= 240.0f)) {
+                            targetFps = parsed;
+                        }
+                    } else if (arg.startsWith("--present_frame_generation=")) {
+                        fg = arg.substring(27).trim().replace("\"", "");
+                    } else if (arg.startsWith("--present_frame_generation_multiplier=")) {
+                        fgMult = Math.max(2, Math.min(4, Integer.parseInt(arg.substring(38).trim())));
+                    }
+                }
+            }
+        } catch (Exception ignoredArgs) {
+        }
+        float effectiveFps = targetFps;
+        if (targetFps > 0.0f && !fg.isEmpty() && !fg.equalsIgnoreCase("off")) {
+            effectiveFps = targetFps * fgMult;
+        }
+        float chosenRefreshHz = 0.0f;
+        Display display = getDisplay();
+        if (display != null && getWindow() != null) {
+            Display.Mode current = display.getMode();
+            chosenRefreshHz = current != null ? current.getRefreshRate() : 0.0f;
+            if (current != null && effectiveFps > 0.0f) {
+                Display.Mode bestMode = null;
+                float bestHz = 0.0f;
+                for (Display.Mode m : display.getSupportedModes()) {
+                    if (m.getPhysicalWidth() != current.getPhysicalWidth()
+                            || m.getPhysicalHeight() != current.getPhysicalHeight()) {
+                        continue;
+                    }
+                    float hz = m.getRefreshRate();
+                    if (hz < effectiveFps - 0.5f) {
+                        continue;
+                    }
+                    float ratio = hz / effectiveFps;
+                    float nearestInt = Math.round(ratio);
+                    if (nearestInt < 1.0f || Math.abs(ratio - nearestInt) > 0.015f) {
+                        continue;
+                    }
+                    // Prefer 120 Hz (highest exact integer multiple <= 120.5 Hz) over 60 Hz
+                    // so 60 fps has 8.33 ms vsync granularity AND 2x MVFG runs full 60->120 fps.
+                    if (bestMode == null) {
+                        bestMode = m;
+                        bestHz = hz;
+                    } else {
+                        boolean bestUnder120 = bestHz <= 120.5f;
+                        boolean curUnder120 = hz <= 120.5f;
+                        if (curUnder120 && (!bestUnder120 || hz > bestHz)) {
+                            bestMode = m;
+                            bestHz = hz;
+                        } else if (!bestUnder120 && !curUnder120 && hz < bestHz) {
+                            bestMode = m;
+                            bestHz = hz;
+                        }
+                    }
+                }
+                if (bestMode != null) {
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    if (lp.preferredDisplayModeId != bestMode.getModeId()) {
+                        lp.preferredDisplayModeId = bestMode.getModeId();
+                        getWindow().setAttributes(lp);
+                    }
+                    chosenRefreshHz = bestHz;
+                }
+            } else if (current != null && effectiveFps == 0.0f) {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                if (lp.preferredDisplayModeId != 0) {
+                    lp.preferredDisplayModeId = 0;
+                    getWindow().setAttributes(lp);
+                }
+            }
+        }
+        if (chosenRefreshHz >= 24.0f) {
+            preferredDisplayRefreshHz = chosenRefreshHz;
+            setEnvironment("REX_ANDROID_DISPLAY_REFRESH_HZ",
+                    String.format(Locale.ROOT, "%.3f", chosenRefreshHz));
+        }
+        if (Build.VERSION.SDK_INT < 30 || mSurface == null || mSurface.getHolder() == null) {
+            return;
+        }
+        Surface surface = mSurface.getHolder().getSurface();
+        if (surface == null || !surface.isValid()) {
+            return;
+        }
+        try {
+            // Pass chosenRefreshHz (e.g. 120 Hz when preferredDisplayModeId selected
+            // 120 Hz) rather than 60 Hz so SurfaceFlinger locks the panel to 120 Hz
+            // instead of overriding preferredDisplayModeId down to 60 Hz!
+            float surfaceRate = (effectiveFps > 0.0f && chosenRefreshHz >= effectiveFps - 0.5f)
+                    ? chosenRefreshHz
+                    : effectiveFps;
+            int compat = surfaceRate > 0.0f
                     ? Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
                     : Surface.FRAME_RATE_COMPATIBILITY_DEFAULT;
             if (Build.VERSION.SDK_INT >= 31) {
-                surface.setFrameRate(targetFps, compat,
-                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+                surface.setFrameRate(surfaceRate, compat,
+                        surfaceRate > 0.0f
+                                ? Surface.CHANGE_FRAME_RATE_ALWAYS
+                                : Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
             } else {
-                surface.setFrameRate(targetFps, compat);
+                surface.setFrameRate(surfaceRate, compat);
             }
         } catch (Exception error) {
-            Log.w(TAG, "Surface.setFrameRate(" + targetFps + ") failed", error);
+            Log.w(TAG, "Surface.setFrameRate(" + effectiveFps + ") failed", error);
         }
+    }
+
+    // Called from native Settings UI when FPS limit or frame generation changes
+    // live so WindowManager preferredDisplayModeId and Surface.setFrameRate
+    // update immediately without restarting the activity.
+    public void refreshDisplayFrameRate() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                applyPreferredSurfaceFrameRate();
+            }
+        });
     }
 
     private void applyImmersiveFullscreen() {
@@ -246,10 +365,19 @@ public class PinyonShiftActivity extends SDLActivity {
         Display display = getDisplay();
         if (display == null) return;
         Display.Mode mode = display.getMode();
+        float envHz = preferredDisplayRefreshHz >= 24.0f
+                ? preferredDisplayRefreshHz
+                : (mode != null ? mode.getRefreshRate() : 0.0f);
+        if (envHz >= 24.0f) {
+            setEnvironment("REX_ANDROID_DISPLAY_REFRESH_HZ",
+                    String.format(Locale.ROOT, "%.3f", envHz));
+        }
+        int prefModeId = getWindow() != null ? getWindow().getAttributes().preferredDisplayModeId : 0;
         setEnvironment("REX_ANDROID_DISPLAY_DIAGNOSTICS", String.format(Locale.ROOT,
-                "%s / Android %s; display=%d mode=%d %dx%d@%.2f rotation=%d; "
+                "%s / Android %s; display=%d mode=%d (pref=%d targetHz=%.2f) %dx%d@%.2f rotation=%d; "
                         + "brightness=%d brightness_mode=%d window_brightness=%.3f color_mode=%d",
                 Build.MODEL, Build.VERSION.RELEASE, display.getDisplayId(), mode.getModeId(),
+                prefModeId, envHz,
                 mode.getPhysicalWidth(), mode.getPhysicalHeight(), mode.getRefreshRate(),
                 display.getRotation(),
                 Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1),

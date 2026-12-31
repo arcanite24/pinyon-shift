@@ -88,7 +88,7 @@ constexpr uint32_t kDefaultNativeShadowCascades = 2;
 constexpr uint32_t kDefaultNativeAnisotropy = 4;
 constexpr bool kDefaultNativeVrs = true;
 constexpr bool kDefaultNativeCarDetail = false;
-constexpr uint32_t kDefaultNativeLod = 1;
+constexpr uint32_t kDefaultNativeLod = 2;
 constexpr bool kDefaultNativeMaxLod = false;
 #else
 constexpr uint32_t kDefaultNativeMsaa = 4;
@@ -98,7 +98,7 @@ constexpr uint32_t kDefaultNativeAnisotropy = 16;
 constexpr bool kDefaultNativeVrs = false;
 constexpr bool kDefaultNativeCarDetail = true;
 constexpr uint32_t kDefaultNativeLod = 3;
-constexpr bool kDefaultNativeMaxLod = true;
+constexpr bool kDefaultNativeMaxLod = false;
 #endif
 
 REXCVAR_DEFINE_UINT32(pinyon_shift_native_renderer_msaa, kDefaultNativeMsaa, "Graphics",
@@ -2812,41 +2812,70 @@ void BuildVulkanVpFromGuestView(const float v_guest[16], float fov_rad, float as
   }
 }
 
+struct PresentCvarCache {
+  std::atomic<uint64_t> last_refresh_ns{0};
+  std::atomic<bool> temporal_upscaler{false};
+  std::atomic<bool> motion_fg{false};
+  std::atomic<bool> any_fg{false};
+
+  void RefreshIfStale() {
+    const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now().time_since_epoch())
+                                         .count());
+    const uint64_t prev_ns = last_refresh_ns.load(std::memory_order_relaxed);
+    // Refresh at most ~10 Hz (every 100 ms) so live settings changes propagate
+    // immediately without 5x per-frame mutex-locked GetFlagByName() lookups.
+    if (prev_ns != 0u && now_ns > prev_ns && (now_ns - prev_ns) < 100'000'000ull) {
+      return;
+    }
+    last_refresh_ns.store(now_ns, std::memory_order_relaxed);
+    const std::string eff = rex::cvar::GetFlagByName("present_effect");
+    bool tu = false;
+    if (eff == "dlss" || eff == "fsr2" || eff == "fsr3" || eff == "fsr4" || eff == "xess" ||
+        eff == "taa" || eff == "sgsr2" || eff == "qnn_sr" || eff == "anf_sr") {
+      tu = rex::ui::IsUpscalerAvailable(eff) ||
+           ((eff == "qnn_sr" || eff == "anf_sr") && rex::ui::IsUpscalerAvailable("sgsr2"));
+    }
+    const std::string fg = rex::cvar::GetFlagByName("present_frame_generation");
+    bool mfg = false;
+    bool afg = false;
+    if (!fg.empty() && fg != "off") {
+      const bool fg_avail =
+          rex::ui::IsFrameGeneratorAvailable(fg) ||
+          ((fg == "qnn_fg" || fg == "anf_fg") && rex::ui::IsFrameGeneratorAvailable("mvfg"));
+      afg = fg_avail;
+      if (fg_avail && (fg == "fsr3" || fg == "dlss" || fg == "mvfg" || fg == "qnn_fg" ||
+                       fg == "anf_fg")) {
+        mfg = true;
+      }
+    }
+    temporal_upscaler.store(tu, std::memory_order_relaxed);
+    motion_fg.store(mfg, std::memory_order_relaxed);
+    any_fg.store(afg, std::memory_order_relaxed);
+  }
+};
+
+PresentCvarCache& GetPresentCvarCache() {
+  static PresentCvarCache cache;
+  return cache;
+}
+
 bool IsTemporalUpscalerActive() {
-  const std::string eff = rex::cvar::GetFlagByName("present_effect");
-  if (eff != "dlss" && eff != "fsr2" && eff != "fsr3" && eff != "fsr4" && eff != "xess" &&
-      eff != "taa" && eff != "sgsr2" && eff != "qnn_sr" && eff != "anf_sr") {
-    return false;
-  }
-  if (rex::ui::IsUpscalerAvailable(eff)) return true;
-  if (eff == "qnn_sr" || eff == "anf_sr") {
-    return rex::ui::IsUpscalerAvailable("sgsr2");
-  }
-  return false;
+  auto& cache = GetPresentCvarCache();
+  cache.RefreshIfStale();
+  return cache.temporal_upscaler.load(std::memory_order_relaxed);
 }
 
 bool IsMotionFrameGenActive() {
-  const std::string fg = rex::cvar::GetFlagByName("present_frame_generation");
-  if (fg != "fsr3" && fg != "dlss" && fg != "mvfg" && fg != "qnn_fg" && fg != "anf_fg") {
-    return false;
-  }
-  if (rex::ui::IsFrameGeneratorAvailable(fg)) return true;
-  if (fg == "qnn_fg" || fg == "anf_fg") {
-    return rex::ui::IsFrameGeneratorAvailable("mvfg");
-  }
-  return false;
+  auto& cache = GetPresentCvarCache();
+  cache.RefreshIfStale();
+  return cache.motion_fg.load(std::memory_order_relaxed);
 }
 
 bool IsAnyFrameGenActive() {
-  const std::string fg = rex::cvar::GetFlagByName("present_frame_generation");
-  if (fg.empty() || fg == "off") {
-    return false;
-  }
-  if (rex::ui::IsFrameGeneratorAvailable(fg)) return true;
-  if (fg == "qnn_fg" || fg == "anf_fg") {
-    return rex::ui::IsFrameGeneratorAvailable("mvfg");
-  }
-  return false;
+  auto& cache = GetPresentCvarCache();
+  cache.RefreshIfStale();
+  return cache.any_fg.load(std::memory_order_relaxed);
 }
 
 uint32_t RoundEvenClamped(double v, uint32_t lo, uint32_t hi) {
@@ -4896,16 +4925,15 @@ class BridgeState {
     } else {
       entry_stable_frames_ = 0u;
     }
-    const bool loading_without_3d =
-        pinyon_shift::guest_native::IsLoadingScreenActive() && !snap.valid_3d;
-    const bool ui4_zero_xenos =
-        !loading_without_3d &&
-        ShouldEnableUi4ZeroXenosBypass(
-            REXCVAR_GET(pinyon_shift_native_renderer) == "native",
-            g_renderer_ready.load(std::memory_order_acquire) ||
-                g_phase1_ready.load(std::memory_order_acquire),
-            ui4_bridge::Ui4PassiveBridge::Instance().IsNativeElideEnabled(),
-            compare_mode, cap_active, parity_force);
+    // Under native UI4 ownership (compare=0), keep Zero-Xenos bypass active
+    // unconditionally across loading screens, menus, and SELECT World Map so
+    // Xenos PM4 never wakes up or flashes EDRAM during transitions.
+    const bool ui4_zero_xenos = ShouldEnableUi4ZeroXenosBypass(
+        REXCVAR_GET(pinyon_shift_native_renderer) == "native",
+        g_renderer_ready.load(std::memory_order_acquire) ||
+            g_phase1_ready.load(std::memory_order_acquire),
+        ui4_bridge::Ui4PassiveBridge::Instance().IsNativeElideEnabled(),
+        compare_mode, cap_active, parity_force);
     const bool want_native_present =
         snap.valid_3d && ready_for_native && (entry_stable_frames_ >= 1u);
     const bool can_bypass =
@@ -7232,7 +7260,10 @@ class BridgeState {
     const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                          std::chrono::steady_clock::now().time_since_epoch())
                                          .count());
-    if (has_primed_focus_.load(std::memory_order_acquire)) {
+    const bool is_ui_or_map_overlay =
+        pinyon_shift::guest_native::IsUiMgrLoadingScreenActive() ||
+        g_map_view_active.load(std::memory_order_acquire);
+    if (has_primed_focus_.load(std::memory_order_acquire) && !is_ui_or_map_overlay) {
       loading_origin_x_.store(last_primed_x_.load(std::memory_order_relaxed),
                               std::memory_order_relaxed);
       loading_origin_z_.store(last_primed_z_.load(std::memory_order_relaxed),
@@ -8550,10 +8581,7 @@ class BridgeState {
         !phase2_ready || (wr == 0u) ||
         (!scene_primed_.load(std::memory_order_acquire) &&
          (!has_primed_focus_.load(std::memory_order_acquire) || !latest_ring_valid_3d));
-    const bool loading_no_3d_swap =
-        pinyon_shift::guest_native::IsLoadingScreenActive() && !latest_ring_valid_3d;
-    const bool ui4_zero_xenos_swap =
-        !loading_no_3d_swap && ui4_owns_hud && cvar_compare == 0u && cap_st == 0u;
+    const bool ui4_zero_xenos_swap = ui4_owns_hud && cvar_compare == 0u && cap_st == 0u;
     if (pre_scene_2d_only && !has_ui4_pre_scene && !ui4_zero_xenos_swap) return false;
     uint32_t compare_mode = cvar_compare;
     if (!pre_scene_2d_only) {

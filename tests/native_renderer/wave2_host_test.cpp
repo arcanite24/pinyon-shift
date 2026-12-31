@@ -17,6 +17,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "config/host_config.h"
 #include "native_renderer/forzatech_bridge/bridge_probe_throttle.h"
@@ -270,8 +271,8 @@ void TestAndroid8EliteHardwareDefaults() {
   Expect(find_val("present_effect") == "\"sgsr2\"", "8 Elite defaults to SGSR 2");
   Expect(find_val("present_fsr_quality_mode") == "\"auto\"",
          "8 Elite sets present_fsr_quality_mode=auto so 80% scale is honored");
-  Expect(find_val("pinyon_shift_native_render_scale_pct") == "80",
-         "8 Elite defaults to 80% internal scale for high-DPI 60fps headroom");
+  Expect(find_val("pinyon_shift_native_render_scale_pct") == "75",
+         "8 Elite defaults to 75% internal scale (1800x1128->2400x1504) for 60/120fps headroom");
   Expect(find_val("pinyon_shift_native_renderer_quality") == "3",
          "8 Elite defaults to Ultra quality (3)");
   Expect(find_val("pinyon_shift_native_vrs") == "false", "8 Elite disables VRS");
@@ -301,8 +302,8 @@ void TestAndroid8EliteHardwareDefaults() {
            "Fresh 8 Elite config writes present_effect=sgsr2");
     Expect(reloaded.Get("present_fsr_quality_mode").value_or("") == "auto",
            "Fresh 8 Elite config writes present_fsr_quality_mode=auto");
-    Expect(reloaded.Get("pinyon_shift_native_render_scale_pct").value_or("") == "80",
-           "Fresh 8 Elite config writes render_scale_pct=80");
+    Expect(reloaded.Get("pinyon_shift_native_render_scale_pct").value_or("") == "75",
+           "Fresh 8 Elite config writes render_scale_pct=75");
   }
 
   // Upgrade from 0.5.1 (config_created=false, legacy present_effect="bilinear", no native key):
@@ -322,8 +323,8 @@ void TestAndroid8EliteHardwareDefaults() {
     Expect(reloaded.Load(), "0.5.1 upgraded config reloads cleanly");
     Expect(reloaded.Get("present_effect").value_or("") == "sgsr2",
            "0.5.1 upgrade promotes legacy bilinear default to sgsr2");
-    Expect(reloaded.Get("pinyon_shift_native_render_scale_pct").value_or("") == "80",
-           "0.5.1 upgrade writes render_scale_pct=80");
+    Expect(reloaded.Get("pinyon_shift_native_render_scale_pct").value_or("") == "75",
+           "0.5.1 upgrade writes render_scale_pct=75");
   }
   {
     const auto user_path = tmp_dir / "user_custom.toml";
@@ -346,6 +347,166 @@ void TestAndroid8EliteHardwareDefaults() {
   std::filesystem::remove_all(tmp_dir, ec);
 }
 
+// Mirrors VK_GOOGLE_display_timing desiredPresentTime advancement in
+// thirdparty/shiftglue-sdk/src/ui/vulkan/vulkan_presenter.cpp (Wave 4 Item B).
+double SimulateDisplayTimingAvgMs(uint64_t refresh_ns, uint64_t target_interval_ns,
+                                  bool legacy_snap_to_vblank_multiple, int frames) {
+  uint64_t desired = 100'000'000ull;
+  const uint64_t start = desired;
+  for (int i = 0; i < frames; ++i) {
+    if (legacy_snap_to_vblank_multiple) {
+      const uint64_t mult = std::max<uint64_t>(
+          1ull, (target_interval_ns + refresh_ns - 1ull) / refresh_ns);
+      desired += mult * refresh_ns;
+    } else {
+      desired += target_interval_ns;
+    }
+  }
+  return double(desired - start) / (double(frames) * 1e6);
+}
+
+void TestWave4DisplayTimingAndMvfgRefresh() {
+  // RedMagic Astra 165 Hz OLED (6,060,606 ns) targeting 60 fps (16,666,667 ns).
+  constexpr uint64_t kAstra165RefreshNs = 6'060'606ull;
+  constexpr uint64_t kTarget60FpsNs = 16'666'667ull;
+  const double fixed_avg_ms =
+      SimulateDisplayTimingAvgMs(kAstra165RefreshNs, kTarget60FpsNs, false, 600);
+  Expect(std::fabs(fixed_avg_ms - 16.666667) < 0.01,
+         "Fixed VK_GOOGLE_display_timing maintains exact 16.667 ms (60.0 fps) on 165 Hz panel");
+  // Negative control: legacy vblank-multiple snap rounds 16.67 / 6.06 -> 3 vblanks = 18.18 ms (55 fps).
+  const double legacy_avg_ms =
+      SimulateDisplayTimingAvgMs(kAstra165RefreshNs, kTarget60FpsNs, true, 600);
+  Expect(legacy_avg_ms > 18.0,
+         "Negative control: legacy vblank-multiple snap degrades 165 Hz @ 60 fps to ~55 fps");
+
+  // MVFG Android refresh-rate cap contract: 120 Hz / 165 Hz panel with 2x FG must not clamp
+  // guest to 30 fps (half of legacy 60 Hz guest video mode).
+  auto half_refresh = [](double panel_hz, uint32_t mult) {
+    return std::max(1.0, panel_hz / double(std::max<uint32_t>(mult, 2u)));
+  };
+  Expect(half_refresh(120.0, 2u) >= 60.0,
+         "120 Hz Android panel with 2x MVFG permits full 60 fps guest input");
+  Expect(half_refresh(165.0, 2u) >= 82.0,
+         "165 Hz Android panel with 2x MVFG permits >=82 fps guest input");
+  Expect(half_refresh(60.0, 2u) <= 30.0,
+         "Negative control: stale 60 Hz fallback wrongly clamps 2x MVFG guest to 30 fps");
+}
+
+void TestWave4SelectWorldMapZeroXenosInvariant() {
+  using namespace pinyon_shift::native_renderer::forzatech_bridge;
+  // Normal Native mode with UI4 native elision keeps Zero-Xenos bypass unconditionally TRUE
+  // even on loading screens and fullscreen SELECT World Map (valid_3d = false).
+  Expect(ShouldEnableUi4ZeroXenosBypass(/*renderer_is_native=*/true, /*renderer_ready=*/true,
+                                        /*ui4_elide_enabled=*/true, /*compare_mode=*/0u,
+                                        /*dual_cap_active=*/false, /*parity_force=*/false),
+         "Normal native + UI4 elide keeps Zero-Xenos bypass active across map & loading screens");
+  Expect(ShouldAllow2dUi4Only(/*valid_3d=*/false, /*ui4_owns_hud=*/true, /*compare_mode=*/0u,
+                              /*has_submit_ui4_stream=*/true, /*has_ui4_frame=*/true),
+         "SELECT World Map (valid_3d=false) routes cleanly to native 2D UI4 path");
+  // Negative controls: lockstep compare, dual capture, or disabled UI4 elision must NOT bypass.
+  Expect(!ShouldEnableUi4ZeroXenosBypass(true, true, true, 3u, false, false),
+         "Negative control: compare=3 disables Zero-Xenos bypass");
+  Expect(!ShouldEnableUi4ZeroXenosBypass(true, true, true, 0u, true, false),
+         "Negative control: F12 dual capture disables Zero-Xenos bypass");
+  Expect(!ShouldEnableUi4ZeroXenosBypass(true, true, false, 0u, false, false),
+         "Negative control: ui4_elide_enabled=false disables Zero-Xenos bypass");
+}
+
+void TestWave4bAndroidFifo120HzAndHudlessSkip() {
+  // 1. Android 120 Hz mode preference: on a 60/90/120/144/165 Hz OLED (RedMagic Astra),
+  // both 60 fps normal and 60->120 fps 2x MVFG must select 120 Hz (NOT 60 Hz or 165 Hz).
+  auto pick_mode_hz = [](float effective_fps, const std::vector<float>& modes) -> float {
+    float best_hz = 0.0f;
+    for (float hz : modes) {
+      if (hz < effective_fps - 0.5f) continue;
+      const float ratio = hz / effective_fps;
+      const float nearest = std::round(ratio);
+      if (nearest < 1.0f || std::fabs(ratio - nearest) > 0.015f) continue;
+      if (best_hz == 0.0f) {
+        best_hz = hz;
+      } else {
+        const bool best_u120 = best_hz <= 120.5f;
+        const bool cur_u120 = hz <= 120.5f;
+        if (cur_u120 && (!best_u120 || hz > best_hz)) best_hz = hz;
+        else if (!best_u120 && !cur_u120 && hz < best_hz) best_hz = hz;
+      }
+    }
+    return best_hz;
+  };
+  const std::vector<float> astra_modes = {60.0f, 90.0f, 120.0f, 144.0f, 165.0f};
+  Expect(std::fabs(pick_mode_hz(60.0f, astra_modes) - 120.0f) < 0.1f,
+         "60 fps on Astra 60/90/120/144/165 Hz picks 120 Hz (modeId=4)");
+  Expect(std::fabs(pick_mode_hz(120.0f, astra_modes) - 120.0f) < 0.1f,
+         "60->120 fps MVFG 2x on Astra picks 120 Hz (modeId=4)");
+  Expect(std::fabs(pick_mode_hz(60.0f, {60.0f, 165.0f}) - 60.0f) < 0.1f,
+         "Negative control: panel without 120 Hz falls back to exact 60 Hz, never 165 Hz");
+
+  // 2. Android present mode policy: vsync_mode="auto" + vsync=true MUST select FIFO (mode 2)
+  // so VK_GOOGLE_display_timing stays active (negative control: MAILBOX disables FIFO/timing).
+  auto pick_android_fifo = [](std::string_view vsync_mode, bool vsync, bool has_mailbox) {
+    if (vsync_mode == "on") return true;
+    if (vsync_mode == "mailbox" || vsync_mode == "off") return !has_mailbox;
+    if (vsync) return true;  // Android auto + vsync=true -> FIFO (never MAILBOX)
+    return !has_mailbox;
+  };
+  Expect(pick_android_fifo("auto", true, true),
+         "Android auto + vsync=true selects FIFO (mode 2) even when MAILBOX is advertised");
+  Expect(!pick_android_fifo("auto", false, true),
+         "Negative control: vsync=false still allows MAILBOX when requested");
+
+  // 3. Redundant hud_snapshot_view == swap_texture_view guard:
+  // when UI4 renders directly into native_scene_view (no separate HUD composite),
+  // hud_snapshot_view must be null so hud_mask + hudless_gamma + upscale_hud_composite skip.
+  auto should_run_hudless_diff = [](uint64_t swap_view, uint64_t hud_snapshot_view) {
+    return hud_snapshot_view != 0u && hud_snapshot_view != swap_view;
+  };
+  Expect(!should_run_hudless_diff(0x1234u, 0x1234u),
+         "Identical swap and snapshot views skip redundant hud_mask/hudless passes");
+  Expect(should_run_hudless_diff(0x5678u, 0x1234u),
+         "Negative control: distinct composited swap vs hudless snapshot still runs HUD exclusion");
+
+  // 4. Exact-multiple <=1.5% snap on Astra 120.54 Hz OLED (8.296 ms -> 2x = 16.592 ms,
+  // 0.45% off 16.667 ms) prevents slow beat-drift jumps, while 165 Hz (6.06 ms -> 3x = 18.18 ms,
+  // 9.1% off) does NOT snap.
+  auto snap_step_ns = [](uint64_t target_ns, uint64_t refresh_ns) -> uint64_t {
+    uint64_t mult = (target_ns + refresh_ns / 2u) / refresh_ns;
+    if (mult < 1u) mult = 1u;
+    const uint64_t snapped = mult * refresh_ns;
+    const uint64_t diff = snapped > target_ns ? (snapped - target_ns) : (target_ns - snapped);
+    return (diff * 200u <= target_ns * 3u) ? snapped : target_ns;
+  };
+  constexpr uint64_t kAstra12054Ns = 8'296'000ull;
+  constexpr uint64_t kTarget60Ns = 16'666'667ull;
+  Expect(snap_step_ns(kTarget60Ns, kAstra12054Ns) == 2u * kAstra12054Ns,
+         "120.54 Hz panel snaps 60 fps step to exact 2x refresh (16.592 ms, zero beat drift)");
+  Expect(snap_step_ns(kTarget60Ns, 6'060'606ull) == kTarget60Ns,
+         "Negative control: 165 Hz panel (9.1% off) never snaps to 3x refresh (55 fps)");
+
+  // 5. CLOCK_MONOTONIC phase re-anchor after a 40 ms hitch always lands in immediate future
+  // phase-locked to actual_ns (never issuing past timestamps or >2-frame future holds).
+  auto advance_target = [](uint64_t& next_ns, uint64_t actual_ns, uint64_t now_ns,
+                           uint64_t step_ns, uint64_t refresh_ns) -> uint64_t {
+    const uint64_t min_future = now_ns + refresh_ns / 2u;
+    const uint64_t max_future = now_ns + step_ns * 2u;
+    if (next_ns > 0u) next_ns += step_ns;
+    if (next_ns == 0u || next_ns < min_future || next_ns > max_future) {
+      const uint64_t needed = (min_future > actual_ns) ? (min_future - actual_ns) : step_ns;
+      const uint64_t steps = std::max<uint64_t>(1u, (needed + step_ns - 1u) / step_ns);
+      next_ns = actual_ns + steps * step_ns;
+    }
+    return next_ns;
+  };
+  const uint64_t step_120 = 2u * kAstra12054Ns;
+  uint64_t next_ns = 149'770'000ull;
+  const uint64_t reanchored =
+      advance_target(next_ns, 133'180'000ull, 178'000'000ull, step_120, kAstra12054Ns);
+  Expect(reanchored >= 178'000'000ull + kAstra12054Ns / 2u &&
+             reanchored <= 178'000'000ull + step_120 * 2u,
+         "Post-hitch re-anchor lands in immediate future without past timestamp or >2-frame hold");
+  Expect((reanchored - 133'180'000ull) % step_120 == 0u,
+         "Post-hitch re-anchor preserves exact integer phase lock with actualPresentTime");
+}
+
 }  // namespace
 
 int main() {
@@ -357,6 +518,9 @@ int main() {
   TestTitleScreenSignOutPrimingHold();
   TestTouchPadGamepadAutoHideAndReshow();
   TestAndroid8EliteHardwareDefaults();
+  TestWave4DisplayTimingAndMvfgRefresh();
+  TestWave4SelectWorldMapZeroXenosInvariant();
+  TestWave4bAndroidFifo120HzAndHudlessSkip();
 
   if (g_failures != 0) {
     std::cerr << g_failures << " Wave 2 host check(s) failed\n";

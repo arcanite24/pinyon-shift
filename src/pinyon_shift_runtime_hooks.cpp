@@ -7564,7 +7564,7 @@ static void UpdateMapView() {
     if (seq != last_loading_seq) {
       last_loading_seq = seq;
       loading_start_frame = frame;
-    } else if (game_recent && frame > loading_start_frame + 2) {
+    } else if ((game_recent || map_recent) && frame > loading_start_frame + 2) {
       pinyon_shift::guest_native::ClearLoadingScreenActive();
       loading_active = false;
     } else if (pinyon_shift::fh1::kTitleUpdateV4 &&

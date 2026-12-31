@@ -1545,6 +1545,58 @@ void ObserveMapRenderer(PPCContext& ctx, uint8_t* base) {
   }
 }
 
+void ObserveMapRendererInline(PPCContext& ctx, uint8_t* base) {
+  // TU4 CUIMapRenderer::RenderInline (sub_826E30D8, vt[8]): renders the
+  // fullscreen SELECT World Map inline (USE_MATERIAL_VIEWPORT == 0) via
+  // sub_82DA6A10 -> CMapRenderDevice. Emit SHIFT_UI4_CMD_CUSTOM_MAP with
+  // use_material_vp = 0 so the UI4 stream preserves inline map state across
+  // 30 Hz map / 60 Hz UI4 frame cadence under Zero-Xenos bypass.
+  const uint32_t self_va = ctx.r3.u32;
+  const uint32_t begin_va = LoadBe32(base, self_va + 116u);
+  const uint32_t end_va = LoadBe32(base, self_va + 120u);
+  if (end_va > begin_va && (end_va - begin_va) <= 64u) {
+    for (uint32_t it = begin_va; it < end_va; it += 4u) {
+      const uint32_t entry_va = LoadBe32(base, it);
+      if (SafeHostPtr(base, entry_va, 40u) == nullptr) continue;
+      const uint32_t mr_va = LoadBe32(base, entry_va + 32u);
+      if (SafeHostPtr(base, mr_va, 12u) == nullptr || LoadBe32(base, mr_va + 4u) == 0u) continue;
+      if (LoadU8(base, entry_va + 28u) != 0u) continue;
+      RecordedCustomDraw c{};
+      c.opcode = SHIFT_UI4_CMD_CUSTOM_MAP;
+      c.handle = LoadBe32(base, entry_va + 0u);
+      c.use_material_vp = 0u;
+      c.label = "CUIMapRendererInline";
+      c.viewport[0] = static_cast<float>(LoadBe32(base, entry_va + 4u));
+      c.viewport[1] = static_cast<float>(LoadBe32(base, entry_va + 8u));
+      c.viewport[2] = static_cast<float>(LoadBe32(base, entry_va + 12u));
+      c.viewport[3] = static_cast<float>(LoadBe32(base, entry_va + 16u));
+      c.viewport[4] = LoadBeF32(base, entry_va + 20u);
+      c.viewport[5] = LoadBeF32(base, entry_va + 24u);
+      std::memcpy(c.rect, c.viewport, sizeof(c.rect));
+      const uint32_t owner_va = LoadBe32(base, mr_va + 8u);
+      if (SafeHostPtr(base, owner_va, 24u) != nullptr) {
+        c.rtt_stable_id = LoadBe32(base, owner_va + 20u);
+        auto& st = MapCapState();
+        std::lock_guard<std::mutex> lock(st.mutex);
+        st.last_observed_rtt_id = c.rtt_stable_id;
+      }
+      const uint32_t cam_va = LoadBe32(base, entry_va + 36u);
+      if (SafeHostPtr(base, cam_va, 336u) != nullptr) {
+        c.focus_xyz[0] = LoadBeF32(base, cam_va + 16u);
+        c.focus_xyz[1] = LoadBeF32(base, cam_va + 20u);
+        c.focus_xyz[2] = LoadBeF32(base, cam_va + 24u);
+        c.fov = LoadBeF32(base, cam_va + 52u);
+        c.near_z = LoadBeF32(base, cam_va + 64u);
+        c.far_z = LoadBeF32(base, cam_va + 68u);
+        DecodeBigEndianMat44(SafeHostPtr(base, cam_va + 144u, 64u), 64u, c.view_mat);
+        DecodeBigEndianMat44(SafeHostPtr(base, cam_va + 208u, 64u), 64u, c.proj_mat);
+        DecodeBigEndianMat44(SafeHostPtr(base, cam_va + 272u, 64u), 64u, c.view_proj_mat);
+      }
+      Ui4PassiveBridge::Instance().recorder().RecordCustomDetailed(c);
+    }
+  }
+}
+
 void ResetMapRendererElidedState(uint32_t self_va, int32_t pass_arg, uint8_t* base) {
   // Match TU4 sub_826E22A8 state transitions so sub_826E2E20 (CUIMapRenderer::Update)
   // continues calling sub_826E2198 when *(u8*)(self + 132) is cleared.
@@ -3379,6 +3431,22 @@ extern "C" REX_FUNC(sub_826E22A8) {
     }
   }
   __imp__sub_826E22A8(ctx, base);
+}
+PINYON_UI4_PASSIVE_PRE(826E30D8, ObserveMapRendererInline)
+// TU4 CLoadingScreen::Render (sub_82614678): under Zero-Xenos UI4 elision,
+// skip direct D3D9/Xenos draw calls and execute ONLY sub_82610458(renderer)
+// so the loading deadline/timer advances cleanly with zero Xenos draws.
+extern "C" REX_FUNC(__imp__sub_82610458);
+extern "C" REX_FUNC(__imp__sub_82614678);
+extern "C" REX_FUNC(sub_82614678) {
+  auto& ui4 = ::pinyon_shift::native_renderer::ui4_bridge::Ui4PassiveBridge::Instance();
+  if (ui4.IsCaptureEnabled() && ui4.ShouldElideXenosUi4Draw()) {
+    const uint64_t saved_lr = ctx.lr;
+    __imp__sub_82610458(ctx, base);
+    ctx.lr = saved_lr;
+    return;
+  }
+  __imp__sub_82614678(ctx, base);
 }
 PINYON_UI4_PASSIVE_PRE(826DF860, ObserveMovieRenderer)
 extern "C" REX_FUNC(__imp__sub_824CEAB0);
