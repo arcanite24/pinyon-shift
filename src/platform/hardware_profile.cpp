@@ -182,7 +182,7 @@ HardwarePreset RecommendHardwarePreset(const HardwareGpuInfo& gpu) {
           {"pinyon_shift_native_aspect", "\"auto\""},
           {"present_effect", "\"sgsr2\""},
           {"present_fsr_quality_mode", "\"auto\""},
-          {"pinyon_shift_native_render_scale_pct", "80"},
+          {"pinyon_shift_native_render_scale_pct", "75"},
           {"present_fsr_sharpness_reduction", "0.5"},
           {"present_frame_generation", "\"off\""},
           {"pinyon_shift_native_renderer_quality", "3"},

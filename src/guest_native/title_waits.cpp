@@ -109,6 +109,29 @@ bool SleepIdle(PPCContext& ctx, uint8_t* base) {
     } else if (sleep_us >= 500u) {
       rex::thread::WaitUntil(t0 + std::chrono::microseconds(sleep_us));
     } else {
+#if defined(__ANDROID__) || defined(__aarch64__)
+      // Android/Linux clock_nanosleep has ~50 us resolution (unlike Windows
+      // SetWaitableTimer's 542 us floor). Never busy-spin a prime ARM64 core for
+      // 500 us per call (which burns ~14.8 ms/frame and preempts CaptureGuestScene
+      // + main sim threads); do a brief yield poll then real timed WaitUntil.
+      constexpr uint32_t kShortSpinChecks = 16u;
+      for (uint32_t i = 0u; i < kShortSpinChecks; ++i) {
+        if (can_poll && GuestQueueReady(base, r24, last_rendered, mode_flag)) {
+          woke_early = true;
+          break;
+        }
+#if defined(__aarch64__)
+        asm volatile("yield" ::: "memory");
+#endif
+      }
+      if (!woke_early) {
+        const uint32_t wait_us = std::clamp(sleep_us, 100u, 500u);
+        rex::thread::WaitUntil(t0 + std::chrono::microseconds(wait_us));
+        if (can_poll && GuestQueueReady(base, r24, last_rendered, mode_flag)) {
+          woke_early = true;
+        }
+      }
+#else
       // Windows SetWaitableTimer floors to ~542 us even for 25 us requests.
       // Poll the exact TU4 published-frame counter with _mm_pause() up to 500 us
       // (then return to SleepEx(0, TRUE) for APC delivery) so render wakes in <1 us.
@@ -127,6 +150,7 @@ bool SleepIdle(PPCContext& ctx, uint8_t* base) {
         _mm_pause();
 #endif
       }
+#endif
       if (woke_early) prof.sleep_wakes.fetch_add(1u, std::memory_order_relaxed);
     }
     prof.sleep_calls.fetch_add(1u, std::memory_order_relaxed);
