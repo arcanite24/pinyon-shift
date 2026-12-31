@@ -68,6 +68,8 @@ final class ConsoleSettingsView extends LinearLayout {
     private Stepper fpsStepper;
     private Stepper driverStepper;
     private Stepper turboStepper;
+    private Stepper aspectStepper;
+    private Stepper touchStepper;
 
     ConsoleSettingsView(Context context, LauncherConfig config, Listener listener) {
         super(context);
@@ -104,6 +106,11 @@ final class ConsoleSettingsView extends LinearLayout {
         driverStepper = addStepper(row5, "GPU Driver", buildDriverOptions(), true);
         turboStepper = addStepper(row5, "GPU Turbo", buildGpuTurboOptions(), false);
         addView(row5);
+
+        LinearLayout row6 = makePairRow(context);
+        aspectStepper = addStepper(row6, "Aspect Ratio", buildAspectOptions(), true);
+        touchStepper = addStepper(row6, "Touch Controls", buildTouchOptions(), false);
+        addView(row6);
 
         addView(LauncherTheme.divider(context, 12, 10));
 
@@ -274,6 +281,8 @@ final class ConsoleSettingsView extends LinearLayout {
         selectMatching(driverStepper, driverRaw);
         String defaultTurbo = LauncherConfig.isAirCooledDevice() ? "true" : "false";
         selectMatching(turboStepper, config.get("android_gpu_turbo", defaultTurbo));
+        selectMatching(aspectStepper, config.get("pinyon_shift_native_aspect", "auto"));
+        selectMatching(touchStepper, config.get("pinyon_shift_touch_controls_mode", "auto"));
 
         for (Stepper s : steppers) {
             s.root.setEnabled(ready);
@@ -291,22 +300,28 @@ final class ConsoleSettingsView extends LinearLayout {
     }
 
     private void updateSummary() {
-        int outW = parseInt(config.get("pinyon_shift_native_target_width", "1920"), 1920);
-        int outH = parseInt(config.get("pinyon_shift_native_target_height", "1080"), 1080);
+        int outW = parseInt(config.get("pinyon_shift_native_target_width", "0"), 0);
+        int outH = parseInt(config.get("pinyon_shift_native_target_height", "0"), 0);
         int pct = parseInt(config.get("pinyon_shift_native_render_scale_pct", "100"), 100);
         int msaa = parseInt(config.get("pinyon_shift_native_renderer_msaa", "2"), 2);
-        int inW = Math.max(320, Math.round(outW * (pct / 100f) / 2f) * 2);
-        int inH = Math.max(180, Math.round(outH * (pct / 100f) / 2f) * 2);
         String renderer = LauncherConfig.formatRenderer(config.get("pinyon_shift_native_renderer", "native"));
         String upscaler = LauncherConfig.formatUpscaler(config.get("present_effect", "bilinear"));
         String fg = LauncherConfig.formatFrameGen(config.get("present_frame_generation", "off"));
         String msaaLabel = msaa <= 1 ? "MSAA Off" : (msaa + "x MSAA");
+        String resLabel;
+        if (outW <= 0 || outH <= 0) {
+            resLabel = String.format(Locale.ROOT, "Native Panel (%d%%)", pct);
+        } else {
+            int inW = Math.max(320, Math.round(outW * (pct / 100f) / 2f) * 2);
+            int inH = Math.max(180, Math.round(outH * (pct / 100f) / 2f) * 2);
+            resLabel = String.format(Locale.ROOT, "%d \u00D7 %d (%d%%)", inW, inH, pct);
+        }
         if ("Xenos (Compat)".equals(renderer)) {
-            summaryLine.setText("Xenos compatibility renderer · " + outW + " \u00D7 " + outH);
+            summaryLine.setText("Xenos compatibility renderer · " + (outW > 0 && outH > 0 ? (outW + " \u00D7 " + outH) : "Native Panel"));
         } else {
             summaryLine.setText(String.format(Locale.ROOT,
-                    "%d \u00D7 %d (%d%%)  ·  %s  ·  %s  ·  FG %s",
-                    inW, inH, pct, msaaLabel, upscaler, fg));
+                    "%s  ·  %s  ·  %s  ·  FG %s",
+                    resLabel, msaaLabel, upscaler, fg));
         }
     }
 
@@ -368,6 +383,9 @@ final class ConsoleSettingsView extends LinearLayout {
 
     private static List<Option> buildResolutionOptions() {
         List<Option> list = new ArrayList<>();
+        list.add(new Option("Native Panel", new String[][] {
+                {"pinyon_shift_native_target_width", "0"},
+                {"pinyon_shift_native_target_height", "0"}}));
         list.add(new Option("720p (1280\u00D7720)", new String[][] {
                 {"pinyon_shift_native_target_width", "1280"},
                 {"pinyon_shift_native_target_height", "720"}}));
@@ -383,10 +401,35 @@ final class ConsoleSettingsView extends LinearLayout {
         return list;
     }
 
+    private static List<Option> buildAspectOptions() {
+        List<Option> list = new ArrayList<>();
+        list.add(new Option("Auto (Fill)", "pinyon_shift_native_aspect", "\"auto\""));
+        list.add(new Option("16:9 (Letterbox)", "pinyon_shift_native_aspect", "\"16:9\""));
+        list.add(new Option("16:10", "pinyon_shift_native_aspect", "\"16:10\""));
+        list.add(new Option("21:9", "pinyon_shift_native_aspect", "\"21:9\""));
+        list.add(new Option("32:9", "pinyon_shift_native_aspect", "\"32:9\""));
+        return list;
+    }
+
+    private static List<Option> buildTouchOptions() {
+        List<Option> list = new ArrayList<>();
+        list.add(new Option("Auto", new String[][] {
+                {"pinyon_shift_touch_controls_mode", "\"auto\""},
+                {"pinyon_shift_touch_controls", "true"}}));
+        list.add(new Option("Always On", new String[][] {
+                {"pinyon_shift_touch_controls_mode", "\"on\""},
+                {"pinyon_shift_touch_controls", "true"}}));
+        list.add(new Option("Off", new String[][] {
+                {"pinyon_shift_touch_controls_mode", "\"off\""},
+                {"pinyon_shift_touch_controls", "false"}}));
+        return list;
+    }
+
     private static List<Option> buildScaleOptions() {
         List<Option> list = new ArrayList<>();
         list.add(new Option("65%", "pinyon_shift_native_render_scale_pct", "65"));
         list.add(new Option("75%", "pinyon_shift_native_render_scale_pct", "75"));
+        list.add(new Option("80%", "pinyon_shift_native_render_scale_pct", "80"));
         list.add(new Option("85%", "pinyon_shift_native_render_scale_pct", "85"));
         list.add(new Option("100%", "pinyon_shift_native_render_scale_pct", "100"));
         return list;
@@ -396,6 +439,8 @@ final class ConsoleSettingsView extends LinearLayout {
         List<Option> list = new ArrayList<>();
         list.add(new Option("Off (Native)", "present_effect", "\"bilinear\""));
         list.add(new Option("Qualcomm SGSR 2", "present_effect", "\"sgsr2\""));
+        list.add(new Option("Qualcomm NPU SR (HTP)", "present_effect", "\"qnn_sr\""));
+        list.add(new Option("Adreno Neural Fusion SR", "present_effect", "\"anf_sr\""));
         list.add(new Option("FSR 3", "present_effect", "\"fsr3\""));
         list.add(new Option("FSR 2", "present_effect", "\"fsr2\""));
         list.add(new Option("Native TAA", "present_effect", "\"taa\""));
@@ -415,6 +460,8 @@ final class ConsoleSettingsView extends LinearLayout {
         List<Option> list = new ArrayList<>();
         list.add(new Option("Off", "present_frame_generation", "\"off\""));
         list.add(new Option("MVFG (2x)", "present_frame_generation", "\"mvfg\""));
+        list.add(new Option("Qualcomm NPU FG (2x)", "present_frame_generation", "\"qnn_fg\""));
+        list.add(new Option("Adreno Neural Fusion FG", "present_frame_generation", "\"anf_fg\""));
         return list;
     }
 

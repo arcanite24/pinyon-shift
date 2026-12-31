@@ -1533,3 +1533,12 @@ what = """Across Ferrari California (`race_01_grid_flyby #1716`), Lotus Exige (`
 how = """Live `FH1FRM01` draw and constant inspection (`race_01_grid_flyby` `#1716`, `#1828`, `#2246..#2257`, `#3794`, `#3803`; `braking_skid` `#1121`) cross-checked with `TimeOfDayA.xml` and `media/animatedobjects.zip`."""
 confidence = """confirmed"""
 source = """shift-engine apps/carview/shaders/showroom_frag.glsl; shift-engine apps/carview/shaders/car_families/car_paint_family.glsl; shift-engine tests/lighting_auth_ownership_tests.cpp"""
+
+[[finding]]
+group = """Frame structure and views"""
+v4 = """CTimeOfDayManager ([world+232]: +10488 time_sec, +10492 rate, +10508 transition_active, +10512 preset_b_active), CCheckpointTracker ([car+11744]: +97 visuals_active, +100 indicator_mode), sub_82536DF0 / sub_82EE5398 / sub_82EE5568 / sub_82EE63A8 (vtable 0x8225712C, +52..+56 144B instances, +32 mat4)"""
+name = """TU4 CTimeOfDayManager midnight wrap / preset B offsets and CCheckpointTracker 144-byte dynamic laser handles"""
+what = """TU4's `CTimeOfDayManager` (`[world + 232]`) stores current time of day in seconds at `+10488` (which can momentarily exceed `86400.0` before wrapping across midnight), transition rate in seconds/sec at `+10492`, transition-active byte at `+10508`, and TimeOfDayA/B preset selector byte at `+10512` (plumbed to `ShiftFrameDesc::tod_preset_b_active`). During scripted fast ToD transitions (`+10508 != 0`), `ProbeGuestAuthLighting`'s circular ToD tolerance must scale with `|rate|` (`max(300, |rate| * 1.5)` s) rather than rejecting live `CDrawContext` snapshots at a fixed `300 s` cap. Separately, `CCheckpointTracker` (`[car + 11744]`) gates checkpoint visibility with byte `+97` (`visuals_active`), and `sub_82536DF0` allocates a 104-byte dynamic animated-object handle (`vtable 0x8225712C`, `sub_82EE5398`, `+84 = 0`, `+88 = hwrap`) for `ANIM_GPLY_Laser_Checkpoint` whose per-checkpoint instances live in `[ao_h + 52 .. ao_h + 56)` at `144`-byte stride (`sub_82EE63A8`), each storing a row-major `4x4` float world matrix at record offset `+32..+95` (`sub_82EE0B38`)."""
+how = """Generated TU4 PPC trace of `CTimeOfDayManager`, `sub_82536DF0`, `sub_82EE5398`, `sub_82EE5568`, `sub_82EE63A8`, and `sub_82EE0B38`; verified with unit tests in `pinyon_shift_wave2_host_tests`."""
+confidence = """confirmed"""
+source = """src/native_renderer/forzatech_bridge/bridge_view_policy.h; src/native_renderer/forzatech_bridge/forzatech_bridge.cpp; tests/native_renderer/wave2_host_test.cpp"""

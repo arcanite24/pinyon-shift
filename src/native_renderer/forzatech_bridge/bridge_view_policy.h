@@ -120,22 +120,105 @@ inline float ResolveCockpitSteerWheelRad(float steer_in, bool has_front_steer,
   return 0.0f;
 }
 
-// Pure minimap car-blip tint policy verified against retail MapProfileMinimap.xml:
-// free-roam vehicle_ai / vehicle_festival_traffic define no magenta override (neutral
-// untinted cell (5,3) grey/white), while active race opponents keep rival magenta.
+// Pure minimap car-blip tint policy verified against retail MapProfileMinimap.xml
+// and decoded MapIconSheetSmall.xds cell (5,3) (neutral grey/white R==G==B):
+// free-roam vehicle_ai / vehicle_festival_traffic stay neutral untinted grey/white,
+// while active race opponents use retail Horizon Hot Pink (#F90064: R=249, G=0, B=100).
 inline uint32_t ResolveMinimapCarBlipColorRgba(bool is_traffic, bool in_race) {
-  // ABGR layout (R=0x64=100, G=0x00, B=0xF9=249) matching live Xenos race rival purple [100, 3, 247].
-  return (is_traffic || !in_race) ? 0xE8D8D8D8u : 0xFFF90064u;
+  // ABGR layout: A=0xFF, B=0x64 (100), G=0x00 (0), R=0xF9 (249).
+  return (is_traffic || !in_race) ? 0xE8D8D8D8u : 0xFF6400F9u;
+}
+
+// Pure TU4 ToD wrap policy (sub_8265A428 writes unwrapped tod+10488 before the
+// >86400s wrap at midnight crossing during fast FirstTimeCareer ramps).
+inline float WrapTimeOfDaySeconds(float sec, float fallback_sec) noexcept {
+  if (std::isfinite(sec) && sec >= -86400.0f && sec <= 172800.0f) {
+    float wrapped = std::fmod(sec, 86400.0f);
+    if (wrapped < 0.0f) wrapped += 86400.0f;
+    return wrapped;
+  }
+  return fallback_sec;
+}
+
+// Pure TU4 auth-lighting ToD divergence tolerance: during fast scripted ToD
+// transitions (tod+10508 != 0, rate at tod+10492 up to ~5760 game-sec/s), scale
+// the tolerance window with |rate| * 0.5s so thread lag never drops AUTH_LIGHTING.
+inline float AuthLightingTodToleranceSec(bool transition_active, float tod_rate) noexcept {
+  if (!transition_active || !std::isfinite(tod_rate)) return 300.0f;
+  return std::clamp(std::fabs(tod_rate) * 1.5f, 300.0f, 18000.0f);
+}
+
+// Pure non-16:9 native aspect sizing policy:
+//   - "auto" (Fill Screen): adapts the chosen resolution tier to match the live
+//     panel aspect ratio when display_surface_w/h >= 640x360 (filling 16:10,
+//     20:9, 21:9, etc. with square pixels and zero letterboxing).
+//   - Explicit aspect ("16:9", "16:10", "21:9", "32:9"): constrains within the
+//     requested aspect (e.g. "16:9" produces clean letterbox/pillarbox).
+inline void ResolveNativeOutputAspectSizing(uint32_t& out_w, uint32_t& out_h,
+                                            uint32_t surf_w, uint32_t surf_h,
+                                            std::string_view aspect_str) noexcept {
+  auto round_even = [](double v, uint32_t lo, uint32_t hi) -> uint32_t {
+    uint32_t r = uint32_t(std::clamp(std::llround(v), (long long)lo, (long long)hi));
+    r &= ~1u;
+    return std::max(r, lo);
+  };
+  if (out_w == 0u || out_h == 0u) {
+    if (surf_w >= 640u && surf_h >= 360u) {
+      out_w = surf_w;
+      out_h = surf_h;
+    } else {
+      out_w = 1280u;
+      out_h = 720u;
+    }
+  }
+  out_w = round_even(double(out_w), 640u, 7680u);
+  out_h = round_even(double(out_h), 360u, 4320u);
+  double forced_aspect = 0.0;
+  if (aspect_str == "16:9") forced_aspect = 16.0 / 9.0;
+  else if (aspect_str == "16:10") forced_aspect = 16.0 / 10.0;
+  else if (aspect_str == "21:9") forced_aspect = 21.0 / 9.0;
+  else if (aspect_str == "32:9") forced_aspect = 32.0 / 9.0;
+  if (forced_aspect > 0.0) {
+    const double cur_aspect = double(out_w) / double(out_h);
+    if (cur_aspect > forced_aspect) {
+      out_w = round_even(double(out_h) * forced_aspect, 640u, out_w);
+    } else {
+      out_h = round_even(double(out_w) / forced_aspect, 360u, out_h);
+    }
+    return;
+  }
+  // "auto" (Fill Screen): match live panel aspect ratio.
+  if (surf_w >= 640u && surf_h >= 360u) {
+    const double surf_aspect = double(surf_w) / double(surf_h);
+    const double cur_aspect = double(out_w) / double(out_h);
+    if (std::fabs(surf_aspect - cur_aspect) > 0.02) {
+      if (surf_aspect > cur_aspect) {
+        // Wider than 16:9 (e.g. 20:9 / 21:9 phone): keep height tier, widen width.
+        out_w = round_even(double(out_h) * surf_aspect, 640u, 7680u);
+      } else {
+        // Taller than 16:9 (e.g. 16:10 RedMagic Astra 2400x1504): keep width tier,
+        // expand height (clamped to panel height so we never supersample past panel).
+        const uint32_t target_h = round_even(double(out_w) / surf_aspect, 360u, 4320u);
+        if (target_h <= surf_h) {
+          out_h = target_h;
+        } else {
+          out_h = round_even(double(surf_h), 360u, 4320u);
+          out_w = round_even(double(out_h) * surf_aspect, 640u, 7680u);
+        }
+      }
+    }
+  }
 }
 
 // Pure loading-screen priming hold policy: hold loading transitions behind the
 // retail loading screen while Native streams the destination world in both normal
 // gameplay (compare=0) and 3D lockstep parity (compare=3, preventing race-entry
-// void frames such as suite_04_race/race_01_grid_flyby), while leaving UI4-only
-// (compare=4/5) and bisect (compare=1/2) runs unchanged.
+// void frames such as suite_04_race/race_01_grid_flyby), while never holding on
+// Title Screen sign-out (sub_828538D0 mode-2) or UI4-only/bisect modes.
 inline bool ShouldHoldLoadingScreenForPriming(bool renderer_is_native, uint32_t compare_mode,
-                                              bool save_decrypted) {
-  if (!renderer_is_native || !save_decrypted) return false;
+                                              bool save_decrypted,
+                                              bool title_signout_active = false) {
+  if (!renderer_is_native || !save_decrypted || title_signout_active) return false;
   return compare_mode == 0u || compare_mode == 3u;
 }
 
