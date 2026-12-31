@@ -63,6 +63,14 @@
         android:usesCleartextTraffic="true"
         android:enableOnBackInvokedCallback="false">
 
+        <!-- Optional device OpenCL & Qualcomm FastRPC CDSP runtimes for ANF and QNN HTP. -->
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
+        <uses-native-library
+            android:name="libcdsprpc.so"
+            android:required="false" />
+
         <!-- simpleperf from adb on a release build (AP-7.0): profiling only,
              no debugger. -->
         <profileable android:shell="true" />
