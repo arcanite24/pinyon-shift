@@ -111,6 +111,10 @@
                             Height="54" Padding="24,0" Margin="12,0,0,0" Visibility="Collapsed"
                             Click="GraphicsSettingsButton_Click"
                             AutomationProperties.HelpText="Choose the resolution, output scaling and the Treasure Map."/>
+                    <Button x:Name="Xb1PackButton" Content="HD Pack" Style="{StaticResource QuietButton}"
+                            Height="54" Padding="20,0" Margin="12,0,0,0" Visibility="Collapsed"
+                            Click="Xb1PackButton_Click"
+                            AutomationProperties.HelpText="Link or import an optional Forza Horizon 2 (Xbox One) HD Asset Pack."/>
                     <Button x:Name="AndroidButton" Content="Android" Style="{StaticResource QuietButton}"
                             Height="54" Padding="24,0" Margin="12,0,0,0" Visibility="Collapsed"
                             Click="AndroidButton_Click"
@@ -680,6 +684,54 @@
                     </Grid>
                 </Border>
 
+                <!-- Optional Forza Horizon 2 (Xbox One) HD Asset Pack importer & linker. -->
+                <Border x:Name="Xb1Panel" Background="{StaticResource SurfaceBrush}" CornerRadius="14"
+                        Visibility="Collapsed" VerticalAlignment="Top"
+                        AutomationProperties.Name="Xbox One HD Asset Pack">
+                    <StackPanel Margin="26,22">
+                        <TextBlock Text="Xbox One HD Asset Pack (Optional)" FontSize="17" FontFamily="Bahnschrift SemiBold"/>
+                        <TextBlock FontSize="13" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0"
+                                   TextWrapping="Wrap" LineHeight="20"
+                                   Text="Mount 4K clouds, 16³ LUTs, high-res car PBR/particles, 2K world/cliff textures, and XMA2 rain/tire audio from your own Forza Horizon 2 (Xbox One) dump. Retail Pure stays 100% untouched."/>
+                        <Border Background="#111914" CornerRadius="10" Padding="14,12" Margin="0,14,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="Xb1PathText" FontSize="12.5" FontFamily="Cascadia Mono, Consolas"
+                                           Foreground="{StaticResource FogBrush}" TextTrimming="CharacterEllipsis"
+                                           Text="No Xbox One dump configured"/>
+                                <TextBlock x:Name="Xb1SummaryText" FontSize="12.5" Foreground="{StaticResource MutedBrush}"
+                                           Margin="0,4,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                        <WrapPanel Margin="0,14,0,0">
+                            <Button x:Name="Xb1LinkFolderButton" Content="Use dump folder (instant)"
+                                    Style="{StaticResource ActionButton}" Margin="0,0,10,8" Click="Xb1LinkFolder_Click"/>
+                            <Button x:Name="Xb1ImportFolderButton" Content="Import folder"
+                                    Style="{StaticResource QuietButton}" Margin="0,0,10,8" Click="Xb1ImportFolder_Click"/>
+                            <Button x:Name="Xb1ImportArchiveButton" Content="Import archive (.zip/.rar/.7z)"
+                                    Style="{StaticResource QuietButton}" Margin="0,0,10,8" Click="Xb1ImportArchive_Click"/>
+                            <Button x:Name="Xb1EnableRetailNextGenButton" Content="Use Retail Next-Gen"
+                                    Style="{StaticResource QuietButton}" Margin="0,0,10,8" Click="Xb1EnableRetailNextGen_Click"/>
+                            <Button x:Name="Xb1EnableNextGenButton" Content="Use Next-Gen"
+                                    Style="{StaticResource QuietButton}" Margin="0,0,10,8" Click="Xb1EnableNextGen_Click"/>
+                            <Button x:Name="Xb1ClearButton" Content="Disconnect"
+                                    Style="{StaticResource QuietButton}" Margin="0,0,10,8" Click="Xb1Clear_Click"/>
+                            <Button Content="Done" Style="{StaticResource QuietButton}" Margin="0,0,0,8"
+                                    Click="CloseXb1Button_Click"/>
+                        </WrapPanel>
+                        <StackPanel x:Name="Xb1ProgressPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Cancel" Style="{StaticResource LinkButton}"
+                                        Click="Xb1CancelImport_Click"/>
+                                <TextBlock x:Name="Xb1ProgressText" FontSize="12.5" Foreground="{StaticResource FogBrush}"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <ProgressBar x:Name="Xb1ProgressBar" Minimum="0" Maximum="100" Value="0" Margin="0,6,0,0"/>
+                        </StackPanel>
+                        <TextBlock x:Name="Xb1ActionStatusText" FontSize="12.5" Foreground="{StaticResource MutedBrush}"
+                                   Margin="0,8,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </Border>
+
                 <!-- Native ForzaTech settings read before the game starts. -->
                 <Border x:Name="GraphicsPanel" Background="{StaticResource SurfaceBrush}" CornerRadius="14"
                         Visibility="Collapsed" VerticalAlignment="Top" AutomationProperties.Name="Graphics settings">
@@ -712,6 +764,8 @@
                         <ComboBox Grid.Row="1" Grid.Column="2" x:Name="NativeQualityComboBox" Margin="0,6,0,0" SelectedIndex="0"
                                   AutomationProperties.Name="Quality preset" SelectionChanged="GraphicsChoice_SelectionChanged">
                             <ComboBoxItem Tag="4">Retail Pure</ComboBoxItem>
+                            <ComboBoxItem Tag="7">Retail Next-Gen</ComboBoxItem>
+                            <ComboBoxItem Tag="6">Next-Gen</ComboBoxItem>
                             <ComboBoxItem Tag="0">Low</ComboBoxItem>
                             <ComboBoxItem Tag="1">Medium</ComboBoxItem>
                             <ComboBoxItem Tag="2">High</ComboBoxItem>
@@ -753,6 +807,8 @@
                             <ComboBoxItem Tag="fsr2">FSR 2 (temporal)</ComboBoxItem>
                             <ComboBoxItem Tag="fsr3">FSR 3 (temporal)</ComboBoxItem>
                             <ComboBoxItem Tag="dlss">NVIDIA DLSS</ComboBoxItem>
+                            <ComboBoxItem Tag="xess">Intel XeSS</ComboBoxItem>
+                            <ComboBoxItem Tag="sgsr2">SGSR 2</ComboBoxItem>
                         </ComboBox>
                         <TextBlock Grid.Row="2" Grid.Column="4" Text="FPS limit" FontSize="13" Foreground="{StaticResource MutedBrush}" Margin="0,14,0,0"/>
                         <ComboBox Grid.Row="3" Grid.Column="4" x:Name="FpsLimitComboBox" Margin="0,6,0,0" SelectedIndex="0"

@@ -472,7 +472,8 @@ target_compile_definitions(pinyon_shift_npu_backend_tests PRIVATE REX_HAS_FIDELI
 target_include_directories(pinyon_shift_npu_backend_tests PRIVATE
     src
     ${PINYON_SHIFT_SDK_SOURCE_DIR}/src
-    ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/renderdoc)
+    ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/renderdoc
+    ${PINYON_SHIFT_SDK_SOURCE_DIR}/thirdparty/anf/include)
 target_link_libraries(pinyon_shift_npu_backend_tests PRIVATE rex::runtime)
 
 add_custom_target(pinyon_shift_host_tests)

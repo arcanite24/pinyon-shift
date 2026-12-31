@@ -30,7 +30,7 @@ public partial class MainWindow : Window
     ];
 
     // The content area shows one of these at a time.
-    private enum View { Setup, Ready, Log, Crash, Graphics, Dlc, Android, Radio, Mods }
+    private enum View { Setup, Ready, Log, Crash, Graphics, Xb1, Dlc, Android, Radio, Mods }
 
     private CancellationTokenSource? _cancellation;
     private string? _repositoryRoot;
@@ -174,6 +174,8 @@ public partial class MainWindow : Window
             StartSessionLog(stateRoot);
             ShowReleaseVersion();
             GraphicsSettingsButton.Visibility = Visibility.Visible;
+            Xb1PackButton.Visibility = Visibility.Visible;
+            RefreshXb1Panel();
             ShowBuildLocation();
             foreach (var note in _portableNotes) AppendLog(note);
             _portableNotes.Clear();
@@ -878,6 +880,7 @@ public partial class MainWindow : Window
         LogPanel.Visibility = panel == View.Log ? Visibility.Visible : Visibility.Collapsed;
         CrashPanel.Visibility = panel == View.Crash ? Visibility.Visible : Visibility.Collapsed;
         GraphicsPanel.Visibility = panel == View.Graphics ? Visibility.Visible : Visibility.Collapsed;
+        Xb1Panel.Visibility = panel == View.Xb1 ? Visibility.Visible : Visibility.Collapsed;
         DlcPanel.Visibility = panel == View.Dlc ? Visibility.Visible : Visibility.Collapsed;
         AndroidPanel.Visibility = panel == View.Android ? Visibility.Visible : Visibility.Collapsed;
         RadioPanel.Visibility = panel == View.Radio ? Visibility.Visible : Visibility.Collapsed;
@@ -972,6 +975,7 @@ public partial class MainWindow : Window
         WheelButton.Visibility = DlcButton.Visibility;
         WheelButton.IsEnabled = !_busy;
         GraphicsSettingsButton.IsEnabled = !_busy && _panel is not (View.Dlc or View.Radio or View.Mods);
+        Xb1PackButton.IsEnabled = !_busy && _panel is not (View.Dlc or View.Radio or View.Mods);
     }
 
     // ---- Android (ONE_CLICK_SETUP_BACKLOG A-1 to A-5) -----------------------

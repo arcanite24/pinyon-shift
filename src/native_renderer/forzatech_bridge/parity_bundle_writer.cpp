@@ -306,6 +306,7 @@ void ApplyStrictRetailGraphics(ShiftNativeGraphicsDesc& d) {
   d.headlight_shadows = 0u;
   d.water_quality = 0u;
   SetShiftXb1AssetMask(d, 0u);
+  SetShiftTerrainCliffsQuality(d, 0u);
   d.wetness_override = -1.0f;
 }
 

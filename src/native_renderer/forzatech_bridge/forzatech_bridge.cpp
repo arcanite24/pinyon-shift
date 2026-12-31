@@ -280,6 +280,10 @@ REXCVAR_DEFINE_UINT32(pinyon_shift_native_water, 0, "Graphics",
                       "Native ForzaTech water shading (0=Retail, 1=Enhanced 4-octave)")
     .range(0, 1)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_UINT32(pinyon_shift_native_hd_cliffs, 0, "Graphics",
+                      "Native ForzaTech HD cliffs & hillsides (0=Retail, 1=XB1 2K rock + extended normals)")
+    .range(0, 1)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_STRING(
     pinyon_shift_xb1_assets_root, "", "Graphics",
     "Optional mounted FH2 Xbox One HD Asset Pack root directory (sets SHIFT_XB1_ASSETS_ROOT when non-empty)")
@@ -4689,18 +4693,22 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
   d.shadow_distance = uint8_t(REXCVAR_GET(pinyon_shift_native_shadow_distance));
   d.velocity_blur = uint8_t(REXCVAR_GET(pinyon_shift_native_velocity_blur));
   d.vrs = REXCVAR_GET(pinyon_shift_native_vrs) ? 1u : 0u;
-  d.tonemapper = uint8_t(REXCVAR_GET(pinyon_shift_native_tonemapper));
+  d.tonemapper = ResolveNativeTonemapperForPreset(
+      q, uint8_t(REXCVAR_GET(pinyon_shift_native_tonemapper)));
   d.car_detail = REXCVAR_GET(pinyon_shift_native_car_detail) ? 1u : 0u;
   d.hex_tiling = REXCVAR_GET(pinyon_shift_native_hex_tiling) ? 1u : 0u;
   d.model_lod = uint8_t(REXCVAR_GET(pinyon_shift_native_model_lod));
   d.draw_distance = uint8_t(REXCVAR_GET(pinyon_shift_native_draw_distance));
-  d.max_lod = REXCVAR_GET(pinyon_shift_native_max_lod) ? 1u : 0u;
+  d.max_lod = ResolveNativeMaxLodForPreset(q, REXCVAR_GET(pinyon_shift_native_max_lod));
   d.rt_mode = uint8_t(REXCVAR_GET(pinyon_shift_native_renderer_rt));
   d.rt_bounces = uint8_t(REXCVAR_GET(pinyon_shift_native_rt_bounces));
   d.rt_spp = uint8_t(REXCVAR_GET(pinyon_shift_native_rt_spp));
   d.rt_denoise = REXCVAR_GET(pinyon_shift_native_rt_denoise) ? 1u : 0u;
   if (q == SHIFT_RENDER_QUALITY_RETAIL) {
-    // Strict Retail Pure isolation: never pass Next-Gen tiers, weather overrides, or XB1 assets to the backend.
+    // Strict Retail Pure isolation: never pass Next-Gen tiers, weather overrides,
+    // tonemapper/max_lod overrides, or XB1 assets to the backend.
+    d.tonemapper = 0u;
+    d.max_lod = 0u;
     d.weather_quality = 0u;
     d.weather_preset = 0u;
     d.atmosphere_quality = 0u;
@@ -4712,6 +4720,7 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
     d.headlight_shadows = 0u;
     d.water_quality = 0u;
     SetShiftXb1AssetMask(d, 0u);
+    SetShiftTerrainCliffsQuality(d, 0u);
     d.wetness_override = -1.0f;
   } else {
     d.weather_quality = uint8_t(REXCVAR_GET(pinyon_shift_native_weather));
@@ -4724,6 +4733,7 @@ ShiftNativeGraphicsDesc BuildNativeGraphicsDesc() {
     d.bloom_grading_mode = uint8_t(REXCVAR_GET(pinyon_shift_native_bloom_grading));
     d.headlight_shadows = uint8_t(REXCVAR_GET(pinyon_shift_native_headlight_shadows));
     d.water_quality = uint8_t(REXCVAR_GET(pinyon_shift_native_water));
+    SetShiftTerrainCliffsQuality(d, uint8_t(REXCVAR_GET(pinyon_shift_native_hd_cliffs)));
     if (q == SHIFT_RENDER_QUALITY_CUSTOM || q == SHIFT_RENDER_QUALITY_NEXTGEN ||
         q == kShiftQualityRetailNextGen) {
       uint8_t xb1_mask = kShiftXb1AssetsCustomMask;
@@ -5596,7 +5606,10 @@ class BridgeState {
     uint32_t player_dyn_addr = 0u;
     float car_real_rpm[SceneSnapshot::kMaxCars]{};
     uint8_t car_is_traffic[SceneSnapshot::kMaxCars]{};
-    const bool force_max_lod = REXCVAR_GET(pinyon_shift_native_max_lod);
+    const bool force_max_lod =
+        ResolveNativeMaxLodForPreset(uint8_t(REXCVAR_GET(pinyon_shift_native_renderer_quality)),
+                                     REXCVAR_GET(pinyon_shift_native_max_lod),
+                                     IsParityStrictRetailEnabled()) != 0u;
     float player_rx[3]{1.0f, 0.0f, 0.0f};
     float player_ry[3]{0.0f, 1.0f, 0.0f};
     float player_rz[3]{0.0f, 0.0f, 1.0f};

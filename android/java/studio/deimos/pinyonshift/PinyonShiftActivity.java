@@ -74,6 +74,10 @@ public class PinyonShiftActivity extends SDLActivity {
                 new File(base, "state").getAbsolutePath());
         setDefaultEnvironment("PINYON_SHIFT_GAME_ROOT",
                 new File(base, "game/base").getAbsolutePath());
+        String nativeLibDir = getApplicationInfo().nativeLibraryDir;
+        if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
+            setDefaultEnvironment("PINYON_SHIFT_NATIVE_LIB_DIR", nativeLibDir);
+        }
         // Custom GPU drivers (Mesa Turnip) the player copied in, chosen with
         // android_gpu_driver; the runtime copies the chosen one inside.
         driversDir = new File(base, "state/drivers");
@@ -90,6 +94,7 @@ public class PinyonShiftActivity extends SDLActivity {
                 setDefaultEnvironment("REX_ANDROID_RECOMMENDED_DRIVER", recommended);
             }
         }
+        ensureNpuSkelAsync(base, adreno);
         // Rally, once tools/prepare-fh1-rally.py's overlay was copied into
         // state/cache (the PC launcher verifies it before the same flag);
         // the game still checks the enabled package and the stage mapping.
@@ -122,6 +127,7 @@ public class PinyonShiftActivity extends SDLActivity {
                 }
             }
         }
+        installBundledNpuModels(base, adreno);
         applyPreferredSurfaceFrameRate();
         recordDisplayEnvironment();
         super.onCreate(savedInstanceState);
@@ -771,6 +777,149 @@ public class PinyonShiftActivity extends SDLActivity {
                 Toast.makeText(PinyonShiftActivity.this, text, Toast.LENGTH_LONG).show();
             }
         });
+    }
+
+    private static String resolveHexagonSkelName(String adrenoModel) {
+        String soc = "";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.SOC_MODEL != null) {
+            soc = Build.SOC_MODEL.toUpperCase(Locale.ROOT);
+        }
+        String gpu = adrenoModel != null ? adrenoModel.toUpperCase(Locale.ROOT) : "";
+        if (soc.contains("SM8950") || gpu.contains("850") || gpu.contains("845")) {
+            return "libQnnHtpV85Skel.so";
+        }
+        if (soc.contains("SM8850") || gpu.contains("840")) {
+            return "libQnnHtpV81Skel.so";
+        }
+        if (soc.contains("SM8750") || soc.contains("QCS8750") || gpu.contains("830")
+                || gpu.contains("ADRENO (TM) 8")) {
+            return "libQnnHtpV79Skel.so";
+        }
+        if (soc.contains("SM8650") || soc.contains("QCS8650") || gpu.contains("750")) {
+            return "libQnnHtpV75Skel.so";
+        }
+        if (soc.contains("SM8550") || soc.contains("QCS8550") || soc.contains("SM8635")
+                || gpu.contains("740")) {
+            return "libQnnHtpV73Skel.so";
+        }
+        return null;
+    }
+
+    // Fetches the SoC-matched Hexagon DSP Skel binary on demand from Maven
+    // Central's public Qualcomm qnn-runtime AAR into internal files/npu/runtime/
+    // (real f2fs storage so FastRPC CDSP can open/map it cleanly without FUSE).
+    private void ensureNpuSkelAsync(final File base, final String adrenoModel) {
+        final String skelName = resolveHexagonSkelName(adrenoModel);
+        if (skelName == null) return;
+        final File runtimeDir = new File(getFilesDir(), "npu/runtime");
+        runtimeDir.mkdirs();
+        runtimeDir.setReadable(true, false);
+        runtimeDir.setExecutable(true, false);
+        setDefaultEnvironment("PINYON_SHIFT_NPU_RUNTIME_DIR", runtimeDir.getAbsolutePath());
+        final File target = new File(runtimeDir, skelName);
+        if (target.isFile() && target.length() > 0) {
+            target.setReadable(true, false);
+            return;
+        }
+        if (new File("/vendor/dsp/cdsp", skelName).isFile()) {
+            return;
+        }
+        // Migrate any existing copy from external state/npu/runtime/ synchronously
+        // so we avoid re-downloading when already fetched.
+        final File extCopy = new File(base, "state/npu/runtime/" + skelName);
+        if (extCopy.isFile() && extCopy.length() > 0) {
+            File tmp = new File(runtimeDir, skelName + ".tmp");
+            try (InputStream in = new java.io.FileInputStream(extCopy);
+                 OutputStream out = new FileOutputStream(tmp)) {
+                copy(in, out);
+                if (tmp.length() > 0 && tmp.renameTo(target)) {
+                    target.setReadable(true, false);
+                    Log.i(TAG, "Staged Hexagon DSP runtime " + skelName + " on internal storage");
+                    return;
+                }
+            } catch (IOException error) {
+                tmp.delete();
+                Log.w(TAG, "Failed staging external Skel copy: " + error.getMessage());
+            }
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String aarUrl =
+                        "https://repo1.maven.org/maven2/com/qualcomm/qti/qnn-runtime/2.53.0/qnn-runtime-2.53.0.aar";
+                final String wantedEntry = "jni/arm64-v8a/" + skelName;
+                File tmp = new File(runtimeDir, skelName + ".tmp");
+                try {
+                    runtimeDir.mkdirs();
+                    java.net.HttpURLConnection conn =
+                            (java.net.HttpURLConnection) new java.net.URL(aarUrl).openConnection();
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(20000);
+                    conn.setInstanceFollowRedirects(true);
+                    if (conn.getResponseCode() != 200) {
+                        conn.disconnect();
+                        return;
+                    }
+                    try (InputStream in = conn.getInputStream();
+                         ZipInputStream zip = new ZipInputStream(in)) {
+                        for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+                            if (wantedEntry.equals(entry.getName())) {
+                                try (OutputStream out = new FileOutputStream(tmp)) {
+                                    copy(zip, out);
+                                }
+                                if (tmp.length() > 0 && tmp.renameTo(target)) {
+                                    target.setReadable(true, false);
+                                    Log.i(TAG, "Fetched Hexagon DSP runtime " + skelName
+                                            + " (" + target.length() + " bytes)");
+                                } else {
+                                    tmp.delete();
+                                }
+                                break;
+                            }
+                        }
+                    } finally {
+                        conn.disconnect();
+                    }
+                } catch (Exception error) {
+                    tmp.delete();
+                    Log.w(TAG, "Optional NPU Skel fetch skipped: " + error.getMessage());
+                }
+            }
+        }, "NpuRuntimeFetch").start();
+    }
+
+    // Installs bundled Hexagon V79 QNN context-binary model packs from APK
+    // assets/npu/models/ into state/npu/models/ so QNN SR & FG work out of
+    // the box on Snapdragon 8 Gen Elite (V79) without manual file setup.
+    private void installBundledNpuModels(final File base, final String adrenoModel) {
+        final String skel = resolveHexagonSkelName(adrenoModel);
+        if (skel == null || !skel.contains("V79")) return;
+        File stateRoot = new File(base, "state");
+        String envState = Os.getenv("PINYON_SHIFT_STATE_ROOT");
+        if (envState != null && !envState.isEmpty()) {
+            stateRoot = new File(envState);
+        }
+        File modelsDir = new File(stateRoot, "npu/models");
+        try {
+            String[] bundled = getAssets().list("npu/models");
+            if (bundled == null || bundled.length == 0) return;
+            modelsDir.mkdirs();
+            for (String name : bundled) {
+                if (!name.contains("v79")) continue;
+                File dst = new File(modelsDir, name);
+                if (dst.isFile() && dst.length() > 0) continue;
+                File tmp = new File(modelsDir, name + ".tmp");
+                try (InputStream in = getAssets().open("npu/models/" + name);
+                     OutputStream out = new FileOutputStream(tmp)) {
+                    copy(in, out);
+                    if (tmp.length() > 0) tmp.renameTo(dst);
+                } catch (IOException err) {
+                    tmp.delete();
+                }
+            }
+        } catch (IOException err) {
+            Log.w(TAG, "No bundled NPU model assets: " + err.getMessage());
+        }
     }
 
     private static void setDefaultEnvironment(String name, String value) {

@@ -557,6 +557,37 @@ void TestRecommendedDefaultsResetsXb1Assets() {
   std::filesystem::remove_all(tmp_dir, ec);
 }
 
+void TestTonemapperAndMaxLodRetailPureLock() {
+  using namespace pinyon_shift::native_renderer::forzatech_bridge;
+  // Retail Pure (q=4) strictly locks tonemapper=0 (Hable) and max_lod=0 (Off).
+  for (uint8_t tm = 0u; tm <= 3u; ++tm) {
+    Expect(ResolveNativeTonemapperForPreset(4u, tm) == 0u,
+           "Retail Pure (q=4) strictly forces tonemapper=0 (Hable)");
+  }
+  Expect(ResolveNativeMaxLodForPreset(4u, true) == 0u,
+         "Retail Pure (q=4) strictly forces max_lod=0");
+  // Strict retail parity lock overrides non-retail presets too.
+  Expect(ResolveNativeTonemapperForPreset(7u, 1u, /*strict_retail=*/true) == 0u,
+         "Strict retail parity forces tonemapper=0 even on q=7");
+  Expect(ResolveNativeMaxLodForPreset(6u, true, /*strict_retail=*/true) == 0u,
+         "Strict retail parity forces max_lod=0 even on q=6");
+  // Non-retail presets (Low..Ultra, Custom=5, Next-Gen=6, Retail Next-Gen=7) pass live choices.
+  for (uint8_t q : {uint8_t(0), uint8_t(1), uint8_t(2), uint8_t(3), uint8_t(5), uint8_t(6),
+                    uint8_t(7)}) {
+    for (uint8_t tm = 0u; tm <= 3u; ++tm) {
+      Expect(ResolveNativeTonemapperForPreset(q, tm) == tm,
+             "Non-retail preset passes tonemapper choice through cleanly");
+    }
+    Expect(ResolveNativeMaxLodForPreset(q, false) == 0u,
+           "Non-retail preset passes max_lod=false cleanly");
+    Expect(ResolveNativeMaxLodForPreset(q, true) == 1u,
+           "Non-retail preset passes max_lod=true cleanly");
+  }
+  // Negative control: invalid tonemapper index falls back safely to 0 (Hable).
+  Expect(ResolveNativeTonemapperForPreset(7u, 99u) == 0u,
+         "Negative control: out-of-range tonemapper falls back to 0 (Hable)");
+}
+
 }  // namespace
 
 int main() {
@@ -572,6 +603,7 @@ int main() {
   TestWave4SelectWorldMapZeroXenosInvariant();
   TestWave4bAndroidFifo120HzAndHudlessSkip();
   TestRecommendedDefaultsResetsXb1Assets();
+  TestTonemapperAndMaxLodRetailPureLock();
 
   if (g_failures != 0) {
     std::cerr << g_failures << " Wave 2 host check(s) failed\n";

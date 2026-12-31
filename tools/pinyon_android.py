@@ -790,6 +790,90 @@ def _build_manifest(tools: Tools, version_name: str, libraries: list[Path]) -> d
 # android/drivers/<name>.
 BUNDLED_DRIVERS = ["turnip-shift-v1", "turnip-shift-gen8", "turnip-gen8-v37"]
 
+# Qualcomm Adreno Neural Fusion (libanf.so, QTI No-Login Binary License) and
+# Qualcomm QNN HTP host runtime (com.qualcomm.qti:qnn-runtime 2.53.0 from Maven
+# Central). Cached under .local/android/npu/ (never committed to git) and
+# packaged into lib/arm64-v8a/ so Android 16 SELinux permits dlopen().
+QNN_RUNTIME_VERSION = "2.53.0"
+QNN_RUNTIME_AAR_URL = (
+    f"https://repo1.maven.org/maven2/com/qualcomm/qti/qnn-runtime/"
+    f"{QNN_RUNTIME_VERSION}/qnn-runtime-{QNN_RUNTIME_VERSION}.aar"
+)
+ANF_LIB_URL = (
+    "https://raw.githubusercontent.com/SnapdragonGameStudios/adreno-neural-fusion/"
+    "main/lib/arm64-v8a/libanf.so"
+)
+ANF_LICENSE_URL = (
+    "https://raw.githubusercontent.com/SnapdragonGameStudios/adreno-neural-fusion/"
+    "main/LICENSE.txt"
+)
+QNN_HOST_LIBRARIES = (
+    "libQnnHtp.so",
+    "libQnnSystem.so",
+    "libQnnHtpV73Stub.so",
+    "libQnnHtpV75Stub.so",
+    "libQnnHtpV79Stub.so",
+    "libQnnHtpV81Stub.so",
+    "libQnnHtpV85Stub.so",
+)
+
+
+def _download_file(url: str, dst: Path) -> bool:
+    import urllib.request
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_suffix(dst.suffix + ".tmp")
+    try:
+        with urllib.request.urlopen(url, timeout=60) as resp:
+            tmp.write_bytes(resp.read())
+        tmp.replace(dst)
+        return True
+    except Exception as err:
+        tmp.unlink(missing_ok=True)
+        print(f"warning: failed to fetch {url}: {err}")
+        return False
+
+
+def bundled_npu_runtime() -> tuple[list[Path], list[tuple[Path, str]]]:
+    """Ensure cached ARM64 ANF + QNN HTP host .so libraries and license notices."""
+    npu_dir = WORK / "npu"
+    lib_dir = npu_dir / "lib"
+    lic_dir = npu_dir / "licenses"
+    lib_dir.mkdir(parents=True, exist_ok=True)
+    lic_dir.mkdir(parents=True, exist_ok=True)
+
+    anf_so = lib_dir / "libanf.so"
+    anf_lic = lic_dir / "ANF-LICENSE.txt"
+    if not anf_so.is_file():
+        _download_file(ANF_LIB_URL, anf_so)
+    if not anf_lic.is_file():
+        _download_file(ANF_LICENSE_URL, anf_lic)
+
+    missing_qnn = [name for name in QNN_HOST_LIBRARIES if not (lib_dir / name).is_file()]
+    if missing_qnn:
+        aar = npu_dir / f"qnn-runtime-{QNN_RUNTIME_VERSION}.aar"
+        if not aar.is_file():
+            _download_file(QNN_RUNTIME_AAR_URL, aar)
+        if aar.is_file():
+            with zipfile.ZipFile(aar, "r") as zf:
+                for name in QNN_HOST_LIBRARIES:
+                    member = f"jni/arm64-v8a/{name}"
+                    if member in zf.namelist():
+                        (lib_dir / name).write_bytes(zf.read(member))
+                for lic_name, dst_name in (("NOTICE.txt", "QNN-NOTICE.txt"),
+                                           ("LICENSE.pdf", "QNN-LICENSE.pdf")):
+                    if lic_name in zf.namelist():
+                        (lic_dir / dst_name).write_bytes(zf.read(lic_name))
+
+    libs = [p for p in [anf_so, *(lib_dir / n for n in QNN_HOST_LIBRARIES)] if p.is_file()]
+    assets = [(p, f"assets/npu/{p.name}") for p in sorted(lic_dir.glob("*")) if p.is_file()]
+    models_dir = npu_dir / "models"
+    if models_dir.is_dir():
+        for p in sorted(models_dir.glob("*")):
+            if p.is_file() and (p.name.endswith(".qnn.bin") or p.name.endswith(".json")):
+                assets.append((p, f"assets/npu/models/{p.name}"))
+    return libs, assets
+
 
 def bundled_driver_files() -> list[tuple[Path, str]]:
     files = []
@@ -901,6 +985,14 @@ def package(args: argparse.Namespace, tools: Tools | None = None) -> int:
         run([tools.strip, "--strip-debug", "-o", target, library])
         stripped.append(target)
 
+    # Prebuilt Qualcomm ANF & QNN HTP ARM64 host libraries are already stripped
+    # and 16 KiB-aligned; copy verbatim into lib/arm64-v8a/ with their licenses.
+    npu_libs, npu_licenses = bundled_npu_runtime()
+    for library in npu_libs:
+        target = staging / "lib" / library.name
+        shutil.copy2(library, target)
+        stripped.append(target)
+
     manifest = _build_manifest(tools, version_name, libraries)
     (staging / "pinyon_shift_build.json").write_text(json.dumps(manifest, indent=2) + "\n",
                                                      encoding="utf-8")
@@ -924,6 +1016,8 @@ def package(args: argparse.Namespace, tools: Tools | None = None) -> int:
         for library in stripped:
             apk.write(library, f"lib/{CONFIG['abi']}/{library.name}")
         for path, name in bundled_driver_files():
+            apk.write(path, name)
+        for path, name in npu_licenses:
             apk.write(path, name)
 
     output = WORK / "pinyon-shift.apk"

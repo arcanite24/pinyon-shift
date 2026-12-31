@@ -50,6 +50,12 @@ void TestHexagonArchDetection() {
          "SM8750 (RedMagic Astra 8 Elite) maps to Hexagon V79");
   Expect(DetectHexagonArchFromSocModel("", "Adreno (TM) 830") == HexagonArch::kV79,
          "Adreno 830 GPU string maps to Hexagon V79");
+  Expect(DetectHexagonArchFromSocModel("SM8850") == HexagonArch::kV81,
+         "SM8850 maps to Hexagon V81");
+  Expect(DetectHexagonArchFromSocModel("", "Adreno (TM) 840") == HexagonArch::kV81,
+         "Adreno 840 GPU string maps to Hexagon V81");
+  Expect(DetectHexagonArchFromSocModel("", "Adreno (TM) 850") == HexagonArch::kV85,
+         "Adreno 850 GPU string maps to Hexagon V85");
   Expect(DetectHexagonArchFromSocModel("", "Adreno (TM) 740") == HexagonArch::kV73,
          "Adreno 740 GPU string maps to Hexagon V73");
   Expect(DetectHexagonArchFromSocModel("Exynos2400", "NVIDIA GeForce RTX 4080") ==
@@ -57,6 +63,12 @@ void TestHexagonArchDetection() {
          "Non-Qualcomm hardware maps to kUnknown");
   Expect(std::string(HexagonQnnStubLibraryName(HexagonArch::kV79)) == "libQnnHtpV79Stub.so",
          "V79 stub library name matches libQnnHtpV79Stub.so");
+  Expect(std::string(HexagonQnnSkelLibraryName(HexagonArch::kV79)) == "libQnnHtpV79Skel.so",
+         "V79 skel library name matches libQnnHtpV79Skel.so");
+  Expect(std::string(HexagonQnnStubLibraryName(HexagonArch::kV81)) == "libQnnHtpV81Stub.so",
+         "V81 stub library name matches libQnnHtpV81Stub.so");
+  Expect(std::string(HexagonQnnSkelLibraryName(HexagonArch::kV85)) == "libQnnHtpV85Skel.so",
+         "V85 skel library name matches libQnnHtpV85Skel.so");
 }
 
 void TestModelPackValidationAndNegativeControls() {
