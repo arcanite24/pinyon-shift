@@ -222,6 +222,7 @@ void ApplyRowDescriptions(std::vector<MenuRow>& rows) {
       {"RETURN TO LAUNCHER", "Exit the active session back to the Pinyon Shift launcher."},
       {"QUIT GAME", "Save and exit Forza Horizon."},
       {"EXIT APP", "Close the application."},
+      {"LIVE WORLD PREVIEW", "View the crisp, unblurred 3D world beside the menu or in Fullscreen Peek (Y / Tab) while adjusting graphics live."},
       {"3D RENDERER", "Switch between Native ForzaTech (Vulkan 1.3) and legacy Xenos PM4 emulation."},
       {"RECOMMENDED DEFAULTS", "Apply balanced graphics settings detected for this GPU and display."},
       {"QUALITY PRESET", "Overall rendering quality tier (Retail Pure matches original Xbox 360; Next-Gen and Retail Next-Gen enable FH2 Xbox One upgrades)."},
@@ -419,6 +420,7 @@ class SettingsPages : public std::enable_shared_from_this<SettingsPages> {
   hostui::HostUi& host_ui_;
   config::HostConfig& config_;
   SettingsServices services_;
+  hostui::LivePreviewMode live_preview_mode_ = hostui::LivePreviewMode::kSideBySide;
 };
 
 MenuRow SettingsPages::Setting(std::string label, std::vector<Choice> choices) {
@@ -1110,6 +1112,43 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
   };
 #endif
 
+  auto live_screen_slot = std::make_shared<MenuScreen*>(nullptr);
+  if (native_active) {
+    MenuRow preview_row;
+    preview_row.label = "LIVE WORLD PREVIEW";
+    preview_row.value = [self = shared_from_this()]() -> std::string {
+      switch (self->live_preview_mode_) {
+        case hostui::LivePreviewMode::kSideBySide:
+          return "SPLIT VIEW";
+        case hostui::LivePreviewMode::kFullscreenPeek:
+          return "FULLSCREEN PEEK";
+        case hostui::LivePreviewMode::kOff:
+          return "OFF";
+      }
+      return "SPLIT VIEW";
+    };
+    preview_row.adjust = [self = shared_from_this(), live_screen_slot](int dir) {
+      static constexpr hostui::LivePreviewMode kOrder[3] = {
+          hostui::LivePreviewMode::kSideBySide,
+          hostui::LivePreviewMode::kFullscreenPeek,
+          hostui::LivePreviewMode::kOff,
+      };
+      int cur = 0;
+      for (int i = 0; i < 3; ++i) {
+        if (kOrder[i] == self->live_preview_mode_) {
+          cur = i;
+          break;
+        }
+      }
+      const hostui::LivePreviewMode next_mode = kOrder[(cur + dir + 3) % 3];
+      self->live_preview_mode_ = next_mode;
+      if (*live_screen_slot) {
+        (*live_screen_slot)->set_live_preview_mode(next_mode);
+      }
+    };
+    rows.push_back(std::move(preview_row));
+  }
+
   {
     MenuRow renderer_row = Setting(
         "3D RENDERER",
@@ -1119,7 +1158,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     renderer_row.adjust = [self = shared_from_this(), base = std::move(base_adjust)](int dir) {
       base(dir);
       auto next = self->Graphics();
-      next->SetFocus(0);
+      for (size_t i = 0; i < next->rows().size(); ++i) {
+        if (next->rows()[i].label == "3D RENDERER") {
+          next->SetFocus(i);
+          break;
+        }
+      }
       self->host_ui_.ReplaceTop(std::move(next));
     };
     rows.push_back(std::move(renderer_row));
@@ -1868,7 +1912,17 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       return NativeSummaryLine();
 #endif
     };
-    return MakeSettingsScreen("GRAPHICS", std::move(rows), std::move(note));
+    auto screen = MakeSettingsScreen("GRAPHICS", std::move(rows), std::move(note));
+    *live_screen_slot = screen.get();
+    screen->set_live_preview_supported(true);
+    screen->set_live_preview_mode(live_preview_mode_);
+    screen->set_on_live_preview_changed([self = shared_from_this()](hostui::LivePreviewMode mode) {
+      self->live_preview_mode_ = mode;
+    });
+    screen->set_live_stats([] {
+      return pinyon_shift::native_renderer::forzatech_bridge::GetLivePreviewStatsSummary();
+    });
+    return screen;
   }
 
   // Legacy Xenos renderer settings (shown only when 3D RENDERER = XENOS).

@@ -53,6 +53,8 @@ struct MenuRow {
   bool is_enabled() const { return !enabled || enabled(); }
 };
 
+enum class LivePreviewMode { kOff, kSideBySide, kFullscreenPeek };
+
 class MenuScreen {
  public:
   enum class Result { kNone, kChanged, kBack };
@@ -132,6 +134,18 @@ class MenuScreen {
   std::vector<HelpEntry> help() const { return help_ ? help_() : std::vector<HelpEntry>(); }
   bool has_help() const { return bool(help_); }
 
+  // Live real-time 3D world preview beside or behind the menu (e.g. F6 > GRAPHICS).
+  void set_live_preview_supported(bool supported) { live_preview_supported_ = supported; }
+  bool live_preview_supported() const { return live_preview_supported_; }
+  void set_live_preview_mode(LivePreviewMode mode) { live_preview_mode_ = mode; }
+  LivePreviewMode live_preview_mode() const { return live_preview_mode_; }
+  LivePreviewMode CycleLivePreviewMode();
+  void set_on_live_preview_changed(std::function<void(LivePreviewMode)> callback) {
+    on_live_preview_changed_ = std::move(callback);
+  }
+  void set_live_stats(std::function<std::string()> stats) { live_stats_ = std::move(stats); }
+  std::string live_stats() const { return live_stats_ ? live_stats_() : std::string(); }
+
   // A line shown under the rows, or empty.
   std::string note() const { return note_ ? note_() : std::string(); }
   const std::vector<MenuRow>& rows() const { return rows_; }
@@ -158,6 +172,10 @@ class MenuScreen {
   std::function<bool(int, Pointer)> pointer_;
   std::function<void(int)> scroll_;
   std::function<std::vector<HelpEntry>()> help_;
+  bool live_preview_supported_ = false;
+  LivePreviewMode live_preview_mode_ = LivePreviewMode::kOff;
+  std::function<void(LivePreviewMode)> on_live_preview_changed_;
+  std::function<std::string()> live_stats_;
   size_t focus_ = 0;
   std::pair<float, float> backdrop_gap_ = {1.0f, 1.0f};
 };

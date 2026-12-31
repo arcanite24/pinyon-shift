@@ -174,6 +174,9 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
   // A painted screen's body (MenuScreen::set_paint).
   void DrawPainted(MenuScreen& screen);
   void DrawHelp(const std::vector<HelpEntry>& entries);
+  void DrawLiveStatsPill(const MenuScreen& screen);
+  void DrawSideBySideDescriptionBar(const MenuScreen& screen);
+  void DrawFullscreenPeekBar(const MenuScreen& screen);
   // The painted screen's pointer target at window pixels, or -1.
   int HitTarget(float x, float y) const;
   rex::ui::ImmediateTexture* HorizonTexture(std::string_view member, TextureMode mode);

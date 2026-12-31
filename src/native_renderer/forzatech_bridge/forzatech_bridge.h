@@ -173,6 +173,7 @@ struct NativeRenderUiSnapshot {
   float tod_hours = 0.0f;
   float adapted_luminance = 0.0f;
   float gpu_frame_ms = 0.0f;
+  float live_fps = 0.0f;
   double capture_ms = 0.0;
   double world_pos[3]{};
   char device_name[128]{};
@@ -207,6 +208,13 @@ bool SubmitUi4CommandStream(const ::ShiftUi4FixedFuncCommandStream& stream);
 // does not bleed underneath; restore immediately on close.
 void SetHostUiSuppressingGuestUi4(bool suppress) noexcept;
 bool IsHostUiSuppressingGuestUi4() noexcept;
+
+// When HostUi displays the live real-time Graphics Preview (Split View or
+// Fullscreen Peek), keep the 3D scene unblurred (is_paused = false) and use
+// snappy live graphics hot-reload debounce (~100 ms).
+void SetHostUiLivePreview(bool active) noexcept;
+bool IsHostUiLivePreview() noexcept;
+std::string GetLivePreviewStatsSummary();
 
 // Renders a native Vulkan car thumbnail (UIThumBig 303 / UIThumbnail 302) to
 // tightly packed straight-alpha RGBA8 pixels (serialized under ctx_mutex_).

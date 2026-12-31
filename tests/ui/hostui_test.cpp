@@ -420,6 +420,71 @@ void TestMenu() {
   CHECK(pad.Poll(PadNavigator::kStart, 0, 0, 1650) == Commands{NavCommand::kClose});
   pad.Reset();
   CHECK(pad.Poll(PadNavigator::kButtonB, 0, 0, 1660).empty());
+
+  // Live preview mode cycling, kAuxY handling, and ReplaceTop-style persistence.
+  {
+    MenuScreen plain("DISPLAY", {});
+    CHECK(!plain.live_preview_supported());
+    CHECK(plain.live_preview_mode() == LivePreviewMode::kOff);
+    CHECK(plain.live_stats().empty());
+    // kAuxY is ignored on screens that do not opt into live preview.
+    CHECK(plain.Handle(NavCommand::kAuxY) == MenuScreen::Result::kNone);
+    CHECK(plain.live_preview_mode() == LivePreviewMode::kOff);
+
+    LivePreviewMode persisted = LivePreviewMode::kSideBySide;
+    int callback_count = 0;
+    auto make_graphics = [&](int& quality_val) {
+      std::vector<MenuRow> gfx_rows(2);
+      gfx_rows[0].label = "LIVE WORLD PREVIEW";
+      gfx_rows[0].value = [&] {
+        return persisted == LivePreviewMode::kSideBySide      ? "SPLIT VIEW"
+               : persisted == LivePreviewMode::kFullscreenPeek ? "FULLSCREEN PEEK"
+                                                               : "OFF";
+      };
+      gfx_rows[1].label = "QUALITY";
+      gfx_rows[1].value = [&] { return std::to_string(quality_val); };
+      gfx_rows[1].adjust = [&](int d) { quality_val += d; };
+      auto s = std::make_unique<MenuScreen>("GRAPHICS", std::move(gfx_rows));
+      s->set_live_preview_supported(true);
+      s->set_live_preview_mode(persisted);
+      s->set_on_live_preview_changed([&](LivePreviewMode m) {
+        persisted = m;
+        ++callback_count;
+      });
+      s->set_live_stats([] { return std::string("120 FPS | 4.2 MS GPU"); });
+      return s;
+    };
+
+    int quality = 4;
+    auto gfx = make_graphics(quality);
+    CHECK(gfx->live_preview_supported());
+    CHECK(gfx->live_preview_mode() == LivePreviewMode::kSideBySide);
+    CHECK(gfx->live_stats() == "120 FPS | 4.2 MS GPU");
+
+    // kAuxY cycles kSideBySide -> kFullscreenPeek -> kOff -> kSideBySide and invokes callback.
+    CHECK(gfx->Handle(NavCommand::kAuxY) == MenuScreen::Result::kChanged);
+    CHECK(gfx->live_preview_mode() == LivePreviewMode::kFullscreenPeek);
+    CHECK(persisted == LivePreviewMode::kFullscreenPeek && callback_count == 1);
+
+    // Navigation & value adjustment still work seamlessly in Fullscreen Peek.
+    CHECK(gfx->Handle(NavCommand::kDown) == MenuScreen::Result::kChanged && gfx->focus() == 1);
+    CHECK(gfx->Handle(NavCommand::kRight) == MenuScreen::Result::kChanged && quality == 5);
+
+    // Simulate ReplaceTop rebuild: newly constructed screen inherits persisted Fullscreen Peek.
+    auto replaced = make_graphics(quality);
+    replaced->SetFocus(1);
+    CHECK(replaced->live_preview_mode() == LivePreviewMode::kFullscreenPeek);
+    CHECK(replaced->focus() == 1);
+
+    // Continue cycling: kFullscreenPeek -> kOff -> kSideBySide.
+    CHECK(replaced->Handle(NavCommand::kAuxY) == MenuScreen::Result::kChanged);
+    CHECK(replaced->live_preview_mode() == LivePreviewMode::kOff);
+    CHECK(persisted == LivePreviewMode::kOff && callback_count == 2);
+
+    CHECK(replaced->CycleLivePreviewMode() == LivePreviewMode::kSideBySide);
+    CHECK(replaced->live_preview_mode() == LivePreviewMode::kSideBySide);
+    CHECK(persisted == LivePreviewMode::kSideBySide && callback_count == 3);
+  }
 }
 
 }  // namespace

@@ -399,12 +399,41 @@ void Ui4MenuRenderer::DrawButtonBar(const MenuScreen& screen, bool is_root_scree
     entries.push_back({HelpButton::kA, "SELECT"});
   }
   entries.push_back({HelpButton::kB, is_root_screen ? "RESUME" : "BACK"});
+  if (screen.live_preview_supported()) {
+    entries.push_back(
+        {HelpButton::kY, screen.live_preview_mode() == LivePreviewMode::kSideBySide
+                             ? "PEEK WORLD [TAB]"
+                             : "LIVE PREVIEW [TAB]"});
+  }
 
+  std::vector<Ui4LocalOverride> overrides(scene_.nodes.size());
   const size_t count = std::min(entries.size(), scene_.help_slots.size());
   for (size_t i = 0; i < count; ++i) {
     const Ui4HelpSlot& hs = scene_.help_slots[i];
-    DrawModelNode(hs.pill, kButtonPillBg, {}, ctx);
+    if (hs.pill >= 0 && hs.text >= 0) {
+      const Ui4Node& tnode = scene_.nodes[size_t(hs.text)];
+      const Ui4FontFace face = tnode.text ? MapFontFace(tnode.text->font) : Ui4FontFace::kLabel;
+      const float text_w = ctx.MeasureText(face, TextPixels(tnode, 14.0f), entries[i].label);
+      const Ui4Node& pnode = scene_.nodes[size_t(hs.pill)];
+      float crop_sx = 1.0f;
+      if (pnode.material_index >= 0 && size_t(pnode.material_index) < materials_.size()) {
+        crop_sx = materials_[size_t(pnode.material_index)].crop_scale_x;
+      }
+      const float pill_w = std::max(40.0f, std::fabs(pnode.scale[0]) * 100.0f * crop_sx);
+      const float avail_w = std::max(40.0f, pill_w - 40.0f);
+      if (text_w > avail_w) {
+        const float extra = std::min(text_w - avail_w + 14.0f, 160.0f);
+        auto& ov = overrides[size_t(hs.pill)];
+        ov.active = true;
+        ov.sx = (pill_w + extra) / pill_w;
+        ov.dx = extra * 0.5f;
+      }
+    }
+    DrawModelNode(hs.pill, kButtonPillBg, overrides, ctx);
     DrawModelNode(hs.pin, kButtonPillBg, {}, ctx);
+    if (hs.pill >= 0) {
+      overrides[size_t(hs.pill)].active = false;
+    }
 
     if (hs.logo >= 0) {
       rex::ui::ImmediateTexture* icon = ctx.HelpButtonIcon(entries[i].button);
@@ -436,10 +465,15 @@ void Ui4MenuRenderer::Draw(const MenuScreen& screen, bool is_root_screen,
     last_frame_time_ = now;
   }
 
-  DrawModelNode(scene_.bg_noise_idx, kBgNoiseTint, {}, ctx);
+  const bool side_by_side = (screen.live_preview_mode() == LivePreviewMode::kSideBySide);
+  if (!side_by_side) {
+    DrawModelNode(scene_.bg_noise_idx, kBgNoiseTint, {}, ctx);
+  }
   DrawTitleTape(screen, ctx);
   DrawRowsAndNav(screen, out_row_rects, ctx, dt_sec);
-  DrawDescriptionCard(screen, ctx);
+  if (!side_by_side) {
+    DrawDescriptionCard(screen, ctx);
+  }
   DrawButtonBar(screen, is_root_screen, ctx);
 }
 
