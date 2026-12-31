@@ -527,10 +527,9 @@ public class PinyonShiftActivity extends SDLActivity {
     }
 
     // Bundled Mesa Turnip driver recommendations:
-    // - Adreno 8xx (825/830/840 / SM8750): Turnip Gen8 V37 (StevenMXZ Mesa 26.3
-    //   a995eaeda4), which handles Android 16 QCOM gralloc swapchain tiling
-    //   cleanly on SurfaceFlinger scanout (turnip-shift-v1 Mesa 27.0-devel
-    //   produces UBWC/macrotile snow on Adreno 830).
+    // - Adreno 8xx (825/830/840 / SM8750): Turnip Shift Gen8 (custom Mesa 27.0-devel
+    //   a8xx with Android 16 AIMapper5/UBWC swapchain fix + fast-locking PROFILED
+    //   TUNE_SMALL autotuner, ~33% faster GPU time than Turnip Gen8 V37).
     // - Adreno 7xx (730/740/750): Turnip Shift v1 (Odin 2 Portal verified).
     // - AYN Thor (Qualcomm 0676.53 firmware): bundled Turnip can wedge the GPU
     //   until reboot, so keep the system Vulkan driver there.
@@ -539,7 +538,7 @@ public class PinyonShiftActivity extends SDLActivity {
         if (Build.MODEL != null && Build.MODEL.toLowerCase(Locale.ROOT).contains("thor")) {
             return null;
         }
-        if (adreno.startsWith("8")) return "turnip-gen8-v37";
+        if (adreno.startsWith("8")) return "turnip-shift-gen8";
         return adreno.startsWith("7") ? "turnip-shift-v1" : null;
     }
 

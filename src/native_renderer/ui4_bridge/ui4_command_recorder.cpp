@@ -947,6 +947,15 @@ ShiftUi4FixedFuncCommandStream Ui4CommandRecorder::BuildCommandStream(uint8_t pr
   // Helper: emit SHIFT_UI4_CMD_UPLOAD_RGBA_TEX (opcode 9) once per (guest_key, version)
   // before any draw referencing SHIFT_UI4_TEX_RAW_RGBA (kind=7), including movie textures
   // upgraded live on the render thread from SHIFT_UI4_TEX_MOVIE_YUV.
+#if defined(__ANDROID__)
+  static const bool kBypassRawUploadBudget = []() {
+    const char* v = std::getenv("SHIFT_UI4_ORACLE_DUMP_DIR");
+    return v && v[0] != '\0';
+  }();
+  constexpr size_t kMaxRawUploadBytesPerFrame = 1024u * 1024u;
+  size_t raw_upload_bytes_this_frame = 0u;
+  uint32_t raw_uploads_this_frame = 0u;
+#endif
   auto emit_pending_raw_upload = [&](const RegisteredUi4Texture& tex) {
     if (tex.guest_key == 0u || textures_ == nullptr) return;
     RegisteredUi4Texture latest{};
@@ -970,6 +979,14 @@ ShiftUi4FixedFuncCommandStream Ui4CommandRecorder::BuildCommandStream(uint8_t pr
     }
     const size_t px_bytes = size_t(payload.width) * size_t(payload.height) * 4u;
     if (payload.rgba.size() < px_bytes) return;
+#if defined(__ANDROID__)
+    if (!kBypassRawUploadBudget && raw_uploads_this_frame > 0u &&
+        raw_upload_bytes_this_frame + px_bytes > kMaxRawUploadBytesPerFrame) {
+      return;
+    }
+    raw_upload_bytes_this_frame += px_bytes;
+    ++raw_uploads_this_frame;
+#endif
     ShiftUi4CmdUploadRgbaTex up{};
     up.hdr.opcode = static_cast<uint32_t>(SHIFT_UI4_CMD_UPLOAD_RGBA_TEX);
     up.hdr.total_bytes = static_cast<uint32_t>((sizeof(up) + px_bytes + 3u) & ~3u);

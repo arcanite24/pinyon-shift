@@ -1,0 +1,43 @@
+Turnip Shift Gen8 (Mesa Turnip, the open-source Vulkan driver for Adreno 8xx GPUs)
+
+Built from upstream Mesa 27.0.0-devel (git 44945d7) targeting Android SDK 36
+(Vulkan 1.4 + VK_KHR_fragment_shading_rate + VK_GOOGLE_display_timing + a8xx
+support for Snapdragon 8 Gen Elite / SM8750 / Adreno 825/830/840) with:
+- Android 16 AIMapper5 gralloc + Qualcomm vendor UBWC swapchain usage
+  (0x10000000) and legacy gralloc guard fix for corruption-free SurfaceFlinger
+  scanout on Android 16+
+- A8xx KGSL context recovery, virtual BO alias IB handling, mutable UBWC,
+  Gen8 IR3 shader profiles, LRZ color-mask, and cube-map direction sanitization
+- Pinyon Shift fast-locking PROFILED + TUNE_SMALL autotuner defaults
+  (tu_autotune.cc: MIN_LOCK_DURATION_COUNT=8, 150 us, 8%, 2 s, FAST_STEP=15)
+
+Pinyon Shift bundles Turnip Shift Gen8 as the recommended default driver for
+Adreno 8xx GPUs while preserving Turnip Shift v1 for Adreno 7xx GPUs;
+android_gpu_driver chooses another driver or the system's.
+
+Mesa source: https://gitlab.freedesktop.org/mesa/mesa
+
+Turnip and most of Mesa are distributed under the MIT license:
+
+Copyright (C) the Mesa authors and contributors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Other Mesa components carry their own permissive licenses; see
+https://docs.mesa3d.org/license.html for the full list.

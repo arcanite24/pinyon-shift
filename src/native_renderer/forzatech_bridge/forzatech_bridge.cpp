@@ -7656,8 +7656,26 @@ class BridgeState {
       }
       if (!shutting_down_.load(std::memory_order_acquire)) {
         const auto prewarm_t0 = std::chrono::steady_clock::now();
-        const uint32_t pw = prewarm_sz.render_w;
-        const uint32_t ph = prewarm_sz.render_h;
+        // Phase-1 UI4 frames often run for several seconds during async content mount
+        // and already populate g_native_live_output_{w,h} with the true swapchain size
+        // (e.g. 2400x1504 on Astra). Recompute prewarm sizing from that live surface so
+        // prewarm allocates the exact driving render target (e.g. 1800x1128) instead of
+        // a 960x540 placeholder that forces a 500 ms wait_idle + resize on frame 1 of 3D.
+        NativeFrameSizing eff_prewarm = prewarm_sz;
+        const uint32_t live_ow = g_native_live_output_w.load(std::memory_order_relaxed);
+        const uint32_t live_oh = g_native_live_output_h.load(std::memory_order_relaxed);
+        if (live_ow >= 640u && live_oh >= 360u &&
+            (live_ow != prewarm_sz.display_w || live_oh != prewarm_sz.display_h)) {
+          rex::system::NativePreSwapRequest live_req{};
+          live_req.width = live_ow;
+          live_req.height = live_oh;
+          live_req.display_surface_width = live_ow;
+          live_req.display_surface_height = live_oh;
+          eff_prewarm =
+              ComputeNativeFrameSizing(live_req, REXCVAR_GET(pinyon_shift_native_renderer_compare));
+        }
+        const uint32_t pw = eff_prewarm.render_w;
+        const uint32_t ph = eff_prewarm.render_h;
         const uint8_t want_mv =
             (IsTemporalUpscalerActive() || IsMotionFrameGenActive()) ? 1u : 0u;
         if (local_api.prewarm_ex) {
