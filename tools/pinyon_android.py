@@ -870,7 +870,7 @@ def bundled_npu_runtime() -> tuple[list[Path], list[tuple[Path, str]]]:
     models_dir = npu_dir / "models"
     if models_dir.is_dir():
         for p in sorted(models_dir.glob("*")):
-            if p.is_file() and (p.name.endswith(".qnn.bin") or p.name.endswith(".json")):
+            if p.is_file() and (p.name.endswith(".qnn.bin") or p.name.endswith(".npuw") or p.name.endswith(".json")):
                 assets.append((p, f"assets/npu/models/{p.name}"))
     return libs, assets
 
