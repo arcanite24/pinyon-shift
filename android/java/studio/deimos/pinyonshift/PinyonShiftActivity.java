@@ -816,30 +816,36 @@ public class PinyonShiftActivity extends SDLActivity {
         runtimeDir.setReadable(true, false);
         runtimeDir.setExecutable(true, false);
         setDefaultEnvironment("PINYON_SHIFT_NPU_RUNTIME_DIR", runtimeDir.getAbsolutePath());
+        final boolean needPrepare = !skelName.contains("V79");
         final File target = new File(runtimeDir, skelName);
-        if (target.isFile() && target.length() > 0) {
-            target.setReadable(true, false);
-            return;
-        }
-        if (new File("/vendor/dsp/cdsp", skelName).isFile()) {
+        final File prepareTarget = new File(runtimeDir, "libQnnHtpPrepare.so");
+        final boolean haveSkel = (target.isFile() && target.length() > 0)
+                || new File("/vendor/dsp/cdsp", skelName).isFile();
+        final boolean havePrepare = !needPrepare
+                || (prepareTarget.isFile() && prepareTarget.length() > 0);
+        if (haveSkel && havePrepare) {
+            if (target.isFile()) target.setReadable(true, false);
+            if (prepareTarget.isFile()) prepareTarget.setReadable(true, false);
             return;
         }
         // Migrate any existing copy from external state/npu/runtime/ synchronously
         // so we avoid re-downloading when already fetched.
-        final File extCopy = new File(base, "state/npu/runtime/" + skelName);
-        if (extCopy.isFile() && extCopy.length() > 0) {
-            File tmp = new File(runtimeDir, skelName + ".tmp");
-            try (InputStream in = new java.io.FileInputStream(extCopy);
-                 OutputStream out = new FileOutputStream(tmp)) {
-                copy(in, out);
-                if (tmp.length() > 0 && tmp.renameTo(target)) {
-                    target.setReadable(true, false);
-                    Log.i(TAG, "Staged Hexagon DSP runtime " + skelName + " on internal storage");
-                    return;
+        if (!haveSkel) {
+            final File extCopy = new File(base, "state/npu/runtime/" + skelName);
+            if (extCopy.isFile() && extCopy.length() > 0) {
+                File tmp = new File(runtimeDir, skelName + ".tmp");
+                try (InputStream in = new java.io.FileInputStream(extCopy);
+                     OutputStream out = new FileOutputStream(tmp)) {
+                    copy(in, out);
+                    if (tmp.length() > 0 && tmp.renameTo(target)) {
+                        target.setReadable(true, false);
+                        Log.i(TAG, "Staged Hexagon DSP runtime " + skelName + " on internal storage");
+                        if (havePrepare) return;
+                    }
+                } catch (IOException error) {
+                    tmp.delete();
+                    Log.w(TAG, "Failed staging external Skel copy: " + error.getMessage());
                 }
-            } catch (IOException error) {
-                tmp.delete();
-                Log.w(TAG, "Failed staging external Skel copy: " + error.getMessage());
             }
         }
         new Thread(new Runnable() {
@@ -847,14 +853,17 @@ public class PinyonShiftActivity extends SDLActivity {
             public void run() {
                 final String aarUrl =
                         "https://repo1.maven.org/maven2/com/qualcomm/qti/qnn-runtime/2.53.0/qnn-runtime-2.53.0.aar";
-                final String wantedEntry = "jni/arm64-v8a/" + skelName;
-                File tmp = new File(runtimeDir, skelName + ".tmp");
+                final String wantedSkel = "jni/arm64-v8a/" + skelName;
+                final String wantedPrepare = "jni/arm64-v8a/libQnnHtpPrepare.so";
+                boolean gotSkel = target.isFile() && target.length() > 0;
+                boolean gotPrepare = !needPrepare
+                        || (prepareTarget.isFile() && prepareTarget.length() > 0);
                 try {
                     runtimeDir.mkdirs();
                     java.net.HttpURLConnection conn =
                             (java.net.HttpURLConnection) new java.net.URL(aarUrl).openConnection();
                     conn.setConnectTimeout(8000);
-                    conn.setReadTimeout(20000);
+                    conn.setReadTimeout(30000);
                     conn.setInstanceFollowRedirects(true);
                     if (conn.getResponseCode() != 200) {
                         conn.disconnect();
@@ -863,37 +872,47 @@ public class PinyonShiftActivity extends SDLActivity {
                     try (InputStream in = conn.getInputStream();
                          ZipInputStream zip = new ZipInputStream(in)) {
                         for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
-                            if (wantedEntry.equals(entry.getName())) {
+                            File dst = null;
+                            if (!gotSkel && wantedSkel.equals(entry.getName())) {
+                                dst = target;
+                            } else if (!gotPrepare && wantedPrepare.equals(entry.getName())) {
+                                dst = prepareTarget;
+                            }
+                            if (dst != null) {
+                                File tmp = new File(runtimeDir, dst.getName() + ".tmp");
                                 try (OutputStream out = new FileOutputStream(tmp)) {
                                     copy(zip, out);
                                 }
-                                if (tmp.length() > 0 && tmp.renameTo(target)) {
-                                    target.setReadable(true, false);
-                                    Log.i(TAG, "Fetched Hexagon DSP runtime " + skelName
-                                            + " (" + target.length() + " bytes)");
+                                if (tmp.length() > 0 && tmp.renameTo(dst)) {
+                                    dst.setReadable(true, false);
+                                    Log.i(TAG, "Fetched Hexagon DSP runtime " + dst.getName()
+                                            + " (" + dst.length() + " bytes)");
+                                    if (dst == target) gotSkel = true;
+                                    if (dst == prepareTarget) gotPrepare = true;
                                 } else {
                                     tmp.delete();
                                 }
-                                break;
+                                if (gotSkel && gotPrepare) break;
                             }
                         }
                     } finally {
                         conn.disconnect();
                     }
                 } catch (Exception error) {
-                    tmp.delete();
-                    Log.w(TAG, "Optional NPU Skel fetch skipped: " + error.getMessage());
+                    Log.w(TAG, "Optional NPU Skel/Prepare fetch skipped: " + error.getMessage());
                 }
             }
         }, "NpuRuntimeFetch").start();
     }
 
-    // Installs bundled Hexagon V79 QNN context-binary model packs from APK
-    // assets/npu/models/ into state/npu/models/ so QNN SR & FG work out of
-    // the box on Snapdragon 8 Gen Elite (V79) without manual file setup.
+    // Installs bundled QNN model packs from APK assets/npu/models/ into
+    // state/npu/models/: pre-compiled O:3+VTCM V79 .qnn.bin on Snapdragon 8
+    // Elite (instant load) plus portable .npuw weight packs for on-device
+    // compilation on all Hexagon V73/V75/V79/V81/V85 devices.
     private void installBundledNpuModels(final File base, final String adrenoModel) {
         final String skel = resolveHexagonSkelName(adrenoModel);
-        if (skel == null || !skel.contains("V79")) return;
+        if (skel == null) return;
+        final boolean isV79 = skel.contains("V79");
         File stateRoot = new File(base, "state");
         String envState = Os.getenv("PINYON_SHIFT_STATE_ROOT");
         if (envState != null && !envState.isEmpty()) {
@@ -905,9 +924,20 @@ public class PinyonShiftActivity extends SDLActivity {
             if (bundled == null || bundled.length == 0) return;
             modelsDir.mkdirs();
             for (String name : bundled) {
-                if (!name.contains("v79")) continue;
+                final boolean isPortable = name.endsWith(".npuw");
+                final boolean isV79Bin = name.contains("v79") && name.endsWith(".qnn.bin");
+                if (!isPortable && !(isV79 && isV79Bin)) continue;
                 File dst = new File(modelsDir, name);
-                if (dst.isFile() && dst.length() > 0) continue;
+                long assetLen = -1;
+                try (android.content.res.AssetFileDescriptor afd =
+                             getAssets().openFd("npu/models/" + name)) {
+                    assetLen = afd.getLength();
+                } catch (IOException ignoredCompressed) {
+                }
+                if (dst.isFile() && dst.length() > 0
+                        && (assetLen <= 0 || dst.length() == assetLen)) {
+                    continue;
+                }
                 File tmp = new File(modelsDir, name + ".tmp");
                 try (InputStream in = getAssets().open("npu/models/" + name);
                      OutputStream out = new FileOutputStream(tmp)) {
