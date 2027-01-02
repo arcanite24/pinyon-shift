@@ -102,6 +102,10 @@ The Thor row was measured before SMOOTH 60 moved from no MSAA to 2x. The RedMagi
 
 A built-in, Bluetooth or USB controller works as on the PC. On a touch screen, on-screen controls appear at the first touch and hide 20 seconds after the last one. Android's Back opens **SETTINGS**; inside the menus it steps back. Clicking both sticks shows the performance panel.
 
+The touch controls follow the window and its display cutouts. Their on-screen
+positions match their touch targets even when Android renders at a lower
+resolution than the display.
+
 ## Troubleshooting
 
 On older Linux kernels, including the Pixel 3 XL's reported 4.9.337 kernel,
