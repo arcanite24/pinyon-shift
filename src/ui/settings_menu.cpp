@@ -26,6 +26,13 @@
 #if defined(__ANDROID__)
 #include <rex/ui/vulkan/android_gpu_driver.h>
 #endif
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <commdlg.h>
+#endif
 #include <rex/ui/vulkan/presenter.h>
 
 #include "cheats.h"
@@ -135,7 +142,8 @@ std::string Lower(std::string text) {
 bool IsTemporalEffect(std::string_view effect) {
   return SameValue(effect, "fsr2") || SameValue(effect, "fsr3") || SameValue(effect, "fsr4") ||
          SameValue(effect, "dlss") || SameValue(effect, "xess") || SameValue(effect, "taa") ||
-         SameValue(effect, "sgsr2") || SameValue(effect, "qnn_sr") || SameValue(effect, "anf_sr");
+         SameValue(effect, "sgsr2") || SameValue(effect, "qnn_sr") || SameValue(effect, "anf_sr") ||
+         SameValue(effect, "ls1");
 }
 
 std::string TemporalUpscalerLabel(std::string_view id) {
@@ -148,6 +156,7 @@ std::string TemporalUpscalerLabel(std::string_view id) {
          : SameValue(id, "sgsr2")  ? "QUALCOMM SGSR 2"
          : SameValue(id, "qnn_sr") ? "QUALCOMM NPU SR (HTP)"
          : SameValue(id, "anf_sr") ? "ADRENO NEURAL FUSION SR"
+         : SameValue(id, "ls1")    ? "LOSSLESS SCALING (LS1)"
                                    : Upper(std::string(id));
 }
 
@@ -347,8 +356,10 @@ class SettingsPages : public std::enable_shared_from_this<SettingsPages> {
   }
 
   // A row needs a restart only for the settings in NeedsRestart; the rest of
-  // a choice applies at once.
-  MenuRow Setting(std::string label, std::vector<Choice> choices);
+  // Multi-choice settings (>2 choices) open a Select Picker screen and only
+  // apply on explicit confirm (A); 2-choice toggles step directly.
+  MenuRow Setting(std::string label, std::vector<Choice> choices,
+                  std::function<void()> on_applied = nullptr);
   MenuRow Toggle(std::string label, std::string name, bool inverted = false);
   // What the renderer draws and what reaches the window, for the display
   // and graphics pages' notes.
@@ -426,7 +437,8 @@ class SettingsPages : public std::enable_shared_from_this<SettingsPages> {
   hostui::LivePreviewMode live_preview_mode_ = hostui::LivePreviewMode::kSideBySide;
 };
 
-MenuRow SettingsPages::Setting(std::string label, std::vector<Choice> choices) {
+MenuRow SettingsPages::Setting(std::string label, std::vector<Choice> choices,
+                               std::function<void()> on_applied) {
   MenuRow row;
   row.label = std::move(label);
   // The badge shows when choosing between the choices needs a restart; a
@@ -450,20 +462,20 @@ MenuRow SettingsPages::Setting(std::string label, std::vector<Choice> choices) {
     }
   }
   auto shared = std::make_shared<std::vector<Choice>>(std::move(choices));
+  auto on_applied_shared = std::make_shared<std::function<void()>>(std::move(on_applied));
   row.value = [this, shared] {
     const int index = Find(*shared, [this](const std::string& name) { return Saved(name); });
     return index >= 0 ? (*shared)[size_t(index)].label : std::string("CUSTOM");
   };
-  row.adjust = [this, shared, label = row.label](int direction) {
-    const auto& choices = *shared;
-    const int count = int(choices.size());
-    const int current = Find(choices, [this](const std::string& name) { return Saved(name); });
-    const int next = current < 0 ? 0 : (current + direction + count) % count;
+  auto apply_choice = [self = shared_from_this(), shared, on_applied_shared,
+                       label = row.label](int target_idx) {
+    const auto& opts = *shared;
+    if (target_idx < 0 || target_idx >= int(opts.size())) return;
     // A crash report then shows what was changed just before (#542).
     std::string values;
     bool refresh_display_rate = false;
-    for (const auto& [name, literal] : choices[size_t(next)].values) {
-      config_.Set(name, literal);
+    for (const auto& [name, literal] : opts[size_t(target_idx)].values) {
+      self->config_.Set(name, literal);
       if (!NeedsRestart(name)) {
         rex::cvar::SetFlagByName(name, Unquote(literal));
       }
@@ -475,9 +487,9 @@ MenuRow SettingsPages::Setting(std::string label, std::vector<Choice> choices) {
       values += (values.empty() ? "" : " ") + name + "=" + Unquote(literal);
     }
     diagnostics::RecordEvent("settings.changed", {{"row", label},
-                                                  {"choice", choices[size_t(next)].label},
+                                                  {"choice", opts[size_t(target_idx)].label},
                                                   {"values", values}});
-    Save();
+    self->Save();
 #if defined(__ANDROID__)
     if (refresh_display_rate) {
       rex::ui::vulkan::CallAndroidActivityMethod("refreshDisplayFrameRate");
@@ -485,7 +497,53 @@ MenuRow SettingsPages::Setting(std::string label, std::vector<Choice> choices) {
 #else
     (void)refresh_display_rate;
 #endif
+    if (*on_applied_shared) {
+      (*on_applied_shared)();
+    }
   };
+
+  if (shared->size() <= 2u) {
+    row.adjust = [this, shared, apply_choice](int direction) {
+      const auto& opts = *shared;
+      const int count = int(opts.size());
+      const int current = Find(opts, [this](const std::string& name) { return Saved(name); });
+      const int next = current < 0 ? 0 : (current + direction + count) % count;
+      apply_choice(next);
+    };
+  } else {
+    row.activate = [self = shared_from_this(), shared, apply_choice, label = row.label,
+                    restart_req = row.restart_required] {
+      const auto& opts = *shared;
+      const int current = Find(opts, [self](const std::string& name) { return self->Saved(name); });
+      auto picker_ptr = std::make_shared<MenuScreen*>(nullptr);
+      std::vector<MenuRow> picker_rows;
+      picker_rows.reserve(opts.size());
+      for (int i = 0; i < int(opts.size()); ++i) {
+        MenuRow opt_row;
+        opt_row.label = opts[size_t(i)].label;
+        if (i == current) {
+          opt_row.value = [] { return std::string("CURRENT"); };
+        }
+        opt_row.restart_required = restart_req;
+        opt_row.activate = [self, picker_ptr, apply_choice, i, current] {
+          if (*picker_ptr) {
+            self->host_ui_.Finish(*picker_ptr);
+          }
+          if (i != current || current < 0) {
+            apply_choice(i);
+          }
+        };
+        picker_rows.push_back(std::move(opt_row));
+      }
+      auto picker = std::make_unique<MenuScreen>(label, std::move(picker_rows));
+      picker->set_body("Highlight an option and press A to confirm and apply. Press B to cancel.");
+      if (current >= 0) {
+        picker->SetFocus(size_t(current));
+      }
+      *picker_ptr = picker.get();
+      self->host_ui_.Push(std::move(picker));
+    };
+  }
   if (restart) {
     row.restart_pending = [this, shared] {
       for (const auto& choice : *shared) {
@@ -572,6 +630,7 @@ std::string SettingsPages::ResolutionLine() const {
                          : SameValue(effect, "xess") ? ", XESS UPSCALES TO "
                          : SameValue(effect, "taa")   ? ", NATIVE TAA UPSCALES TO "
                          : SameValue(effect, "sgsr2") ? ", SGSR 2 UPSCALES TO "
+                         : SameValue(effect, "ls1")   ? ", LS1 UPSCALES TO "
                                                       : ", STRETCHED TO ";
   // A temporal upscaler the build lacks or whose runtime didn't load runs
   // as FSR 1 (#762): say so instead of naming the one that was chosen.
@@ -652,14 +711,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Display() {
         {{"BORDERLESS", {{"display_mode", "\"borderless\""}, {"fullscreen", "true"}}},
          {"EXCLUSIVE FULLSCREEN",
           {{"display_mode", "\"fullscreen\""}, {"fullscreen", "true"}}},
-         {"WINDOWED", {{"display_mode", "\"windowed\""}, {"fullscreen", "false"}}}});
-    auto base_adjust = std::move(mode_row.adjust);
-    mode_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), mode_idx](int dir) {
-      base(dir);
-      auto next = self->Display();
-      next->SetFocus(mode_idx);
-      self->host_ui_.ReplaceTop(std::move(next));
-    };
+         {"WINDOWED", {{"display_mode", "\"windowed\""}, {"fullscreen", "false"}}}},
+        [self = shared_from_this(), mode_idx] {
+          auto next = self->Display();
+          next->SetFocus(mode_idx);
+          self->host_ui_.ReplaceTop(std::move(next));
+        });
     rows.push_back(std::move(mode_row));
   }
   {
@@ -1100,12 +1157,8 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     {
       MenuRow turbo_row = Setting("GPU TURBO",
                                   {{"OFF (DVFS)", {{"android_gpu_turbo", "false"}}},
-                                   {"ON (MAX CLOCKS)", {{"android_gpu_turbo", "true"}}}});
-      auto base_adjust = std::move(turbo_row.adjust);
-      turbo_row.adjust = [base = std::move(base_adjust)](int dir) {
-        base(dir);
-        rex::ui::vulkan::SetAndroidGpuTurbo(true);
-      };
+                                   {"ON (MAX CLOCKS)", {{"android_gpu_turbo", "true"}}}},
+                                  [] { rex::ui::vulkan::SetAndroidGpuTurbo(true); });
       rows.push_back(std::move(turbo_row));
     }
     MenuRow import;
@@ -1156,19 +1209,17 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     MenuRow renderer_row = Setting(
         "3D RENDERER",
         {{"NATIVE FORZATECH", {{"pinyon_shift_native_renderer", "\"native\""}}},
-         {"XENOS", {{"pinyon_shift_native_renderer", "\"xenos\""}}}});
-    auto base_adjust = std::move(renderer_row.adjust);
-    renderer_row.adjust = [self = shared_from_this(), base = std::move(base_adjust)](int dir) {
-      base(dir);
-      auto next = self->Graphics();
-      for (size_t i = 0; i < next->rows().size(); ++i) {
-        if (next->rows()[i].label == "3D RENDERER") {
-          next->SetFocus(i);
-          break;
-        }
-      }
-      self->host_ui_.ReplaceTop(std::move(next));
-    };
+         {"XENOS", {{"pinyon_shift_native_renderer", "\"xenos\""}}}},
+        [self = shared_from_this()] {
+          auto next = self->Graphics();
+          for (size_t i = 0; i < next->rows().size(); ++i) {
+            if (next->rows()[i].label == "3D RENDERER") {
+              next->SetFocus(i);
+              break;
+            }
+          }
+          self->host_ui_.ReplaceTop(std::move(next));
+        });
     rows.push_back(std::move(renderer_row));
   }
 
@@ -1248,12 +1299,16 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       for (const auto& info : upscalers) {
         if (info.kind != rex::ui::UpscalerKind::kTemporal) continue;
         const bool is_npu_provider = SameValue(info.id, "qnn_sr") || SameValue(info.id, "anf_sr");
-        if (!info.available && !SameValue(saved_eff, info.id) && !is_npu_provider) {
+        const bool is_ls1_provider = SameValue(info.id, "ls1");
+        if (!info.available && !SameValue(saved_eff, info.id) && !is_npu_provider &&
+            !is_ls1_provider) {
           continue;
         }
         std::string label = TemporalUpscalerLabel(info.id);
         if (!info.available) {
-          label += is_npu_provider ? " (FALLBACK: SGSR 2)" : " (UNAVAILABLE)";
+          label += is_npu_provider
+                       ? " (FALLBACK: SGSR 2)"
+                       : (is_ls1_provider ? " (SELECT LOSSLESS.DLL)" : " (UNAVAILABLE)");
           if (SameValue(saved_eff, info.id) && !info.unavailable_reason.empty()) {
             saved_unavail_reason = info.unavailable_reason;
           }
@@ -1261,18 +1316,21 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
         upscaler_choices.push_back({label, {{"present_effect", "\"" + info.id + "\""}}});
       }
       const size_t up_idx = rows.size();
-      MenuRow up_row = Setting("UPSCALER", std::move(upscaler_choices));
+      MenuRow up_row = Setting("UPSCALER", std::move(upscaler_choices),
+                               [self = shared_from_this(), up_idx] {
+                                 auto next = self->Graphics();
+                                 next->SetFocus(up_idx);
+                                 self->host_ui_.ReplaceTop(std::move(next));
+                               });
       if (!saved_unavail_reason.empty()) {
         up_row.description = saved_unavail_reason;
       }
-      auto base_adjust = std::move(up_row.adjust);
-      up_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), up_idx](int dir) {
-        base(dir);
-        auto next = self->Graphics();
-        next->SetFocus(up_idx);
-        self->host_ui_.ReplaceTop(std::move(next));
-      };
       rows.push_back(std::move(up_row));
+    }
+    if (SameValue(saved_eff, "ls1") && TemporalUpscalerAvailable("ls1")) {
+      rows.push_back(Setting("LS1 MODE",
+                             {{"QUALITY (4-PASS)", {{"present_ls1_performance", "false"}}},
+                              {"PERFORMANCE (2-PASS)", {{"present_ls1_performance", "true"}}}}));
     }
     if (temporal_aa_active) {
       const size_t qm_idx = rows.size();
@@ -1283,14 +1341,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                    {"BALANCED (59%)", {{"present_fsr_quality_mode", "\"balanced\""}}},
                    {"PERFORMANCE (50%)", {{"present_fsr_quality_mode", "\"performance\""}}},
                    {"ULTRA PERF (33%)", {{"present_fsr_quality_mode", "\"ultra_performance\""}}},
-                   {"CUSTOM %", {{"present_fsr_quality_mode", "\"auto\""}}}});
-      auto base_adjust = std::move(qm_row.adjust);
-      qm_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), qm_idx](int dir) {
-        base(dir);
-        auto next = self->Graphics();
-        next->SetFocus(qm_idx);
-        self->host_ui_.ReplaceTop(std::move(next));
-      };
+                   {"CUSTOM %", {{"present_fsr_quality_mode", "\"auto\""}}}},
+                  [self = shared_from_this(), qm_idx] {
+                    auto next = self->Graphics();
+                    next->SetFocus(qm_idx);
+                    self->host_ui_.ReplaceTop(std::move(next));
+                  });
       rows.push_back(std::move(qm_row));
     }
     if (!temporal_aa_active || SameValue(Unquote(Saved("present_fsr_quality_mode")), "auto")) {
@@ -1328,10 +1384,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       std::string saved_fg_reason;
       for (const rex::ui::UpscalerInfo& info : services_.frame_generators()) {
         const bool is_npu_fg = SameValue(info.id, "qnn_fg") || SameValue(info.id, "anf_fg");
-        if (info.available || SameValue(saved_fg, info.id) || is_npu_fg) {
+        const bool is_lsfg = SameValue(info.id, "lsfg");
+        if (info.available || SameValue(saved_fg, info.id) || is_npu_fg || is_lsfg) {
           std::string label = FrameGeneratorLabel(info.id);
           if (!info.available) {
-            label += is_npu_fg ? " (FALLBACK: MVFG)" : " (UNAVAILABLE)";
+            label += is_npu_fg ? " (FALLBACK: MVFG)"
+                               : (is_lsfg ? " (SELECT LOSSLESS.DLL)" : " (UNAVAILABLE)");
             if (SameValue(saved_fg, info.id) && !info.unavailable_reason.empty()) {
               saved_fg_reason = info.unavailable_reason;
             }
@@ -1342,17 +1400,15 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
       }
       if (generators.size() > 1) {
         const size_t fg_idx = rows.size();
-        MenuRow fg_row = Setting("FRAME GENERATION", std::move(generators));
+        MenuRow fg_row = Setting("FRAME GENERATION", std::move(generators),
+                                 [self = shared_from_this(), fg_idx] {
+                                   auto next = self->Graphics();
+                                   next->SetFocus(fg_idx);
+                                   self->host_ui_.ReplaceTop(std::move(next));
+                                 });
         if (!saved_fg_reason.empty()) {
           fg_row.description = saved_fg_reason;
         }
-        auto base_adjust = std::move(fg_row.adjust);
-        fg_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), fg_idx](int dir) {
-          base(dir);
-          auto next = self->Graphics();
-          next->SetFocus(fg_idx);
-          self->host_ui_.ReplaceTop(std::move(next));
-        };
         rows.push_back(std::move(fg_row));
       }
       if (SameValue(saved_fg, "lsfg") && FrameGeneratorAvailable("lsfg")) {
@@ -1363,6 +1419,60 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                                {{"50% (FAST)", {{"present_lsfg_flow_scale", "0.5"}}},
                                 {"75% (BALANCED)", {{"present_lsfg_flow_scale", "0.75"}}},
                                 {"100% (NATIVE)", {{"present_lsfg_flow_scale", "1.0"}}}}));
+      }
+      // Lossless.dll picker (in-game on both Android & Desktop) for LS1 & LSFG.
+      {
+        const size_t dll_idx = rows.size();
+        MenuRow dll_row;
+        dll_row.label = "LOSSLESS.DLL";
+        dll_row.description =
+            "Select your own Lossless.dll to enable Lossless Scaling (LS1) upscaling and LSFG 3.1 "
+            "frame generation immediately.";
+        dll_row.value = [self = shared_from_this()]() -> std::string {
+          if (self->FrameGeneratorAvailable("lsfg") || self->TemporalUpscalerAvailable("ls1")) {
+            return "READY";
+          }
+          const std::string configured = Unquote(self->Saved("present_lsfg_dll"));
+          return configured.empty() ? "SELECT FILE..." : "NOT FOUND";
+        };
+        dll_row.activate = [self = shared_from_this(), dll_idx] {
+#if defined(__ANDROID__)
+          rex::ui::vulkan::CallAndroidActivityMethod("importLosslessDll");
+#elif defined(_WIN32)
+          HMODULE comdlg = LoadLibraryW(L"comdlg32.dll");
+          using GetOpenFileNameWFn = BOOL(WINAPI*)(LPOPENFILENAMEW);
+          auto open_fn = comdlg ? reinterpret_cast<GetOpenFileNameWFn>(
+                                      GetProcAddress(comdlg, "GetOpenFileNameW"))
+                                : nullptr;
+          if (open_fn) {
+            wchar_t path_buf[MAX_PATH * 4]{};
+            OPENFILENAMEW ofn{};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.lpstrFilter = L"Lossless Scaling DLL (Lossless.dll)\0*.dll\0All Files\0*.*\0";
+            ofn.lpstrFile = path_buf;
+            ofn.nMaxFile = DWORD(std::size(path_buf));
+            ofn.lpstrTitle = L"Select Lossless.dll";
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+            if (open_fn(&ofn) && path_buf[0] != L'\0') {
+              std::string utf8 = rex::path_to_utf8(std::filesystem::path(path_buf));
+              std::replace(utf8.begin(), utf8.end(), '\\', '/');
+              self->config_.Set("present_lsfg_dll", config::Quote(utf8));
+              rex::cvar::SetFlagByName("present_lsfg_dll", utf8);
+              self->Save();
+              auto next = self->Graphics();
+              next->SetFocus(dll_idx);
+              self->host_ui_.ReplaceTop(std::move(next));
+            }
+          }
+          if (comdlg) FreeLibrary(comdlg);
+#else
+          self->host_ui_.ShowToast("LOSSLESS.DLL", "SET PATH IN CONFIG",
+                                   "Set present_lsfg_dll in pinyon_shift.toml or install Lossless "
+                                   "Scaling in Steam.");
+          (void)dll_idx;
+#endif
+        };
+        rows.push_back(std::move(dll_row));
       }
     }
 #endif
@@ -1452,6 +1562,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
     };
     {
       const size_t q_idx = rows.size();
+      const std::string prev_q = saved_q;
       MenuRow q_row = Setting("QUALITY PRESET",
                               {{"RETAIL PURE", {{"pinyon_shift_native_renderer_quality", "4"}}},
                                {"LOW", {{"pinyon_shift_native_renderer_quality", "0"}}},
@@ -1460,43 +1571,35 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                                {"ULTRA", {{"pinyon_shift_native_renderer_quality", "3"}}},
                                {"NEXT-GEN", {{"pinyon_shift_native_renderer_quality", "6"}}},
                                {"RETAIL NEXT-GEN", {{"pinyon_shift_native_renderer_quality", "7"}}},
-                               {"CUSTOM", {{"pinyon_shift_native_renderer_quality", "5"}}}});
-      auto base_adjust = std::move(q_row.adjust);
-      q_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), seed_custom_from,
-                      q_idx](int dir) {
-        const std::string prev_q = Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
-        base(dir);
-        const std::string new_q = Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
-        if (new_q == "5" && prev_q != "5") {
-          seed_custom_from(*self, prev_q);
-          self->Save();
-        }
-        auto next = self->Graphics();
-        next->SetFocus(q_idx);
-        self->host_ui_.ReplaceTop(std::move(next));
-      };
+                               {"CUSTOM", {{"pinyon_shift_native_renderer_quality", "5"}}}},
+                              [self = shared_from_this(), seed_custom_from, prev_q, q_idx] {
+                                const std::string new_q =
+                                    Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
+                                if (new_q == "5" && prev_q != "5") {
+                                  seed_custom_from(*self, prev_q);
+                                  self->Save();
+                                }
+                                auto next = self->Graphics();
+                                next->SetFocus(q_idx);
+                                self->host_ui_.ReplaceTop(std::move(next));
+                              });
       rows.push_back(std::move(q_row));
     }
 
-    // 4. Smart AA Coupling (MSAA + Post-Process AA together, both managed when
-    // a temporal upscaler owns anti-aliasing).
+    // 4. Anti-Aliasing: MSAA remains user-selectable even with temporal/NPU
+    // upscalers (2x/4x hardware MSAA resolves depth + MVs cleanly into SGSR 2 /
+    // QNN SR / FSR), while spatial post-process AA stays managed by the upscaler.
+    rows.push_back(Setting("MSAA",
+                           {{"1X", {{"pinyon_shift_native_renderer_msaa", "1"}}},
+                            {"2X", {{"pinyon_shift_native_renderer_msaa", "2"}}},
+                            {"4X", {{"pinyon_shift_native_renderer_msaa", "4"}}}}));
     if (temporal_aa_active) {
-      MenuRow msaa_locked;
-      msaa_locked.label = "MSAA";
-      msaa_locked.value = [managed_label] { return managed_label; };
-      msaa_locked.enabled = [] { return false; };
-      rows.push_back(std::move(msaa_locked));
-
       MenuRow ppaa_locked;
       ppaa_locked.label = "POST-PROCESS AA";
       ppaa_locked.value = [managed_label] { return managed_label; };
       ppaa_locked.enabled = [] { return false; };
       rows.push_back(std::move(ppaa_locked));
     } else {
-      rows.push_back(Setting("MSAA",
-                             {{"1X", {{"pinyon_shift_native_renderer_msaa", "1"}}},
-                              {"2X", {{"pinyon_shift_native_renderer_msaa", "2"}}},
-                              {"4X", {{"pinyon_shift_native_renderer_msaa", "4"}}}}));
       rows.push_back(Setting("POST-PROCESS AA",
                              {{"OFF", {{"swap_post_effect", "\"none\""}}},
                               {"FXAA", {{"swap_post_effect", "\"fxaa\""}}},
@@ -1588,24 +1691,13 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
             }
             return std::string("CUSTOM");
           };
-          row.adjust = [self = shared_from_this(), shared, cvar_key, label_str,
-                        effective_for_preset, seed_custom_from, live_on_nextgen, row_idx](int dir) {
+          auto apply_preset_choice = [self = shared_from_this(), shared, cvar_key, label_str,
+                                      seed_custom_from, live_on_nextgen, row_idx](int target_idx) {
+            const auto& opts = *shared;
+            if (target_idx < 0 || target_idx >= int(opts.size())) return;
             const std::string prev_q = Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
             const bool is_custom = SameValue(prev_q, "5");
             const bool is_any_nextgen = (SameValue(prev_q, "6") || SameValue(prev_q, "7"));
-            const std::string eff =
-                is_custom ? Unquote(self->Saved(cvar_key)) : effective_for_preset(prev_q);
-            const auto& opts = *shared;
-            const int count = int(opts.size());
-            int current = -1;
-            for (int i = 0; i < count; ++i) {
-              if (!opts[size_t(i)].values.empty() &&
-                  SameValue(Unquote(opts[size_t(i)].values[0].second), eff)) {
-                current = i;
-                break;
-              }
-            }
-            const int next = current < 0 ? 0 : (current + dir + count) % count;
             const bool stay_in_preset = is_custom || (live_on_nextgen && is_any_nextgen);
             if (!stay_in_preset) {
               seed_custom_from(*self, prev_q);
@@ -1613,7 +1705,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
               rex::cvar::SetFlagByName("pinyon_shift_native_renderer_quality", "5");
             }
             std::string values;
-            for (const auto& [name, literal] : opts[size_t(next)].values) {
+            for (const auto& [name, literal] : opts[size_t(target_idx)].values) {
               self->config_.Set(name, literal);
               if (!NeedsRestart(name)) {
                 rex::cvar::SetFlagByName(name, Unquote(literal));
@@ -1625,7 +1717,7 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
             }
             diagnostics::RecordEvent("settings.changed",
                                      {{"row", label_str},
-                                      {"choice", opts[size_t(next)].label},
+                                      {"choice", opts[size_t(target_idx)].label},
                                       {"values", values}});
             self->Save();
             if (!stay_in_preset) {
@@ -1634,6 +1726,73 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
               self->host_ui_.ReplaceTop(std::move(next_screen));
             }
           };
+          if (shared->size() <= 2u) {
+            row.adjust = [self = shared_from_this(), shared, cvar_key, effective_for_preset,
+                          apply_preset_choice](int dir) {
+              const std::string prev_q =
+                  Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
+              const bool is_custom = SameValue(prev_q, "5");
+              const std::string eff =
+                  is_custom ? Unquote(self->Saved(cvar_key)) : effective_for_preset(prev_q);
+              const auto& opts = *shared;
+              const int count = int(opts.size());
+              int current = -1;
+              for (int i = 0; i < count; ++i) {
+                if (!opts[size_t(i)].values.empty() &&
+                    SameValue(Unquote(opts[size_t(i)].values[0].second), eff)) {
+                  current = i;
+                  break;
+                }
+              }
+              const int next = current < 0 ? 0 : (current + dir + count) % count;
+              apply_preset_choice(next);
+            };
+          } else {
+            row.activate = [self = shared_from_this(), shared, cvar_key, label_str,
+                            effective_for_preset, apply_preset_choice] {
+              const std::string prev_q =
+                  Unquote(self->Saved("pinyon_shift_native_renderer_quality"));
+              const bool is_custom = SameValue(prev_q, "5");
+              const std::string eff =
+                  is_custom ? Unquote(self->Saved(cvar_key)) : effective_for_preset(prev_q);
+              const auto& opts = *shared;
+              int current = -1;
+              for (int i = 0; i < int(opts.size()); ++i) {
+                if (!opts[size_t(i)].values.empty() &&
+                    SameValue(Unquote(opts[size_t(i)].values[0].second), eff)) {
+                  current = i;
+                  break;
+                }
+              }
+              auto picker_ptr = std::make_shared<MenuScreen*>(nullptr);
+              std::vector<MenuRow> picker_rows;
+              picker_rows.reserve(opts.size());
+              for (int i = 0; i < int(opts.size()); ++i) {
+                MenuRow opt_row;
+                opt_row.label = opts[size_t(i)].label;
+                if (i == current) {
+                  opt_row.value = [] { return std::string("CURRENT"); };
+                }
+                opt_row.activate = [self, picker_ptr, apply_preset_choice, i, current] {
+                  if (*picker_ptr) {
+                    self->host_ui_.Finish(*picker_ptr);
+                  }
+                  if (i != current || current < 0) {
+                    apply_preset_choice(i);
+                  }
+                };
+                picker_rows.push_back(std::move(opt_row));
+              }
+              auto picker = std::make_unique<MenuScreen>(label_str, std::move(picker_rows));
+              picker->set_body(
+                  "Highlight an option and press A to confirm and apply. Press B to cancel.");
+              if (current >= 0) {
+                picker->SetFocus(size_t(current));
+              }
+              *picker_ptr = picker.get();
+              self->host_ui_.Push(std::move(picker));
+            };
+          }
           rows.push_back(std::move(row));
         };
 
@@ -1887,14 +2046,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
                         {{"scene_lut_path", config::Quote(path)}}});
       }
       const size_t lut_idx = rows.size();
-      MenuRow lut_row = Setting("COLOUR LUT", std::move(luts));
-      auto base_adjust = std::move(lut_row.adjust);
-      lut_row.adjust = [self = shared_from_this(), base = std::move(base_adjust), lut_idx](int dir) {
-        base(dir);
-        auto next = self->Graphics();
-        next->SetFocus(lut_idx);
-        self->host_ui_.ReplaceTop(std::move(next));
-      };
+      MenuRow lut_row = Setting("COLOUR LUT", std::move(luts),
+                                [self = shared_from_this(), lut_idx] {
+                                  auto next = self->Graphics();
+                                  next->SetFocus(lut_idx);
+                                  self->host_ui_.ReplaceTop(std::move(next));
+                                });
       rows.push_back(std::move(lut_row));
       if (!Unquote(Saved("scene_lut_path")).empty()) {
         std::vector<Choice> strengths;
@@ -1913,15 +2070,12 @@ std::unique_ptr<MenuScreen> SettingsPages::Graphics() {
           {{"OFF", {{"pinyon_shift_native_renderer_compare", "0"}}},
            {"HALF-HALF", {{"pinyon_shift_native_renderer_compare", "1"}}},
            {"DIFF HEATMAP", {{"pinyon_shift_native_renderer_compare", "2"}}},
-           {"SIDE-BY-SIDE", {{"pinyon_shift_native_renderer_compare", "3"}}}});
-      auto base_adjust = std::move(cmp_row.adjust);
-      cmp_row.adjust = [self = shared_from_this(), base = std::move(base_adjust),
-                        compare_idx](int dir) {
-        base(dir);
-        auto next = self->Graphics();
-        next->SetFocus(compare_idx);
-        self->host_ui_.ReplaceTop(std::move(next));
-      };
+           {"SIDE-BY-SIDE", {{"pinyon_shift_native_renderer_compare", "3"}}}},
+          [self = shared_from_this(), compare_idx] {
+            auto next = self->Graphics();
+            next->SetFocus(compare_idx);
+            self->host_ui_.ReplaceTop(std::move(next));
+          });
       rows.push_back(std::move(cmp_row));
     }
     if (!SameValue(Unquote(Saved("pinyon_shift_native_renderer_compare")), "0")) {

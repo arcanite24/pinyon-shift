@@ -97,6 +97,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     private static final int DISCOVERY_PORT = 47616;
     private static final int REQUEST_FOLDER = 0x5055;
     private static final int REQUEST_FILES = 0x5056;
+    private static final int REQUEST_LOSSLESS_DLL = 0x5057;
 
     private static final int TAB_PLAY = 0;
     private static final int TAB_GRAPHICS = 1;
@@ -907,6 +908,11 @@ public class SetupActivity extends Activity implements View.OnClickListener {
             @Override
             public void onSettingsChanged() {
                 refreshSummary();
+            }
+
+            @Override
+            public void onPickLosslessDll() {
+                chooseLosslessDll();
             }
         });
         wrap.addView(settingsView, new LinearLayout.LayoutParams(
@@ -2328,6 +2334,70 @@ public class SetupActivity extends Activity implements View.OnClickListener {
 
     // ---- Standalone import (ISO / TU4 ZIP / STFS / Folder) -----------
 
+    private void chooseLosslessDll() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_LOSSLESS_DLL);
+        } catch (Exception error) {
+            android.widget.Toast.makeText(this, "No file picker available on this device.",
+                    android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void importLosslessDll(Uri uri) throws IOException {
+        File dir = new File(base, "state/lsfg");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new IOException("Cannot create state/lsfg directory");
+        }
+        File staging = new File(dir, ".Lossless.dll.importing");
+        long total = 0L;
+        byte[] header = new byte[4096];
+        int headerRead = 0;
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             OutputStream out = new FileOutputStream(staging)) {
+            if (in == null) throw new IOException("Cannot read selected file");
+            byte[] buf = new byte[65536];
+            for (int n; (n = in.read(buf)) > 0; ) {
+                if (headerRead < header.length) {
+                    int take = Math.min(n, header.length - headerRead);
+                    System.arraycopy(buf, 0, header, headerRead, take);
+                    headerRead += take;
+                }
+                out.write(buf, 0, n);
+                total += n;
+            }
+        } catch (IOException e) {
+            staging.delete();
+            throw e;
+        }
+        boolean validPe = total >= 65536L && headerRead >= 64 && header[0] == 'M' && header[1] == 'Z';
+        if (validPe) {
+            int peOff = (header[0x3C] & 0xFF) | ((header[0x3D] & 0xFF) << 8)
+                    | ((header[0x3E] & 0xFF) << 16) | ((header[0x3F] & 0xFF) << 24);
+            validPe = peOff >= 0x40 && peOff + 4 <= headerRead
+                    && header[peOff] == 'P' && header[peOff + 1] == 'E'
+                    && header[peOff + 2] == 0 && header[peOff + 3] == 0;
+        }
+        if (!validPe) {
+            staging.delete();
+            throw new IOException("Selected file is not a valid Windows Lossless.dll");
+        }
+        File target = new File(dir, "Lossless.dll");
+        if (target.exists() && !target.delete()) {
+            staging.delete();
+            throw new IOException("Cannot replace existing Lossless.dll");
+        }
+        if (!staging.renameTo(target)) {
+            staging.delete();
+            throw new IOException("Cannot finalize Lossless.dll import");
+        }
+        if (config.exists()) {
+            config.set("present_lsfg_dll", LauncherConfig.quote(target.getAbsolutePath()));
+        }
+    }
+
     private void chooseFiles() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -2355,6 +2425,34 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null) return;
+
+        if (requestCode == REQUEST_LOSSLESS_DLL && data.getData() != null) {
+            final Uri dllUri = data.getData();
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String msg;
+                    try {
+                        importLosslessDll(dllUri);
+                        msg = "Lossless.dll imported — LS1 upscaler and LSFG frame generation are ready.";
+                    } catch (IOException error) {
+                        Log.e(TAG, "Lossless.dll import failed", error);
+                        msg = "Lossless.dll import failed: " + error.getMessage();
+                    }
+                    final String toastMsg = msg;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (settingsView != null) settingsView.reload();
+                            refreshSummary();
+                            android.widget.Toast.makeText(SetupActivity.this, toastMsg,
+                                    android.widget.Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }, "LosslessDllImport").start();
+            return;
+        }
 
         if (requestCode == REQUEST_FILES) {
             final List<Uri> uris = new ArrayList<>();

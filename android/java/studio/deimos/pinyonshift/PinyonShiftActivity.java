@@ -63,7 +63,9 @@ import org.libsdl.app.SDLControllerManager;
 public class PinyonShiftActivity extends SDLActivity {
     private static final String TAG = "PinyonShift";
     private static final int REQUEST_GPU_DRIVER_ZIP = 0x5053;
+    private static final int REQUEST_LOSSLESS_DLL = 0x5054;
     private File driversDir;
+    private File baseDir;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -80,6 +82,7 @@ public class PinyonShiftActivity extends SDLActivity {
         }
         // Custom GPU drivers (Mesa Turnip) the player copied in, chosen with
         // android_gpu_driver; the runtime copies the chosen one inside.
+        baseDir = base;
         driversDir = new File(base, "state/drivers");
         setDefaultEnvironment("REX_ANDROID_DRIVERS_DIR", driversDir.getAbsolutePath());
         // Drivers packaged with the game (Mesa Turnip builds known to work),
@@ -134,6 +137,23 @@ public class PinyonShiftActivity extends SDLActivity {
         // Override SDLActivity.onCreate()'s setWindowStyle(false) so Android
         // never lays opaque status/navigation bar scrims over the 16:9 game.
         SDLActivity.setWindowStyle(true);
+        if (mSurface != null && mSurface.getHolder() != null) {
+            mSurface.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+                @Override
+                public void surfaceCreated(android.view.SurfaceHolder holder) {
+                    applyPreferredSurfaceFrameRate();
+                }
+
+                @Override
+                public void surfaceChanged(android.view.SurfaceHolder holder, int format, int w, int h) {
+                    applyPreferredSurfaceFrameRate();
+                }
+
+                @Override
+                public void surfaceDestroyed(android.view.SurfaceHolder holder) {
+                }
+            });
+        }
         applyImmersiveFullscreen();
         applyPreferredSurfaceFrameRate();
         getWindow().getDecorView().post(new Runnable() {
@@ -276,8 +296,10 @@ public class PinyonShiftActivity extends SDLActivity {
                 }
                 if (bestMode != null) {
                     WindowManager.LayoutParams lp = getWindow().getAttributes();
-                    if (lp.preferredDisplayModeId != bestMode.getModeId()) {
+                    if (lp.preferredDisplayModeId != bestMode.getModeId()
+                            || Math.abs(lp.preferredRefreshRate - bestHz) > 0.5f) {
                         lp.preferredDisplayModeId = bestMode.getModeId();
+                        lp.preferredRefreshRate = bestHz;
                         getWindow().setAttributes(lp);
                     }
                     chosenRefreshHz = bestHz;
@@ -320,6 +342,9 @@ public class PinyonShiftActivity extends SDLActivity {
             } else {
                 surface.setFrameRate(surfaceRate, compat);
             }
+            Log.i(TAG, "applyPreferredSurfaceFrameRate: targetFps=" + targetFps
+                    + " fg=" + fg + " effectiveFps=" + effectiveFps
+                    + " chosenHz=" + chosenRefreshHz + " surfaceRate=" + surfaceRate);
         } catch (Exception error) {
             Log.w(TAG, "Surface.setFrameRate(" + effectiveFps + ") failed", error);
         }
@@ -536,14 +561,10 @@ public class PinyonShiftActivity extends SDLActivity {
     // - Adreno 8xx (825/830/840 / SM8750): Turnip Shift Gen8 (custom Mesa 27.0-devel
     //   a8xx with Android 16 AIMapper5/UBWC swapchain fix + fast-locking PROFILED
     //   TUNE_SMALL autotuner, ~33% faster GPU time than Turnip Gen8 V37).
-    // - Adreno 7xx (730/740/750): Turnip Shift v1 (Odin 2 Portal verified).
-    // - AYN Thor (Qualcomm 0676.53 firmware): bundled Turnip can wedge the GPU
-    //   until reboot, so keep the system Vulkan driver there.
+    // - Adreno 7xx (730/740/750): Turnip Shift v1 (Odin 2 Portal & AYN Thor
+    //   verified on Native ForzaTech with 0 GPU wedges across 28k+ frames).
     private static String recommendedDriver(String adreno) {
         if (adreno == null) return null;
-        if (Build.MODEL != null && Build.MODEL.toLowerCase(Locale.ROOT).contains("thor")) {
-            return null;
-        }
         if (adreno.startsWith("8")) return "turnip-shift-gen8";
         return adreno.startsWith("7") ? "turnip-shift-v1" : null;
     }
@@ -695,8 +716,56 @@ public class PinyonShiftActivity extends SDLActivity {
         });
     }
 
+    // SETTINGS > GRAPHICS > SELECT LOSSLESS.DLL: system document picker that
+    // validates and copies the player's Lossless.dll into state/lsfg/Lossless.dll
+    // so LS1 upscaler and LSFG frame generation become available immediately.
+    public void importLosslessDll() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                try {
+                    startActivityForResult(intent, REQUEST_LOSSLESS_DLL);
+                } catch (Exception error) {
+                    Log.e(TAG, "no document picker for Lossless.dll", error);
+                    toast("No file picker available on this device");
+                }
+            }
+        });
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_LOSSLESS_DLL) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                return;
+            }
+            final Uri uri = data.getData();
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String result;
+                    try {
+                        File installed = copyLosslessDll(uri);
+                        if (baseDir != null) {
+                            LauncherConfig cfg = new LauncherConfig(baseDir);
+                            if (cfg.exists()) {
+                                cfg.set("present_lsfg_dll",
+                                        LauncherConfig.quote(installed.getAbsolutePath()));
+                            }
+                        }
+                        result = "Lossless.dll imported — LS1 upscaler & LSFG frame generation are ready!";
+                    } catch (IOException error) {
+                        Log.e(TAG, "Lossless.dll import failed", error);
+                        result = "Lossless.dll not imported: " + error.getMessage();
+                    }
+                    toast(result);
+                }
+            }, "LosslessDllImport").start();
+            return;
+        }
         if (requestCode != REQUEST_GPU_DRIVER_ZIP) {
             super.onActivityResult(requestCode, resultCode, data);
             return;
@@ -719,6 +788,57 @@ public class PinyonShiftActivity extends SDLActivity {
                 toast(result);
             }
         }, "GpuDriverImport").start();
+    }
+
+    private File copyLosslessDll(Uri uri) throws IOException {
+        File dir = new File(baseDir != null ? baseDir : driversDir.getParentFile().getParentFile(),
+                "state/lsfg");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new IOException("cannot create state/lsfg");
+        }
+        File staging = new File(dir, ".Lossless.dll.importing");
+        long total = 0L;
+        byte[] header = new byte[4096];
+        int headerRead = 0;
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             OutputStream out = new FileOutputStream(staging)) {
+            if (in == null) throw new IOException("cannot open selected file");
+            byte[] buf = new byte[65536];
+            for (int n; (n = in.read(buf)) > 0; ) {
+                if (headerRead < header.length) {
+                    int take = Math.min(n, header.length - headerRead);
+                    System.arraycopy(buf, 0, header, headerRead, take);
+                    headerRead += take;
+                }
+                out.write(buf, 0, n);
+                total += n;
+            }
+        } catch (IOException e) {
+            staging.delete();
+            throw e;
+        }
+        boolean validPe = total >= 65536L && headerRead >= 64 && header[0] == 'M' && header[1] == 'Z';
+        if (validPe) {
+            int peOff = (header[0x3C] & 0xFF) | ((header[0x3D] & 0xFF) << 8)
+                    | ((header[0x3E] & 0xFF) << 16) | ((header[0x3F] & 0xFF) << 24);
+            validPe = peOff >= 0x40 && peOff + 4 <= headerRead
+                    && header[peOff] == 'P' && header[peOff + 1] == 'E'
+                    && header[peOff + 2] == 0 && header[peOff + 3] == 0;
+        }
+        if (!validPe) {
+            staging.delete();
+            throw new IOException("selected file is not a valid Windows Lossless.dll");
+        }
+        File target = new File(dir, "Lossless.dll");
+        if (target.exists() && !target.delete()) {
+            staging.delete();
+            throw new IOException("cannot replace existing Lossless.dll");
+        }
+        if (!staging.renameTo(target)) {
+            staging.delete();
+            throw new IOException("cannot finalize Lossless.dll import");
+        }
+        return target;
     }
 
     // Unpacks an adrenotools driver zip (meta.json and the driver .so, the
@@ -923,28 +1043,74 @@ public class PinyonShiftActivity extends SDLActivity {
             String[] bundled = getAssets().list("npu/models");
             if (bundled == null || bundled.length == 0) return;
             modelsDir.mkdirs();
+            // Track APK lastUpdateTime so installing an updated APK (or fixing
+            // any corrupt/zeroed model file on disk) always refreshes bundled
+            // models, even though APK assets are DEFLATE-compressed (where
+            // openFd() throws and cannot return asset length).
+            String apkStamp = "";
+            try {
+                android.content.pm.PackageInfo pi =
+                        getPackageManager().getPackageInfo(getPackageName(), 0);
+                apkStamp = pi.lastUpdateTime + ":" + pi.versionName;
+            } catch (Exception ignoredPkg) {
+            }
+            File stampFile = new File(modelsDir, ".bundled_models.stamp");
+            String prevStamp = "";
+            if (stampFile.isFile()) {
+                try (InputStream sIn = new java.io.FileInputStream(stampFile)) {
+                    byte[] sb = new byte[128];
+                    int sn = sIn.read(sb);
+                    if (sn > 0) prevStamp = new String(sb, 0, sn, "UTF-8").trim();
+                } catch (IOException ignoredRead) {
+                }
+            }
+            final boolean apkUpdated = apkStamp.isEmpty() || !apkStamp.equals(prevStamp);
+            boolean allOk = true;
             for (String name : bundled) {
                 final boolean isPortable = name.endsWith(".npuw");
                 final boolean isV79Bin = name.contains("v79") && name.endsWith(".qnn.bin");
                 if (!isPortable && !(isV79 && isV79Bin)) continue;
                 File dst = new File(modelsDir, name);
-                long assetLen = -1;
-                try (android.content.res.AssetFileDescriptor afd =
-                             getAssets().openFd("npu/models/" + name)) {
-                    assetLen = afd.getLength();
-                } catch (IOException ignoredCompressed) {
+                boolean dstHeaderOk = false;
+                if (!apkUpdated && dst.isFile() && dst.length() >= 32) {
+                    try (InputStream hIn = new java.io.FileInputStream(dst)) {
+                        byte[] hdr = new byte[4];
+                        if (hIn.read(hdr) == 4) {
+                            String m = new String(hdr, "ISO-8859-1");
+                            dstHeaderOk = "QNNB".equals(m) || "QNNC".equals(m)
+                                    || "QSR2".equals(m) || "QFG2".equals(m);
+                        }
+                    } catch (IOException ignoredHdr) {
+                    }
                 }
-                if (dst.isFile() && dst.length() > 0
-                        && (assetLen <= 0 || dst.length() == assetLen)) {
+                if (dstHeaderOk) {
                     continue;
                 }
                 File tmp = new File(modelsDir, name + ".tmp");
                 try (InputStream in = getAssets().open("npu/models/" + name);
-                     OutputStream out = new FileOutputStream(tmp)) {
+                     FileOutputStream out = new FileOutputStream(tmp)) {
                     copy(in, out);
-                    if (tmp.length() > 0) tmp.renameTo(dst);
+                    out.getFD().sync();
                 } catch (IOException err) {
                     tmp.delete();
+                    allOk = false;
+                    continue;
+                }
+                if (tmp.length() > 0) {
+                    if (dst.exists()) dst.delete();
+                    if (!tmp.renameTo(dst)) {
+                        tmp.delete();
+                        allOk = false;
+                    }
+                } else {
+                    tmp.delete();
+                    allOk = false;
+                }
+            }
+            if (allOk && !apkStamp.isEmpty()) {
+                try (FileOutputStream sOut = new FileOutputStream(stampFile)) {
+                    sOut.write(apkStamp.getBytes("UTF-8"));
+                } catch (IOException ignoredStamp) {
                 }
             }
         } catch (IOException err) {

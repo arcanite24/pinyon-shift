@@ -6,8 +6,11 @@ support for Snapdragon 8 Gen Elite / SM8750 / Adreno 825/830/840) with:
 - Android 16 AIMapper5 gralloc + Qualcomm vendor UBWC swapchain usage
   (0x10000000) and legacy gralloc guard fix for corruption-free SurfaceFlinger
   scanout on Android 16+
-- A8xx KGSL context recovery, virtual BO alias IB handling, mutable UBWC,
-  Gen8 IR3 shader profiles, LRZ color-mask, and cube-map direction sanitization
+- A8xx KGSL context recovery (extended to gen 6/7/8) + KGSL_CONTEXT_NO_SNAPSHOT
+  with fallback, virtual BO alias IB handling, mutable UBWC, Gen8 IR3 shader
+  profiles, LRZ color-mask + read-only VK_COMPARE_OP_EQUAL preservation,
+  non-busy-spin query wait with device-lost rescue, redundant push-constant
+  upload deduplication, and cube-map direction sanitization
 - Pinyon Shift fast-locking PROFILED + TUNE_SMALL autotuner defaults
   (tu_autotune.cc: MIN_LOCK_DURATION_COUNT=8, 150 us, 8%, 2 s, FAST_STEP=15)
 

@@ -485,14 +485,19 @@ void HostUi::RunOnTopScreen(const std::function<void(MenuScreen&)>& callback) {
     Close();
     return;
   }
+  if (const MenuScreen* finished = std::exchange(finish_pending_, nullptr)) {
+    RemoveScreen(finished);
+    if (auto replaced = std::exchange(replace_pending_, nullptr)) {
+      if (!screens_.empty()) screens_.back() = std::move(replaced);
+      SyncGuestUi4Suppression();
+      RequestPaint();
+    }
+    return;
+  }
   if (auto replaced = std::exchange(replace_pending_, nullptr)) {
     if (!screens_.empty()) screens_.back() = std::move(replaced);
     SyncGuestUi4Suppression();
     RequestPaint();
-    return;
-  }
-  if (const MenuScreen* finished = std::exchange(finish_pending_, nullptr)) {
-    RemoveScreen(finished);
     return;
   }
   RequestPaint();
@@ -547,14 +552,19 @@ void HostUi::Apply(NavCommand command) {
     Close();
     return;
   }
+  if (const MenuScreen* finished = std::exchange(finish_pending_, nullptr)) {
+    RemoveScreen(finished);
+    if (auto replaced = std::exchange(replace_pending_, nullptr)) {
+      if (!screens_.empty()) screens_.back() = std::move(replaced);
+      SyncGuestUi4Suppression();
+      RequestPaint();
+    }
+    return;
+  }
   if (auto replaced = std::exchange(replace_pending_, nullptr)) {
     if (!screens_.empty()) screens_.back() = std::move(replaced);
     SyncGuestUi4Suppression();
     RequestPaint();
-    return;
-  }
-  if (const MenuScreen* finished = std::exchange(finish_pending_, nullptr)) {
-    RemoveScreen(finished);
     return;
   }
   if (result == MenuScreen::Result::kBack) {

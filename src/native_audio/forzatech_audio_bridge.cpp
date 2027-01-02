@@ -600,22 +600,26 @@ class AudioBridgeState {
   }
 
   void TriggerUiCue(uint32_t cue) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.trigger_ui) return;
     api_.trigger_ui(ctx_, cue);
   }
 
   void PlayUiEvent(const char* play_name, const char* scene, float gain) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.play_ui_event) return;
     api_.play_ui_event(ctx_, play_name, scene, gain);
   }
 
   void TriggerVo(const char* trigger_id, bool interrupt, int32_t variant) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.trigger_vo) return;
     api_.trigger_vo(ctx_, trigger_id, interrupt ? 1u : 0u, variant);
   }
 
   void TriggerCollision(float rel_speed_mps, const float pos[3], bool is_car_on_car, bool is_break,
                         int16_t surface_type_index, const char* prop_stem) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.trigger_collision) return;
     api_.trigger_collision(ctx_, rel_speed_mps, pos, is_car_on_car ? 1u : 0u, is_break ? 1u : 0u,
                            surface_type_index, prop_stem);
@@ -623,16 +627,19 @@ class AudioBridgeState {
 
   void TriggerLanding(float impact_speed_mps, float air_time_s, const float pos[3],
                       uint8_t surface_hint) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.trigger_landing) return;
     api_.trigger_landing(ctx_, impact_speed_mps, air_time_s, pos, surface_hint);
   }
 
   void TriggerFreeroamStinger(uint32_t kind) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.trigger_freeroam_stinger) return;
     api_.trigger_freeroam_stinger(ctx_, kind);
   }
 
   void PushShowcase(const ShowcaseAudioInput& sc) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.push_showcase) return;
     ShiftAudioShowcaseState st{};
     st.active = sc.active ? 1u : 0u;
@@ -648,12 +655,14 @@ class AudioBridgeState {
   }
 
   void TriggerFirework(float dist_m, float pan_lr, float gain) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.trigger_firework) return;
     api_.trigger_firework(ctx_, dist_m, pan_lr, gain);
   }
 
   bool GetRadioHudSnapshot(RadioHudSnapshot& out) {
     out = {};
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!g_ready.load(std::memory_order_acquire) || !ctx_ || !api_.get_stats) return false;
     ShiftAudioStats st{};
     if (api_.get_stats(ctx_, &st) != 0) return false;
