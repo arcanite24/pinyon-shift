@@ -273,9 +273,34 @@ void TestAndroid8EliteHardwareDefaults() {
          "8 Elite sets present_fsr_quality_mode=auto so 80% scale is honored");
   Expect(find_val("pinyon_shift_native_render_scale_pct") == "75",
          "8 Elite defaults to 75% internal scale (1800x1128->2400x1504) for 60/120fps headroom");
-  Expect(find_val("pinyon_shift_native_renderer_quality") == "3",
-         "8 Elite defaults to Ultra quality (3)");
-  Expect(find_val("pinyon_shift_native_vrs") == "false", "8 Elite disables VRS");
+  Expect(find_val("pinyon_shift_native_renderer_quality") == "4",
+         "8 Elite defaults to Retail Pure quality (4)");
+  Expect(find_val("pinyon_shift_native_vrs") == "true", "8 Elite enables peripheral VRS");
+
+  // Snapdragon 8 Gen 2 / 3 (Adreno 740 / 750) defaults to 720p Retail Pure 2x MSAA.
+  for (const char* name : {"Adreno (TM) 740", "Turnip Adreno (TM) 740", "Adreno (TM) 750"}) {
+    HardwareGpuInfo g{};
+    g.is_android = true;
+    g.device_name = name;
+    const auto hp = RecommendHardwarePreset(g);
+    Expect(hp.tier == HardwareTier::kAndroidHighEnd,
+           "Adreno 740/750 classifies as kAndroidHighEnd");
+    auto hv = [&](std::string_view key) -> std::string {
+      for (const auto& [k, v] : hp.settings) {
+        if (k == key) return v;
+      }
+      return {};
+    };
+    Expect(hv("pinyon_shift_native_target_width") == "1280" &&
+               hv("pinyon_shift_native_target_height") == "720",
+           "8 Gen 2/3 defaults to 1280x720 target resolution");
+    Expect(hv("pinyon_shift_native_renderer_quality") == "4",
+           "8 Gen 2/3 defaults to Retail Pure quality (4)");
+    Expect(hv("pinyon_shift_native_renderer_msaa") == "2",
+           "8 Gen 2/3 defaults to 2x MSAA");
+    Expect(hv("pinyon_shift_native_render_scale_pct") == "100",
+           "8 Gen 2/3 defaults to 100% render scale");
+  }
 
   // Fresh install (config_created=true): overrides legacy DefaultConfigText() bilinear -> sgsr2.
   const auto tmp_dir =

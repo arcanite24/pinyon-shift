@@ -21,6 +21,7 @@ import java.util.Locale;
 final class ConsoleSettingsView extends LinearLayout {
     interface Listener {
         void onSettingsChanged();
+        void onPickLosslessDll();
     }
 
     private static final class Option {
@@ -70,6 +71,8 @@ final class ConsoleSettingsView extends LinearLayout {
     private Stepper turboStepper;
     private Stepper aspectStepper;
     private Stepper touchStepper;
+    private LinearLayout losslessDllRow;
+    private TextView losslessDllValue;
 
     ConsoleSettingsView(Context context, LauncherConfig config, Listener listener) {
         super(context);
@@ -111,6 +114,10 @@ final class ConsoleSettingsView extends LinearLayout {
         aspectStepper = addStepper(row6, "Aspect Ratio", buildAspectOptions(), true);
         touchStepper = addStepper(row6, "Touch Controls", buildTouchOptions(), false);
         addView(row6);
+
+        LinearLayout row7 = makePairRow(context);
+        addLosslessDllPicker(row7);
+        addView(row7);
 
         addView(LauncherTheme.divider(context, 12, 10));
 
@@ -166,6 +173,9 @@ final class ConsoleSettingsView extends LinearLayout {
         List<View> views = new ArrayList<>();
         for (Stepper s : steppers) {
             if (s.root.isShown() && s.root.isEnabled()) views.add(s.root);
+        }
+        if (losslessDllRow != null && losslessDllRow.isShown() && losslessDllRow.isEnabled()) {
+            views.add(losslessDllRow);
         }
         if (recommendedButton.isShown() && recommendedButton.isEnabled()) {
             views.add(recommendedButton);
@@ -244,6 +254,44 @@ final class ConsoleSettingsView extends LinearLayout {
         return stepper;
     }
 
+    private void addLosslessDllPicker(LinearLayout row) {
+        Context ctx = getContext();
+        LinearLayout tile = new LinearLayout(ctx);
+        tile.setOrientation(HORIZONTAL);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setBackground(LauncherTheme.stepperRowBg(ctx));
+        tile.setPadding(LauncherTheme.dp(ctx, 14), LauncherTheme.dp(ctx, 10),
+                LauncherTheme.dp(ctx, 14), LauncherTheme.dp(ctx, 10));
+        tile.setFocusable(true);
+        tile.setClickable(true);
+        LauncherTheme.attachFocusMotion(tile, 1.015f);
+
+        TextView label = new TextView(ctx);
+        label.setText("Lossless.dll (LS1 / LSFG)");
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        label.setTextColor(LauncherTheme.MUTED);
+        tile.addView(label, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView value = new TextView(ctx);
+        value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        value.setTypeface(Typeface.DEFAULT_BOLD);
+        value.setTextColor(LauncherTheme.FOG);
+        value.setGravity(Gravity.END);
+        tile.addView(value, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+
+        LayoutParams lp = new LayoutParams(0, LauncherTheme.dp(ctx, 44), 1f);
+        row.addView(tile, lp);
+
+        tile.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (listener != null) listener.onPickLosslessDll();
+            }
+        });
+        losslessDllRow = tile;
+        losslessDllValue = value;
+    }
+
     private void cycle(Stepper stepper, int delta) {
         if (!config.exists() || stepper.options.isEmpty()) return;
         int next = (stepper.index + delta + stepper.options.size()) % stepper.options.size();
@@ -287,6 +335,10 @@ final class ConsoleSettingsView extends LinearLayout {
         for (Stepper s : steppers) {
             s.root.setEnabled(ready);
             s.root.setAlpha(ready ? 1f : 0.6f);
+        }
+        if (losslessDllValue != null) {
+            losslessDllValue.setText(config.losslessDllLabel());
+            losslessDllValue.setTextColor(config.hasLosslessDll() ? LauncherTheme.ACCENT : LauncherTheme.FOG);
         }
         recommendedButton.setEnabled(ready);
         updateSummary();
@@ -441,6 +493,7 @@ final class ConsoleSettingsView extends LinearLayout {
         list.add(new Option("Qualcomm SGSR 2", "present_effect", "\"sgsr2\""));
         list.add(new Option("Qualcomm NPU SR (HTP)", "present_effect", "\"qnn_sr\""));
         list.add(new Option("Adreno Neural Fusion SR", "present_effect", "\"anf_sr\""));
+        list.add(new Option("Lossless Scaling (LS1)", "present_effect", "\"ls1\""));
         list.add(new Option("FSR 3", "present_effect", "\"fsr3\""));
         list.add(new Option("FSR 2", "present_effect", "\"fsr2\""));
         list.add(new Option("Native TAA", "present_effect", "\"taa\""));
@@ -460,6 +513,7 @@ final class ConsoleSettingsView extends LinearLayout {
         List<Option> list = new ArrayList<>();
         list.add(new Option("Off", "present_frame_generation", "\"off\""));
         list.add(new Option("MVFG (2x)", "present_frame_generation", "\"mvfg\""));
+        list.add(new Option("Lossless Scaling (LSFG)", "present_frame_generation", "\"lsfg\""));
         list.add(new Option("Qualcomm NPU FG (2x)", "present_frame_generation", "\"qnn_fg\""));
         list.add(new Option("Adreno Neural Fusion FG", "present_frame_generation", "\"anf_fg\""));
         return list;

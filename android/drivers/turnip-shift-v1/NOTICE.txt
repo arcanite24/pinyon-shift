@@ -1,12 +1,21 @@
-Turnip Shift v1 (Mesa Turnip, the open-source Vulkan driver for Adreno GPUs)
+Turnip Shift v1 (Mesa Turnip, the open-source Vulkan driver for Adreno 7xx GPUs)
 
-Built from upstream Mesa 27.0.0-devel (git e99b71e85b) targeting Android
-SDK 35 (Vulkan 1.4 + VK_KHR_fragment_shading_rate + unified a6xx/a7xx/a8xx
-support for Snapdragon 8 Gen 2 / Adreno 740 and Snapdragon 8 Elite / Adreno
-830) with the Pinyon Shift fast-locking PROFILED autotuner patch
-(tu_autotune.cc). Pinyon Shift bundles it as the recommended default driver
-for Adreno 7xx and 8xx GPUs; android_gpu_driver chooses another driver or
-the system's.
+Built from unified upstream Mesa 27.0.0-devel (git 44945d7 + turnip-shift
+patchset) targeting Android API 33 / SDK 35 (Vulkan 1.4 +
+VK_KHR_fragment_shading_rate + VK_GOOGLE_display_timing for Snapdragon 8 Gen
+2/3 / Adreno 740/750) with:
+- Android AIMapper5 gralloc + Qualcomm vendor UBWC swapchain usage (0x10000000)
+- Mutable color-image UBWC/tiling preservation (tu_image.cc)
+- KGSL fault context recovery extended to Adreno 6xx/7xx/8xx plus
+  KGSL_CONTEXT_NO_SNAPSHOT with graceful kernel fallback (tu_knl_kgsl.cc)
+- Read-only LRZ test preservation for VK_COMPARE_OP_EQUAL (tu_lrz.cc)
+- Non-busy-spin query wait with device-lost rescue (tu_query_pool.cc)
+- Redundant vkCmdPushConstants2KHR upload deduplication (tu_cmd_buffer.cc)
+- Pinyon Shift fast-locking PROFILED + TUNE_SMALL autotuner defaults
+  (tu_autotune.cc: MIN_LOCK_DURATION_COUNT=8, 150 us, 8%, 2 s, FAST_STEP=15)
+
+Pinyon Shift bundles it as the recommended default driver for Adreno 7xx
+GPUs; android_gpu_driver chooses another driver or the system's.
 
 Mesa source: https://gitlab.freedesktop.org/mesa/mesa
 

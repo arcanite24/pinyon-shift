@@ -2974,10 +2974,21 @@ NativeFrameSizing ComputeInitialPrewarmSizing() {
 }
 
 uint32_t EffectiveNativeMsaa() {
-  if (IsTemporalUpscalerActive()) {
-    return 1u;  // Temporal upscaler (DLSS / FSR 2 / FSR 3 / TAA) owns anti-aliasing.
-  }
   const uint32_t raw_msaa = REXCVAR_GET(pinyon_shift_native_renderer_msaa);
+  const uint32_t quality = REXCVAR_GET(pinyon_shift_native_renderer_quality);
+  if (IsTemporalUpscalerActive()) {
+#if defined(__ANDROID__)
+    // Android defaults kDefaultNativeMsaa=1, so any 2x/4x value is an explicit
+    // user choice to combine hardware MSAA with an upscaler (SGSR 2 / QNN SR / FSR).
+#else
+    // On desktop, non-Custom presets default kDefaultNativeMsaa=4; keep 1x when
+    // a temporal upscaler owns AA unless the user switched to Custom quality.
+    if (quality != SHIFT_RENDER_QUALITY_CUSTOM) {
+      return 1u;
+    }
+#endif
+  }
+  (void)quality;
   const uint32_t live_h = g_native_live_render_h.load(std::memory_order_relaxed);
   uint32_t est_h = live_h;
   if (est_h == 0u) {

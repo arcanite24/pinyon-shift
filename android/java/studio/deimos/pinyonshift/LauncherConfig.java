@@ -119,6 +119,27 @@ final class LauncherConfig {
         return names;
     }
 
+    File losslessDllFile() {
+        String configured = get("present_lsfg_dll", "");
+        if (!configured.isEmpty()) {
+            File f = new File(configured);
+            if (f.isFile() && f.length() >= 65536L) return f;
+        }
+        File local = new File(baseDir, "state/lsfg/Lossless.dll");
+        if (local.isFile() && local.length() >= 65536L) return local;
+        return null;
+    }
+
+    boolean hasLosslessDll() {
+        return losslessDllFile() != null;
+    }
+
+    String losslessDllLabel() {
+        File dll = losslessDllFile();
+        if (dll == null) return "Not Selected (Tap to Pick)";
+        return "Ready (" + dll.getName() + ")";
+    }
+
     int enabledModCount() {
         String raw = get("enabled_mods", "");
         if (raw.isEmpty()) return 0;
@@ -160,9 +181,6 @@ final class LauncherConfig {
 
     static String recommendedDriver(String adreno) {
         if (adreno == null) return null;
-        if (Build.MODEL != null && Build.MODEL.toLowerCase(Locale.ROOT).contains("thor")) {
-            return null;
-        }
         if (adreno.startsWith("8")) return "turnip-shift-gen8";
         return adreno.startsWith("7") ? "turnip-shift-v1" : null;
     }
@@ -237,16 +255,16 @@ final class LauncherConfig {
                     {"pinyon_shift_native_target_width", "0"},
                     {"pinyon_shift_native_target_height", "0"},
                     {"pinyon_shift_native_aspect", "\"auto\""},
-                    {"pinyon_shift_native_render_scale_pct", "80"},
+                    {"pinyon_shift_native_render_scale_pct", "75"},
                     {"present_effect", "\"sgsr2\""},
                     {"present_fsr_quality_mode", "\"auto\""},
                     {"present_frame_generation", "\"off\""},
-                    {"pinyon_shift_native_renderer_quality", "3"},
+                    {"pinyon_shift_native_renderer_quality", "4"},
                     {"pinyon_shift_native_renderer_msaa", "2"},
                     {"pinyon_shift_native_anisotropy", "8"},
                     {"pinyon_shift_native_renderer_shadow_size", "2048"},
                     {"pinyon_shift_native_renderer_shadow_cascades", "2"},
-                    {"pinyon_shift_native_vrs", "false"},
+                    {"pinyon_shift_native_vrs", "true"},
                     {"pinyon_shift_fh1_render_fps_limit", "60"},
                     {"android_gpu_driver", "\"auto\""},
                     {"android_gpu_turbo", turboLit}
@@ -254,13 +272,14 @@ final class LauncherConfig {
         } else if (isHigh) {
             return setBatch(new String[][] {
                     {"pinyon_shift_native_renderer", "\"native\""},
-                    {"pinyon_shift_native_target_width", "1920"},
-                    {"pinyon_shift_native_target_height", "1080"},
+                    {"pinyon_shift_native_target_width", "1280"},
+                    {"pinyon_shift_native_target_height", "720"},
                     {"pinyon_shift_native_aspect", "\"auto\""},
                     {"pinyon_shift_native_render_scale_pct", "100"},
                     {"present_effect", "\"bilinear\""},
+                    {"present_fsr_quality_mode", "\"nativeaa\""},
                     {"present_frame_generation", "\"off\""},
-                    {"pinyon_shift_native_renderer_quality", "2"},
+                    {"pinyon_shift_native_renderer_quality", "4"},
                     {"pinyon_shift_native_renderer_msaa", "2"},
                     {"pinyon_shift_native_anisotropy", "8"},
                     {"pinyon_shift_native_renderer_shadow_size", "1024"},
@@ -311,6 +330,7 @@ final class LauncherConfig {
             case "sgsr2": return "Qualcomm SGSR 2";
             case "qnn_sr": return "Qualcomm NPU SR (HTP)";
             case "anf_sr": return "Adreno Neural Fusion SR";
+            case "ls1": return "Lossless Scaling (LS1)";
             case "fsr3": return "FSR 3";
             case "fsr2": return "FSR 2";
             case "taa": return "Native TAA";
@@ -323,6 +343,7 @@ final class LauncherConfig {
 
     static String formatFrameGen(String val) {
         if ("mvfg".equalsIgnoreCase(val)) return "MVFG (2x)";
+        if ("lsfg".equalsIgnoreCase(val)) return "Lossless Scaling (LSFG)";
         if ("qnn_fg".equalsIgnoreCase(val)) return "Qualcomm NPU FG (2x)";
         if ("anf_fg".equalsIgnoreCase(val)) return "Adreno Neural Fusion FG";
         if ("fsr3".equalsIgnoreCase(val)) return "FSR 3 FG";
