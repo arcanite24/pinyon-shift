@@ -424,6 +424,28 @@ class SetupFailureContractTests(unittest.TestCase):
         self.assertIn("minimum_windows_build", body)
         self.assertIn("Remove-Item -LiteralPath $errorPath", setup.split("\ntry {", 1)[0])
 
+    @unittest.skipUnless(POWERSHELL, "Windows PowerShell is required")
+    def test_a_failure_before_the_extraction_step_keeps_its_own_message(self):
+        # Issue 1139: the catch block read $extraction before it was set, and
+        # that error replaced the real one.
+        with tempfile.TemporaryDirectory(prefix="pinyon-setup-") as directory:
+            root = pathlib.Path(directory)
+            (root / "tools").mkdir()
+            for name in ("setup-preview.ps1", "release-common.ps1"):
+                shutil.copy(ROOT / "tools" / name, root / "tools" / name)
+            shutil.copytree(ROOT / "config", root / "config", ignore=shutil.ignore_patterns("render-tests"))
+            result = subprocess.run(
+                [POWERSHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                 "-File", str(root / "tools/setup-preview.ps1"), "-IsoPath", str(root / "missing.iso")],
+                cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            report = root / ".local/logs/setup-error.json"
+            self.assertTrue(report.is_file(), result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Setup failed:", result.stderr)
+        self.assertIn("missing.iso", result.stderr)
+        self.assertNotIn("$extraction", result.stdout + result.stderr)
+
     def test_every_native_build_step_is_named(self):
         build = (ROOT / "tools/build-preview.ps1").read_text(encoding="utf-8")
         calls = build.split("Invoke-PinyonBuildCommand")[1:]
